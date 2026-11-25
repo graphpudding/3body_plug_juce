@@ -102,7 +102,8 @@ void PadEngine::updateCoefficients (Voice& v)
     // Color: широкая полоса (Q ≈ 3, ~1/2 октавы) пропускает вход как есть — без компенсации.
     // Между ними — интерполяция в логарифме (и Q, и компенсации).
     const double focus = std::clamp (params.focus, 0.0, 1.0);
-    const double makeup = std::pow (std::pow (sr / (kPi * bw), 0.3), focus);
+    constexpr double kColorGain = 2.82; // +9 дБ: Color пропускает только полосы аккорда — тише входа
+    const double makeup = std::pow (kColorGain, 1.0 - focus) * std::pow (std::pow (sr / (kPi * bw), 0.3), focus);
     constexpr double kColorQ = 3.0;
     const double f0 = midiToHz (v.pitch);
 

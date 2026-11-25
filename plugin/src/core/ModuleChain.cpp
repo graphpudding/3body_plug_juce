@@ -37,6 +37,15 @@ void ResonatorModule::update (const ModuleSettings& s, const ModuleContext& ctx)
     engine.update (ctx.targets, ctx.numTargets);
 }
 
+void ResonatorModule::prepare (double sr)
+{
+    sampleRate = sr;
+    engine.prepare (sr);
+    envCoef = std::exp (-1.0 / (0.3 * sr));  // окно измерения уровня ~300 мс
+    gainCoef = std::exp (-1.0 / (0.5 * sr)); // усиление меняется плавно, ~500 мс
+    reset();
+}
+
 void ResonatorModule::process (const float* inL, const float* inR, float* outL, float* outR, int n)
 {
     float mono[ModuleChain::kMaxChunk];
@@ -46,6 +55,27 @@ void ResonatorModule::process (const float* inL, const float* inR, float* outL, 
         outL[i] = outR[i] = 0.0f;
     }
     engine.process (mono, outL, outR, n);
+
+    // AGC: уровень резонатора сильно зависит от того, попадают ли обертоны входа
+    // в ноты колец (от −36 до +25 дБ). Подтягиваем мокрый к уровню входа.
+    // На тишине входа усиление замораживается — хвосты доигрывают как есть.
+    constexpr double kMaxBoost = 7.943;   // +18 дБ
+    constexpr double kMinGain = 0.0316;   // −30 дБ
+    constexpr double kGate = 1e-4;        // ниже — вход считается тишиной
+    for (int i = 0; i < n; ++i)
+    {
+        const double x2 = (double) mono[i] * mono[i];
+        const double y2 = 0.5 * ((double) outL[i] * outL[i] + (double) outR[i] * outR[i]);
+        inEnv = x2 + (inEnv - x2) * envCoef;
+        outEnv = y2 + (outEnv - y2) * envCoef;
+        if (inEnv > kGate * kGate && outEnv > 1e-14)
+        {
+            const double target = std::clamp (std::sqrt (inEnv / outEnv), kMinGain, kMaxBoost);
+            agcGain = target + (agcGain - target) * gainCoef;
+        }
+        outL[i] = (float) (outL[i] * agcGain);
+        outR[i] = (float) (outR[i] * agcGain);
+    }
 }
 
 // ── цепочка ──────────────────────────────────────────────────────────────────
@@ -122,6 +152,9 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
                            const float* inL, const float* inR, float* wetL, float* wetR, int n)
 {
     buildOrder (sys);
+    anySolo = false;
+    for (int k = 0; k < orderCount; ++k)
+        anySolo = anySolo || settings[order[k]].solo;
     for (int i = 0; i < n; ++i) wetL[i] = wetR[i] = 0.0f;
     for (auto& s : slots) s.processed = false;
 
@@ -165,10 +198,13 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
 
         m->update (st, ctx);
         m->process (sl, sr2, slot.outL, slot.outR, n);
-        for (int i = 0; i < n; ++i) { slot.outL[i] *= st.level; slot.outR[i] *= st.level; }
+        const float vol = volumeGain (st.volumeDb);
+        for (int i = 0; i < n; ++i) { slot.outL[i] *= vol; slot.outR[i] *= vol; }
         slot.processed = true;
 
-        if (st.toOutput)
+        // Solo: слышны только соло-модули (даже если To output снят); иначе — To output без Mute
+        const bool audible = anySolo ? st.solo : (st.toOutput && ! st.mute);
+        if (audible)
             for (int i = 0; i < n; ++i) { wetL[i] += slot.outL[i]; wetR[i] += slot.outR[i]; }
     }
 
@@ -185,7 +221,8 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
                     float zl[kMaxChunk], zr[kMaxChunk], ol[kMaxChunk], orr[kMaxChunk];
                     for (int j = 0; j < n; ++j) zl[j] = zr[j] = 0.0f;
                     m->process (zl, zr, ol, orr, n); // хвост доигрывает, но вход уже не нужен
-                    for (int j = 0; j < n; ++j) { wetL[j] += ol[j] * settings[i].level; wetR[j] += orr[j] * settings[i].level; }
+                    const float vol = anySolo ? 0.0f : volumeGain (settings[i].volumeDb);
+                    for (int j = 0; j < n; ++j) { wetL[j] += ol[j] * vol; wetR[j] += orr[j] * vol; }
                 }
 }
 

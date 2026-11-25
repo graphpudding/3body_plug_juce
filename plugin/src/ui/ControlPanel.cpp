@@ -103,13 +103,33 @@ public:
                 edit ([id] (tb::ModuleSettings& s) { s.source = id <= 1 ? tb::kSourceInput : id - 2; });
             };
 
-            styleSlider (level);
-            level.setRange (0.0, 1.5, 0.01);
-            level.setValue (m.level, juce::dontSendNotification);
-            level.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
-            level.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
-            level.updateText();
-            level.onValueChange = [this] { edit ([v = (float) level.getValue()] (tb::ModuleSettings& s) { s.level = v; }); };
+            // громкость тела в дБ: низ ползунка — полная тишина, двойной клик — 0 дБ
+            styleSlider (volume);
+            volume.setRange (tb::kVolumeMinDb, tb::kVolumeMaxDb, 0.1);
+            volume.setSkewFactorFromMidPoint (-6.0);
+            volume.setDoubleClickReturnValue (true, 0.0);
+            volume.setValue (m.volumeDb, juce::dontSendNotification);
+            volume.textFromValueFunction = [] (double v)
+            {
+                if (v <= tb::kVolumeMinDb) return juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92\xe2\x88\x9e dB")); // −∞ dB
+                return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
+            };
+            volume.valueFromTextFunction = [] (const juce::String& t) { return t.retainCharacters ("-+.0123456789").getDoubleValue(); };
+            volume.updateText();
+            volume.onValueChange = [this] { edit ([v = (float) volume.getValue()] (tb::ModuleSettings& s) { s.volumeDb = v; }); };
+
+            auto setupToggle = [] (juce::TextButton& b, juce::Colour on, bool state)
+            {
+                b.setClickingTogglesState (true);
+                b.setToggleState (state, juce::dontSendNotification);
+                b.setColour (juce::TextButton::buttonOnColourId, on);
+            };
+            setupToggle (soloButton, juce::Colour (0xffc8a030), m.solo);
+            setupToggle (muteButton, juce::Colour (0xffb04050), m.mute);
+            soloButton.onClick = [this] { edit ([on = soloButton.getToggleState()] (tb::ModuleSettings& s) { s.solo = on; }); };
+            muteButton.onClick = [this] { edit ([on = muteButton.getToggleState()] (tb::ModuleSettings& s) { s.mute = on; }); };
+            soloButton.setTooltip ("Solo: hear only soloed modules (wet only)");
+            muteButton.setTooltip ("Mute: silent on the output (still feeds the chain)");
 
             toOutput.setButtonText ("To output");
             toOutput.setToggleState (m.toOutput, juce::dontSendNotification);
@@ -125,10 +145,11 @@ public:
 
             rows.push_back ({ "Fx", &module });
             rows.push_back ({ "In", &source });
-            rows.push_back ({ "Lv", &level });
-            rows.push_back ({ {}, nullptr }); // To output + Edit
-            addAndMakeVisible (toOutput);
-            addAndMakeVisible (editButton);
+            rows.push_back ({ "Vol", &volume });
+            rows.push_back ({ {}, nullptr });       // Solo / Mute / Edit…
+            rows.push_back ({ {}, &toOutput });
+            for (auto* b : { &soloButton, &muteButton, &editButton })
+                addAndMakeVisible (b);
         }
 
         for (auto& r : rows)
@@ -158,7 +179,7 @@ public:
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
         for (size_t i = 0; i < rows.size(); ++i)
-            g.drawText (rows[i].label, 8, 26 + (int) i * (kCtrlH + 4), 18, kCtrlH,
+            g.drawText (rows[i].label, 8, 26 + (int) i * (kCtrlH + 4), 24, kCtrlH,
                         juce::Justification::centredLeft);
     }
 
@@ -167,17 +188,23 @@ public:
         up.setBounds (getWidth() - 56, 4, 24, 18);
         down.setBounds (getWidth() - 30, 4, 24, 18);
 
-        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26).withTrimmedLeft (20);
+        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26).withTrimmedLeft (26);
         for (auto& row : rows)
         {
             auto line = r.removeFromTop (kCtrlH);
             r.removeFromTop (4);
-            if (row.comp != nullptr)
+            if (row.comp == &toOutput)
+                toOutput.setBounds (line.withTrimmedLeft (-4));
+            else if (row.comp != nullptr)
                 row.comp->setBounds (line);
             else
             {
-                editButton.setBounds (line.removeFromRight (70));
-                toOutput.setBounds (line.withTrimmedLeft (-4));
+                const int w = (line.getWidth() - 8) / 3;
+                soloButton.setBounds (line.removeFromLeft (w));
+                line.removeFromLeft (4);
+                muteButton.setBounds (line.removeFromLeft (w));
+                line.removeFromLeft (4);
+                editButton.setBounds (line);
             }
         }
     }
@@ -202,7 +229,8 @@ private:
     juce::String name;
     juce::Colour colour;
     bool carrier = false, extractor = false;
-    juce::Slider mass, speed, level;
+    juce::Slider mass, speed, volume;
+    juce::TextButton soloButton { "Solo" }, muteButton { "Mute" };
     juce::ComboBox role, scale, module, source;
     juce::ToggleButton toOutput;
     juce::TextButton editButton { "Edit..." };

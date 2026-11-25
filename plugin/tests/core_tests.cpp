@@ -227,8 +227,70 @@ static void testChain()
     chain.setSettings (2, b);
     CHECK (chain.resolvedSource (sys, 2) == kSourceInput, "carrier as source falls back to Input");
 
-    // A выключен из выхода, B на Input — звучит только B
     std::printf ("chain: both %.4f serial %.4f\n", both, serial);
+
+    // Volume / Mute / Solo
+    CHECK (volumeGain (kVolumeMinDb) == 0.0f && std::abs (volumeGain (0) - 1.0f) < 1e-6f
+           && std::abs (volumeGain (24) - 15.85f) < 0.01f, "volumeGain");
+    {
+        ModuleChain c2;
+        c2.prepare (48000);
+        ModuleSettings s1, s2;
+        s1.mute = true; s2.mute = true;
+        c2.setSettings (1, s1); c2.setSettings (2, s2);
+        CHECK (runChain (c2, sys, false, 1.0) == 0.0, "both muted → silence");
+        s2.mute = false; s2.volumeDb = kVolumeMinDb;
+        c2.setSettings (2, s2);
+        CHECK (runChain (c2, sys, false, 1.0) == 0.0, "-inf volume → silence");
+        // соло у замьюченного A: слышен только A, B (не соло) молчит
+        s1.solo = true;
+        s2.volumeDb = 0;
+        c2.setSettings (1, s1); c2.setSettings (2, s2);
+        const double soloA = runChain (c2, sys, false, 1.5);
+        CHECK (c2.soloActive() && soloA > 1e-3, "solo overrides mute (rms %g)", soloA);
+        s1.solo = false; s1.mute = true; s2.solo = false;
+        c2.setSettings (1, s1); c2.setSettings (2, s2);
+        const double onlyB = runChain (c2, sys, false, 1.5);
+        CHECK (! c2.soloActive() && onlyB > 1e-3, "B alone audible (rms %g)", onlyB);
+    }
+}
+
+// AGC резонатора: пила вне лада (−36 дБ в Ring без AGC) и в ладу (+25 дБ) → ближе к уровню входа
+static double resonatorLevelDb (double focus, double freq)
+{
+    const BodySystem sys = buildScenario (Scenario::Figure8);
+    ModuleChain ch;
+    ch.prepare (48000);
+    ModuleSettings m;
+    m.type = ModuleType::Resonator;
+    m.focus = (float) focus;
+    ch.setSettings (1, m);
+    ch.setSettings (2, m);
+    MusicParams mp;
+    MusicFrame fr;
+    float l[32], r[32], wl[32], wr[32];
+    double s2 = 0, i2 = 0;
+    long idx = 0, n = 0;
+    for (int c = 0; c < 48000 * 5 / 32; ++c)
+    {
+        computeMusic (sys, mp, fr);
+        for (int i = 0; i < 32; ++i, ++idx)
+            l[i] = r[i] = (float) (0.5 * (2.0 * std::fmod ((double) idx * freq / 48000.0, 1.0) - 1.0));
+        ch.process (sys, fr, mp, 12, l, r, wl, wr, 32);
+        if (c > 48000 * 2 / 32)
+            for (int i = 0; i < 32; ++i) { s2 += wl[i] * wl[i]; i2 += l[i] * l[i]; ++n; }
+    }
+    return 20 * std::log10 (std::sqrt (s2 / n) / std::sqrt (i2 / n) + 1e-12);
+}
+
+static void testAgc()
+{
+    const double offScale = resonatorLevelDb (1.0, 220.0), inScale = resonatorLevelDb (1.0, 233.08);
+    const double color = resonatorLevelDb (0.0, 220.0);
+    std::printf ("AGC: ring off-scale %.1f dB, ring in-scale %.1f dB, color %.1f dB\n", offScale, inScale, color);
+    CHECK (offScale > -24.0, "AGC lifts off-scale ring (%.1f dB)", offScale);
+    CHECK (inScale < 6.0 && inScale > -10.0, "AGC tames in-scale ring (%.1f dB)", inScale);
+    CHECK (color > -6.0 && color < 6.0, "color near input level (%.1f dB)", color);
 }
 
 // мощность сигнала на частоте f (Гёрцель)
@@ -304,6 +366,7 @@ int main (int argc, char** argv)
     testChain();
     testShift();
     testColor();
+    testAgc();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

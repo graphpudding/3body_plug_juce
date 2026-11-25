@@ -103,7 +103,7 @@ static void testStateRoundTrip()
         CHECK (chain.size() >= 2, "swarm extractors %d", (int) chain.size());
         tb::ModuleSettings m;
         m.type = tb::ModuleType::Resonator;
-        m.decay = 7.5f; m.focus = 1.0f; m.level = 0.4f; m.toOutput = false;
+        m.decay = 7.5f; m.focus = 1.0f; m.volumeDb = -8.0f; m.mute = true; m.toOutput = false;
         a->setBodyModule (chain[0], m);
         m.source = chain[0]; m.toOutput = true;
         a->setBodyModule (chain[1], m);
@@ -138,7 +138,8 @@ static void testStateRoundTrip()
         const auto& ma = a->getConfig().modules[(size_t) i];
         const auto& mb = b->getConfig().modules[(size_t) i];
         CHECK (ma.type == mb.type && ma.source == mb.source && std::abs (ma.decay - mb.decay) < 1e-6f
-               && std::abs (ma.level - mb.level) < 1e-6f && ma.toOutput == mb.toOutput, "module %d lost", i);
+               && std::abs (ma.volumeDb - mb.volumeDb) < 1e-6f && ma.toOutput == mb.toOutput
+               && ma.solo == mb.solo && ma.mute == mb.mute, "module %d lost", i);
         CHECK (a->getConfig().order[(size_t) i] == b->getConfig().order[(size_t) i], "order %d lost", i);
     }
     CHECK (b->getTailLengthSeconds() >= 7.5 + 2.5 - 1e-6, "tail %g", b->getTailLengthSeconds());

@@ -381,6 +381,8 @@ void ThreeBodyPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
 
         chain.process (sim.system(), frame, mp, glideRange, exL, exR, wetL, wetR, n);
+        // Solo: на выход только мокрый сигнал соло-модулей (плавно, без щелчка)
+        mixSmoothed.setTargetValue (chain.soloActive() ? 1.0f : pMix->load());
 
         for (int i = 0; i < n; ++i)
         {
@@ -456,7 +458,9 @@ juce::ValueTree moduleToTree (int index, const tb::ModuleSettings& m, int order)
     t.setProperty ("order", order, nullptr);
     t.setProperty ("type", (int) m.type, nullptr);
     t.setProperty ("source", m.source, nullptr);
-    t.setProperty ("level", m.level, nullptr);
+    t.setProperty ("volumeDb", m.volumeDb, nullptr);
+    t.setProperty ("solo", m.solo, nullptr);
+    t.setProperty ("mute", m.mute, nullptr);
     t.setProperty ("toOutput", m.toOutput, nullptr);
     t.setProperty ("decay", m.decay, nullptr);
     t.setProperty ("brightness", m.brightness, nullptr);
@@ -474,7 +478,9 @@ tb::ModuleSettings moduleFromTree (const juce::ValueTree& t)
     tb::ModuleSettings m;
     m.type = (tb::ModuleType) juce::jlimit (0, tb::kNumModuleTypes - 1, (int) t.getProperty ("type", 0));
     m.source = juce::jlimit (tb::kSourceInput, tb::kMaxBodies - 1, (int) t.getProperty ("source", tb::kSourceInput));
-    m.level = t.getProperty ("level", m.level);
+    m.volumeDb = juce::jlimit (tb::kVolumeMinDb, tb::kVolumeMaxDb, (float) t.getProperty ("volumeDb", m.volumeDb));
+    m.solo = t.getProperty ("solo", m.solo);
+    m.mute = t.getProperty ("mute", m.mute);
     m.toOutput = t.getProperty ("toOutput", m.toOutput);
     m.decay = t.getProperty ("decay", m.decay);
     m.brightness = t.getProperty ("brightness", m.brightness);

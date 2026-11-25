@@ -15,8 +15,8 @@ namespace tb {
 class ResonatorModule : public Module
 {
 public:
-    void prepare (double sampleRate) override { engine.prepare (sampleRate); }
-    void reset() override { engine.reset(); }
+    void prepare (double sr) override;
+    void reset() override { engine.reset(); inEnv = outEnv = 0; agcGain = 1; }
     void update (const ModuleSettings& s, const ModuleContext& ctx) override;
     void process (const float* inL, const float* inR, float* outL, float* outR, int n) override;
     void releaseAll() override { engine.releaseAll(); }
@@ -26,6 +26,9 @@ public:
 
 private:
     PadEngine engine;
+    // Автовыравнивание: мокрый подтягивается к уровню входа (подъём ≤ +18 дБ).
+    double inEnv = 0, outEnv = 0, agcGain = 1, envCoef = 0, gainCoef = 0;
+    double sampleRate = 48000;
 };
 
 class ModuleChain
@@ -50,6 +53,8 @@ public:
 
     int activeVoices() const;
     double tailSeconds() const;
+    // Был ли на последнем тике хоть один соло-модуль (тогда на выход — только мокрый).
+    bool soloActive() const { return anySolo; }
 
     // Фактический источник слота после проверки (для тестов и UI): kSourceInput,
     // если источник не извлекатель или не выше по цепочке.
@@ -76,6 +81,7 @@ private:
     int order[kMaxBodies] {};
     int orderCount = 0;
     double sr = 48000;
+    bool anySolo = false;
 
 public:
     ModuleChain() { for (int i = 0; i < kMaxBodies; ++i) orderKey[i] = i; }

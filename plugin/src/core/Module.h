@@ -11,6 +11,10 @@ namespace tb {
 enum class ModuleType : int { Resonator = 0, Shift = 1, Freeze = 2, Modulation = 3, NumTypes };
 constexpr int kNumModuleTypes = (int) ModuleType::NumTypes;
 constexpr int kSourceInput = -1; // источник — вход дорожки
+constexpr float kVolumeMinDb = -60.0f; // низ ползунка громкости = полная тишина
+constexpr float kVolumeMaxDb = 24.0f;
+
+inline float volumeGain (float db) { return db <= kVolumeMinDb ? 0.0f : std::pow (10.0f, db / 20.0f); }
 
 const char* moduleTypeName (ModuleType t);
 bool moduleTypeImplemented (ModuleType t);
@@ -20,8 +24,10 @@ struct ModuleSettings
 {
     ModuleType type = ModuleType::Shift;
     int   source = kSourceInput; // kSourceInput или индекс тела-извлекателя выше по цепочке
-    float level = 1.0f;          // усиление выхода модуля (линейное)
+    float volumeDb = 0.0f;       // громкость выхода модуля, дБ; ≤ kVolumeMinDb — тишина
     bool  toOutput = true;       // звучит сам или только подаёт сигнал дальше
+    bool  solo = false;          // слышно только соло-модули (мокрые, без сухого)
+    bool  mute = false;          // не звучит на выходе (в цепочку сигнал подаёт)
 
     // огибающая голосов (Resonator, Shift)
     float attack = 0.5f;         // с
