@@ -34,7 +34,16 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
     if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_GPU", {}) == "1")
         setGpu (true);
     if (const auto ed = juce::SystemStats::getEnvironmentVariable ("THREEBODY_EDIT", {}); ed.isNotEmpty())
+    {
+        // THREEBODY_EDIT_TYPE=k — сначала поставить телу модуль типа k
+        if (const auto ty = juce::SystemStats::getEnvironmentVariable ("THREEBODY_EDIT_TYPE", {}); ty.isNotEmpty())
+        {
+            auto m = processorRef.getConfig().modules[(size_t) juce::jlimit (0, tb::kMaxBodies - 1, ed.getIntValue())];
+            m.type = (tb::ModuleType) juce::jlimit (0, tb::kNumModuleTypes - 1, ty.getIntValue());
+            processorRef.setBodyModule (ed.getIntValue(), m);
+        }
         openModuleSettings (ed.getIntValue()); // окно настроек модуля тела n
+    }
     const auto snapPath = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SNAPSHOT", {});
     if (snapPath.isNotEmpty())
     {

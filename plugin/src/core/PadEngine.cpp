@@ -27,7 +27,9 @@ void PadEngine::reset()
 
 void PadEngine::setParams (const PadParams& p)
 {
-    const bool timbreChanged = p.decaySeconds != params.decaySeconds || p.brightness != params.brightness;
+    const bool timbreChanged = std::abs (p.decaySeconds - params.decaySeconds) > 0
+                            || std::abs (p.brightness - params.brightness) > 0
+                            || std::abs (p.focus - params.focus) > 0;
     params = p;
     if (timbreChanged)
         for (auto& v : voices)
@@ -96,7 +98,12 @@ void PadEngine::updateCoefficients (Voice& v)
     const double t60 = std::max (params.decaySeconds, 0.05);
     const double bw = 6.9078 / (kPi * t60);
     // Узкая полоса на широкополосном входе звучит тихо — частично компенсируем.
-    const double makeup = std::pow (sr / (kPi * bw), 0.3);
+    // Ring: узкая полоса на широкополосном входе звучит тихо — частично компенсируем.
+    // Color: широкая полоса (Q ≈ 3, ~1/2 октавы) пропускает вход как есть — без компенсации.
+    // Между ними — интерполяция в логарифме (и Q, и компенсации).
+    const double focus = std::clamp (params.focus, 0.0, 1.0);
+    const double makeup = std::pow (std::pow (sr / (kPi * bw), 0.3), focus);
+    constexpr double kColorQ = 3.0;
     const double f0 = midiToHz (v.pitch);
 
     for (int h = 0; h < kPartials; ++h)
@@ -109,7 +116,8 @@ void PadEngine::updateCoefficients (Voice& v)
             pt.ic1 = pt.ic2 = 0;
             continue;
         }
-        const double q = std::clamp (f / bw, 0.7, 40000.0);
+        const double qRing = std::clamp (f / bw, 0.7, 40000.0);
+        const double q = std::exp (std::log (kColorQ) + focus * (std::log (qRing) - std::log (kColorQ)));
         const double g = std::tan (kPi * f / sr);
         pt.k = 1.0 / q;
         pt.a1 = 1.0 / (1.0 + g * (g + pt.k));

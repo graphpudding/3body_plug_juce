@@ -20,6 +20,9 @@ struct PadParams
     double attackSeconds = 0.5;
     double releaseSeconds = 2.5;
     double glideRange = 12;    // полутонов, для Glide
+    // Focus: 0 = Color (низкая добротность — вход окрашивается аккордом, тембр
+    // сохраняется), 1 = Ring (высокая добротность от Decay — резонатор поёт сам).
+    double focus = 1.0;
     NoteMode mode = NoteMode::Quantized;
 };
 

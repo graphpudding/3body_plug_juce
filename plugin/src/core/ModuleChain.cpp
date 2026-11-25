@@ -28,6 +28,7 @@ void ResonatorModule::update (const ModuleSettings& s, const ModuleContext& ctx)
     PadParams p;
     p.decaySeconds = s.decay;
     p.brightness = s.brightness;
+    p.focus = s.focus;
     p.attackSeconds = s.attack;
     p.releaseSeconds = s.release;
     p.glideRange = ctx.glideRange;

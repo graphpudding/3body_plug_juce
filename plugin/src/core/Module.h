@@ -30,6 +30,7 @@ struct ModuleSettings
     // Resonator
     float decay = 4.0f;          // T60, с
     float brightness = 0.5f;     // 0…1
+    float focus = 0.0f;          // 0 = Color (окрашивает вход), 1 = Ring (поёт своими нотами)
 
     // Shift
     float grainMs = 90.0f;       // длина зерна, мс (короче — чётче атаки, длиннее — глаже)

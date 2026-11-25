@@ -22,7 +22,7 @@ public:
     void releaseAll() override { engine.releaseAll(); }
     int activeVoices() const override { return engine.activeVoices(); }
     bool isSounding() const override { return engine.anyVoice(); }
-    double tailSeconds (const ModuleSettings& s) const override { return (double) s.decay + (double) s.release; }
+    double tailSeconds (const ModuleSettings& s) const override { return (double) s.decay * s.focus + (double) s.release; }
 
 private:
     PadEngine engine;

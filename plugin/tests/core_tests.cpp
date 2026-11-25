@@ -101,13 +101,14 @@ static void testMusic()
 
 struct RunResult { double peak = 0, rms = 0; bool finite = true; int voices = 0; };
 
-static RunResult runEngine (NoteMode mode, bool silentInput, double seconds)
+static RunResult runEngine (NoteMode mode, bool silentInput, double seconds, double focus = 1.0)
 {
     const double sr = 48000;
     const int chunk = 32;
     PadEngine eng;
     PadParams pp;
     pp.mode = mode;
+    pp.focus = focus;
     eng.prepare (sr);
     eng.setParams (pp);
 
@@ -148,6 +149,18 @@ static RunResult runEngine (NoteMode mode, bool silentInput, double seconds)
     res.rms = std::sqrt (sum2 / (double) count);
     res.voices = eng.activeVoices();
     return res;
+}
+
+static void testColor()
+{
+    // Color: широкие полосы — вход проходит почти с исходной громкостью, без «звона»
+    const auto color = runEngine (NoteMode::Quantized, false, 3.0, 0.0);
+    const auto half = runEngine (NoteMode::Quantized, false, 3.0, 0.5);
+    CHECK (color.finite && half.finite, "color non-finite");
+    CHECK (color.rms > 0.02 && color.peak < 20.0, "color rms %g peak %g", color.rms, color.peak);
+    const auto silent = runEngine (NoteMode::Quantized, true, 1.0, 0.0);
+    CHECK (silent.peak <= 0.0, "color: silence → silence");
+    std::printf ("focus 0 (Color): rms %.3f peak %.3f | focus 0.5: rms %.3f peak %.3f\n", color.rms, color.peak, half.rms, half.peak);
 }
 
 static void testEngine()
@@ -290,6 +303,7 @@ int main (int argc, char** argv)
     testEngine();
     testChain();
     testShift();
+    testColor();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

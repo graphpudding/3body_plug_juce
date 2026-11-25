@@ -66,7 +66,9 @@ void ModuleSettingsPanel::rebuild()
     else if (m.type == tb::ModuleType::Resonator)
     {
             params = {
-                { "Decay",      &tb::ModuleSettings::decay,      0.2, 20.0, 3.0, fmtSeconds },
+                { juce::String (juce::CharPointer_UTF8 ("Focus (Color \xe2\x86\x92 Ring)")), &tb::ModuleSettings::focus, 0.0, 1.0, 0.5,
+                  [] (double v) { return v < 0.02 ? juce::String ("Color") : v > 0.98 ? juce::String ("Ring") : juce::String (juce::roundToInt (v * 100.0)) + " %"; } },
+                { "Decay (Ring)", &tb::ModuleSettings::decay,      0.2, 20.0, 3.0, fmtSeconds },
                 { "Brightness", &tb::ModuleSettings::brightness, 0.0, 1.0,  0.5, fmtPercent },
                 { "Attack",     &tb::ModuleSettings::attack,     0.005, 5.0, 0.5, fmtSeconds },
                 { "Release",    &tb::ModuleSettings::release,    0.05, 10.0, 1.5, fmtSeconds },
