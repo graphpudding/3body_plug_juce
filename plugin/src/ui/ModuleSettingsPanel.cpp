@@ -53,7 +53,17 @@ void ModuleSettingsPanel::rebuild()
     const auto& m = processor.getConfig().modules[(size_t) body];
     shownType = m.type;
 
-    if (m.type == tb::ModuleType::Resonator)
+    if (m.type == tb::ModuleType::Shift)
+    {
+        params = {
+            { "Grain",   &tb::ModuleSettings::grainMs, 10.0, 300.0, 80.0, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; } },
+            { "Spread",  &tb::ModuleSettings::spread,  0.0, 1.0, 0.5, fmtPercent },
+            { "Range",   &tb::ModuleSettings::rangeOct, 1.0, 4.0, 2.5, [] (double v) { const int o = juce::roundToInt (v); return juce::String (o) + (o == 1 ? " octave" : " octaves"); } },
+            { "Attack",  &tb::ModuleSettings::attack,  0.005, 5.0, 0.5, fmtSeconds },
+            { "Release", &tb::ModuleSettings::release, 0.05, 10.0, 1.5, fmtSeconds },
+        };
+    }
+    else if (m.type == tb::ModuleType::Resonator)
     {
             params = {
                 { "Decay",      &tb::ModuleSettings::decay,      0.2, 20.0, 3.0, fmtSeconds },
@@ -69,8 +79,9 @@ void ModuleSettingsPanel::rebuild()
         auto s = std::make_unique<juce::Slider>();
         s->setSliderStyle (juce::Slider::LinearHorizontal);
         s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 22);
-        s->setRange (prm.min, prm.max, 0.0);
-        s->setSkewFactorFromMidPoint (prm.centre);
+        const bool stepped = prm.field == &tb::ModuleSettings::rangeOct; // целые октавы
+        s->setRange (prm.min, prm.max, stepped ? 1.0 : 0.0);
+        if (! stepped) s->setSkewFactorFromMidPoint (prm.centre);
         s->setValue (m.*(prm.field), juce::dontSendNotification);
         s->textFromValueFunction = prm.format;
         s->updateText();

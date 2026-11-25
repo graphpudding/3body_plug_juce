@@ -135,7 +135,7 @@ private:
     void pushFullConfig();                   // Rebuild + все правки
     void rebuildBaseSystem();
     void updateTail();
-    std::atomic<double> tailSeconds { 6.5 };
+    std::atomic<double> tailSeconds { 2.6 };
     void applyCommand (const Command& c);
     void publishSnapshot (int numSamples);
 

@@ -27,7 +27,8 @@ add_library(threebody_core STATIC
     src/core/Scenarios.cpp
     src/core/Music.cpp
     src/core/PadEngine.cpp
-    src/core/ModuleChain.cpp)
+    src/core/ModuleChain.cpp
+    src/core/ShiftModule.cpp)
 target_include_directories(threebody_core PUBLIC src/core)
 set_target_properties(threebody_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

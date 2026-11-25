@@ -18,7 +18,7 @@ const char* moduleTypeName (ModuleType t)
 
 bool moduleTypeImplemented (ModuleType t)
 {
-    return t == ModuleType::Resonator;
+    return t == ModuleType::Resonator || t == ModuleType::Shift;
 }
 
 // ── Resonator ────────────────────────────────────────────────────────────────
@@ -54,6 +54,7 @@ Module* ModuleChain::Slot::module (ModuleType t)
     switch (t)
     {
         case ModuleType::Resonator: return &resonator;
+        case ModuleType::Shift:     return &shift;
         default:                    return nullptr; // ещё не реализован — слот молчит
     }
 }
@@ -62,13 +63,19 @@ void ModuleChain::prepare (double sampleRate)
 {
     sr = sampleRate;
     for (auto& s : slots)
+    {
         s.resonator.prepare (sr);
+        s.shift.prepare (sr);
+    }
 }
 
 void ModuleChain::reset()
 {
     for (auto& s : slots)
+    {
         s.resonator.reset();
+        s.shift.reset();
+    }
 }
 
 void ModuleChain::setSettings (int body, const ModuleSettings& s)
@@ -134,6 +141,7 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
         ctx.numTargets = count;
         ctx.mode = mp.mode;
         ctx.glideRange = glideRange;
+        ctx.root = mp.root;
         ctx.position = sys[body].position;
         ctx.velocity = sys[body].velocity;
         ctx.fieldRadius = mp.fieldRadius;
@@ -171,6 +179,7 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
                 {
                     ModuleContext empty;
                     empty.mode = mp.mode;
+                    empty.root = mp.root;
                     m->update (settings[i], empty);
                     float zl[kMaxChunk], zr[kMaxChunk], ol[kMaxChunk], orr[kMaxChunk];
                     for (int j = 0; j < n; ++j) zl[j] = zr[j] = 0.0f;

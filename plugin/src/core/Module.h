@@ -18,16 +18,23 @@ bool moduleTypeImplemented (ModuleType t);
 // Настройки модуля одного извлекателя (POD — передаётся в аудиопоток командой).
 struct ModuleSettings
 {
-    ModuleType type = ModuleType::Resonator;
+    ModuleType type = ModuleType::Shift;
     int   source = kSourceInput; // kSourceInput или индекс тела-извлекателя выше по цепочке
     float level = 1.0f;          // усиление выхода модуля (линейное)
     bool  toOutput = true;       // звучит сам или только подаёт сигнал дальше
 
+    // огибающая голосов (Resonator, Shift)
+    float attack = 0.5f;         // с
+    float release = 2.5f;        // с
+
     // Resonator
     float decay = 4.0f;          // T60, с
     float brightness = 0.5f;     // 0…1
-    float attack = 0.5f;         // с
-    float release = 2.5f;        // с
+
+    // Shift
+    float grainMs = 90.0f;       // длина зерна, мс (короче — чётче атаки, длиннее — глаже)
+    float spread = 0.5f;         // стерео-ширина 0…1
+    float rangeOct = 1.0f;       // диапазон смещений, октав (1…4): дальние кольца сворачиваются
 };
 
 // Что модуль знает о своём извлекателе на этом control-тике.
@@ -37,6 +44,7 @@ struct ModuleContext
     int numTargets = 0;
     NoteMode mode = NoteMode::Quantized;
     double glideRange = 12;
+    int root = 48;
     Vec3 position, velocity;
     double fieldRadius = 40;
 };

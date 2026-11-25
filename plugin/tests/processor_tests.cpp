@@ -102,6 +102,7 @@ static void testStateRoundTrip()
         const auto chain = a->getConfig().chainOrder (a->getBaseSystem());
         CHECK (chain.size() >= 2, "swarm extractors %d", (int) chain.size());
         tb::ModuleSettings m;
+        m.type = tb::ModuleType::Resonator;
         m.decay = 7.5f; m.level = 0.4f; m.toOutput = false;
         a->setBodyModule (chain[0], m);
         m.source = chain[0]; m.toOutput = true;

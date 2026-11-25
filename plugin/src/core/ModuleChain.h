@@ -7,6 +7,7 @@
 
 #include "Module.h"
 #include "PadEngine.h"
+#include "ShiftModule.h"
 
 namespace tb {
 
@@ -58,7 +59,8 @@ private:
     struct Slot
     {
         ResonatorModule resonator;
-        ModuleType activeType = ModuleType::Resonator;
+        ShiftModule shift;
+        ModuleType activeType = ModuleType::Shift;
         float outL[kMaxChunk] {}, outR[kMaxChunk] {};
         bool processed = false;
 

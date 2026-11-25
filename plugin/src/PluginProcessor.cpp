@@ -148,6 +148,8 @@ void ThreeBodyPadProcessor::updateTail()
     for (const auto& m : config.modules)
         if (m.type == tb::ModuleType::Resonator)
             t = juce::jmax (t, (double) m.decay + (double) m.release);
+        else if (m.type == tb::ModuleType::Shift)
+            t = juce::jmax (t, (double) m.release + m.grainMs * 0.001);
     tailSeconds.store (t);
 }
 
@@ -460,6 +462,9 @@ juce::ValueTree moduleToTree (int index, const tb::ModuleSettings& m, int order)
     t.setProperty ("brightness", m.brightness, nullptr);
     t.setProperty ("attack", m.attack, nullptr);
     t.setProperty ("release", m.release, nullptr);
+    t.setProperty ("grainMs", m.grainMs, nullptr);
+    t.setProperty ("spread", m.spread, nullptr);
+    t.setProperty ("rangeOct", m.rangeOct, nullptr);
     return t;
 }
 
@@ -474,6 +479,9 @@ tb::ModuleSettings moduleFromTree (const juce::ValueTree& t)
     m.brightness = t.getProperty ("brightness", m.brightness);
     m.attack = t.getProperty ("attack", m.attack);
     m.release = t.getProperty ("release", m.release);
+    m.grainMs = t.getProperty ("grainMs", m.grainMs);
+    m.spread = t.getProperty ("spread", m.spread);
+    m.rangeOct = t.getProperty ("rangeOct", m.rangeOct);
     return m;
 }
 } // namespace

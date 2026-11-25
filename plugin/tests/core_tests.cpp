@@ -7,6 +7,7 @@
 #include "../src/core/Music.h"
 #include "../src/core/PadEngine.h"
 #include "../src/core/ModuleChain.h"
+#include "../src/core/ShiftModule.h"
 
 #include <cstdio>
 #include <cstring>
@@ -217,6 +218,69 @@ static void testChain()
     std::printf ("chain: both %.4f serial %.4f\n", both, serial);
 }
 
+// мощность сигнала на частоте f (Гёрцель)
+static double goertzel (const std::vector<float>& x, double f, double sr)
+{
+    const double w = 2 * 3.14159265358979323846 * f / sr, c = 2 * std::cos (w);
+    double s1 = 0, s2 = 0;
+    for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+    return s1 * s1 + s2 * s2 - c * s1 * s2;
+}
+
+static void testShift()
+{
+    const double sr = 48000;
+    for (int offset : { 0, 7, 12, 19 })
+    {
+        ShiftModule m;
+        m.prepare (sr);
+        ModuleSettings st;
+        st.attack = 0.005f;
+        st.rangeOct = 2.0f;
+        ModuleContext ctx;
+        ctx.root = 48;
+        VoiceTarget t;
+        t.key = voiceKey (1, 0);
+        t.note = 48 + offset;
+        t.pitch = (float) t.note;
+        ctx.targets = &t;
+        ctx.numTargets = 1;
+
+        std::vector<float> out;
+        float inL[32], inR[32], ol[32], orr[32];
+        long idx = 0;
+        for (int c = 0; c < (int) (1.0 * sr / 32); ++c)
+        {
+            m.update (st, ctx);
+            for (int i = 0; i < 32; ++i, ++idx) inL[i] = inR[i] = (float) std::sin (2 * 3.14159265358979323846 * 440.0 * (double) idx / sr) * 0.5f;
+            m.process (inL, inR, ol, orr, 32);
+            for (int i = 0; i < 32; ++i) { CHECK (std::isfinite (ol[i]), "shift non-finite"); if (c > 300) out.push_back (ol[i]); }
+        }
+        const double want = 440.0 * std::pow (2.0, offset / 12.0);
+        const double pWant = goertzel (out, want, sr), pOrig = goertzel (out, 440.0, sr);
+        if (offset == 0)
+            CHECK (pWant > 1e3, "shift 0: passthrough power %g", pWant);
+        else
+            CHECK (pWant > 20 * pOrig, "shift %+d: power at %.1f Hz %.3g vs at 440 Hz %.3g", offset, want, pWant, pOrig);
+        std::printf ("shift %+3d st: %.1f Hz / 440 Hz power ratio %.1f\n", offset, want, offset == 0 ? 1.0 : pWant / std::max (pOrig, 1e-12));
+    }
+
+    // пустота — без сдвига; смещение от корня
+    ModuleContext ctx;
+    ctx.root = 48;
+    VoiceTarget v;
+    v.key = voiceKey (2, kVoidSource);
+    v.note = 36;
+    CHECK (ShiftModule::offsetFor (v, ctx, 1) == 0.0, "void offset 0");
+    v.key = voiceKey (2, 0);
+    v.note = 55;
+    CHECK (ShiftModule::offsetFor (v, ctx, 1) == 7.0, "ring offset");
+    v.note = 48 + 29; // далёкое кольцо: +29 → свернуть в октаву = +5, в 2 октавы = +5, в 3 = +29
+    CHECK (ShiftModule::offsetFor (v, ctx, 1) == 5.0, "fold 1 oct: %g", ShiftModule::offsetFor (v, ctx, 1));
+    CHECK (ShiftModule::offsetFor (v, ctx, 2) == 5.0, "fold 2 oct: %g", ShiftModule::offsetFor (v, ctx, 2));
+    CHECK (ShiftModule::offsetFor (v, ctx, 3) == 29.0, "fold 3 oct: %g", ShiftModule::offsetFor (v, ctx, 3));
+}
+
 int main (int argc, char** argv)
 {
     if (argc > 1 && std::strcmp (argv[1], "dump") == 0)
@@ -225,6 +289,7 @@ int main (int argc, char** argv)
     testMusic();
     testEngine();
     testChain();
+    testShift();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
