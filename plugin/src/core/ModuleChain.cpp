@@ -12,13 +12,14 @@ const char* moduleTypeName (ModuleType t)
         case ModuleType::Shift:      return "Shift";
         case ModuleType::Freeze:     return "Freeze";
         case ModuleType::Modulation: return "Modulation";
+        case ModuleType::Bend:       return "Bend";
         default:                     return "?";
     }
 }
 
 bool moduleTypeImplemented (ModuleType t)
 {
-    return t == ModuleType::Resonator || t == ModuleType::Shift;
+    return t == ModuleType::Resonator || t == ModuleType::Shift || t == ModuleType::Bend;
 }
 
 // ── Resonator ────────────────────────────────────────────────────────────────
@@ -86,6 +87,7 @@ Module* ModuleChain::Slot::module (ModuleType t)
     {
         case ModuleType::Resonator: return &resonator;
         case ModuleType::Shift:     return &shift;
+        case ModuleType::Bend:      return &bend;
         default:                    return nullptr; // ещё не реализован — слот молчит
     }
 }
@@ -97,6 +99,7 @@ void ModuleChain::prepare (double sampleRate)
     {
         s.resonator.prepare (sr);
         s.shift.prepare (sr);
+        s.bend.prepare (sr);
     }
 }
 
@@ -106,6 +109,7 @@ void ModuleChain::reset()
     {
         s.resonator.reset();
         s.shift.reset();
+        s.bend.reset();
     }
 }
 
@@ -179,6 +183,9 @@ void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const
         ctx.position = sys[body].position;
         ctx.velocity = sys[body].velocity;
         ctx.fieldRadius = mp.fieldRadius;
+        for (int c = 0; c < sys.count; ++c)
+            if (c != body && sys[c].role == Role::Carrier)
+                ctx.carrierDistance = std::min (ctx.carrierDistance, (sys[c].position - sys[body].position).length());
 
         if (m == nullptr)
         {

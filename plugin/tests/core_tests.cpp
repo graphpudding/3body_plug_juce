@@ -8,6 +8,7 @@
 #include "../src/core/PadEngine.h"
 #include "../src/core/ModuleChain.h"
 #include "../src/core/ShiftModule.h"
+#include "../src/core/BendModule.h"
 
 #include <cstdio>
 #include <cstring>
@@ -356,6 +357,44 @@ static void testShift()
     CHECK (ShiftModule::offsetFor (v, ctx, 3) == 29.0, "fold 3 oct: %g", ShiftModule::offsetFor (v, ctx, 3));
 }
 
+static void testBend()
+{
+    // натяжение: граница поля — 0, носитель — 1, линейно при curve 0
+    CHECK (BendModule::tension (40, 40, 0) == 0.0 && BendModule::tension (50, 40, 0) == 0.0, "tension edge/outside");
+    CHECK (std::abs (BendModule::tension (0, 40, 0) - 1.0) < 1e-12, "tension at carrier");
+    CHECK (std::abs (BendModule::tension (20, 40, 0) - 0.5) < 1e-12, "tension linear half");
+    CHECK (BendModule::tension (20, 40, 1) < 0.05, "curve 1: almost nothing at half");
+
+    const double sr = 48000;
+    for (double dist : { 0.0, 20.0, 60.0 })
+    {
+        BendModule m;
+        m.prepare (sr);
+        ModuleSettings st;
+        st.bendAmount = 2; st.bendCurve = 0; st.vibDepth = 0; st.bendResponse = 0.02f;
+        ModuleContext ctx;
+        ctx.fieldRadius = 40;
+        ctx.carrierDistance = dist;
+        std::vector<float> out;
+        float inL[32], inR[32], ol[32], orr[32];
+        long idx = 0;
+        for (int c = 0; c < (int) (1.0 * sr / 32); ++c)
+        {
+            m.update (st, ctx);
+            for (int i = 0; i < 32; ++i, ++idx) inL[i] = inR[i] = (float) std::sin (2 * 3.14159265358979323846 * 440.0 * (double) idx / sr) * 0.5f;
+            m.process (inL, inR, ol, orr, 32);
+            for (int i = 0; i < 32; ++i) { CHECK (std::isfinite (ol[i]), "bend non-finite"); if (c > 300) out.push_back (ol[i]); }
+        }
+        const double wantSt = dist >= 40 ? 0.0 : 2.0 * (1.0 - dist / 40.0);
+        const double want = 440.0 * std::pow (2.0, wantSt / 12.0);
+        const double pw = goertzel (out, want, sr);
+        const double p440 = dist >= 40 ? 1.0 : goertzel (out, 440.0, sr);
+        std::printf ("bend at distance %4.0f: expected %+.2f st (%.1f Hz), power ratio vs 440 Hz %.1f\n", dist, wantSt, want, dist >= 40 ? 1.0 : pw / std::max (p440, 1e-12));
+        if (dist < 40) CHECK (pw > 10 * p440, "bend at %g: %.1f Hz not dominant", dist, want);
+        else CHECK (pw > 1e3, "outside field: passthrough");
+    }
+}
+
 int main (int argc, char** argv)
 {
     if (argc > 1 && std::strcmp (argv[1], "dump") == 0)
@@ -367,6 +406,7 @@ int main (int argc, char** argv)
     testShift();
     testColor();
     testAgc();
+    testBend();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

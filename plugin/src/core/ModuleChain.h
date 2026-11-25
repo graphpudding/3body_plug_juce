@@ -8,6 +8,7 @@
 #include "Module.h"
 #include "PadEngine.h"
 #include "ShiftModule.h"
+#include "BendModule.h"
 
 namespace tb {
 
@@ -65,6 +66,7 @@ private:
     {
         ResonatorModule resonator;
         ShiftModule shift;
+        BendModule bend;
         ModuleType activeType = ModuleType::Shift;
         float outL[kMaxChunk] {}, outR[kMaxChunk] {};
         bool processed = false;

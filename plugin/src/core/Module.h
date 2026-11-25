@@ -8,7 +8,7 @@
 
 namespace tb {
 
-enum class ModuleType : int { Resonator = 0, Shift = 1, Freeze = 2, Modulation = 3, NumTypes };
+enum class ModuleType : int { Resonator = 0, Shift = 1, Freeze = 2, Modulation = 3, Bend = 4, NumTypes };
 constexpr int kNumModuleTypes = (int) ModuleType::NumTypes;
 constexpr int kSourceInput = -1; // источник — вход дорожки
 constexpr float kVolumeMinDb = -60.0f; // низ ползунка громкости = полная тишина
@@ -42,6 +42,13 @@ struct ModuleSettings
     float grainMs = 90.0f;       // длина зерна, мс (короче — чётче атаки, длиннее — глаже)
     float spread = 0.5f;         // стерео-ширина 0…1
     float rangeOct = 1.0f;       // диапазон смещений, октав (1…4): дальние кольца сворачиваются
+
+    // Bend (Grain — общий с Shift)
+    float bendAmount = 2.0f;     // полутона при полном натяжении (у носителя), −12…+12
+    float bendCurve = 0.3f;      // 0 — линейно от границы поля, 1 — тянет только у носителя
+    float bendResponse = 0.15f;  // инерция струны, с (отпускается в 1.6 раза медленнее)
+    float vibDepth = 0.25f;      // глубина вибрато при полном натяжении, полутона
+    float vibRate = 5.5f;        // частота вибрато, Гц
 };
 
 // Что модуль знает о своём извлекателе на этом control-тике.
@@ -54,6 +61,7 @@ struct ModuleContext
     int root = 48;
     Vec3 position, velocity;
     double fieldRadius = 40;
+    double carrierDistance = 1e9; // до ближайшего носителя
 };
 
 class Module

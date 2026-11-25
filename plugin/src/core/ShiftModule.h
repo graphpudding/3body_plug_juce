@@ -9,7 +9,7 @@
 // полпериода, — их сумма даёт непрерывный сдвинутый сигнал.
 
 #include "Module.h"
-#include <vector>
+#include "DelayShifter.h"
 
 namespace tb {
 
@@ -47,10 +47,7 @@ private:
     Voice* find (std::uint32_t key);
     Voice* alloc();
     void start (Voice& v, const VoiceTarget& t, double offset);
-    float read (const std::vector<float>& buf, double pos) const;
-
-    std::vector<float> bufL, bufR;
-    int mask = 0, writePos = 0;
+    DelayShifter shifter;
     double sr = 48000;
 
     Voice voices[kMaxVoices];

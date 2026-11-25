@@ -53,7 +53,21 @@ void ModuleSettingsPanel::rebuild()
     const auto& m = processor.getConfig().modules[(size_t) body];
     shownType = m.type;
 
-    if (m.type == tb::ModuleType::Shift)
+    if (m.type == tb::ModuleType::Bend)
+    {
+        auto st = [] (double v) { return (v > 0.005 ? "+" : "") + juce::String (v, 2) + " st"; };
+        params = {
+            { "Amount",   &tb::ModuleSettings::bendAmount,   -12.0, 12.0, 0.0, st },
+            { "Curve",    &tb::ModuleSettings::bendCurve,    0.0, 1.0, 0.5,
+              [] (double v) { return v < 0.02 ? juce::String ("linear") : juce::String (juce::roundToInt (v * 100.0)) + " %"; } },
+            { "Response", &tb::ModuleSettings::bendResponse, 0.005, 2.0, 0.2, fmtSeconds },
+            { "Vibrato depth", &tb::ModuleSettings::vibDepth, 0.0, 1.0, 0.3, st },
+            { "Vibrato rate",  &tb::ModuleSettings::vibRate,  0.5, 12.0, 5.0,
+              [] (double v) { return juce::String (v, 1) + " Hz"; } },
+            { "Grain",    &tb::ModuleSettings::grainMs, 10.0, 300.0, 80.0, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; } },
+        };
+    }
+    else if (m.type == tb::ModuleType::Shift)
     {
         params = {
             { "Grain",   &tb::ModuleSettings::grainMs, 10.0, 300.0, 80.0, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; } },

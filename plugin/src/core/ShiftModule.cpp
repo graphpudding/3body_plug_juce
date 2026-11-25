@@ -6,27 +6,19 @@ namespace tb {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kMinDelay = 2.0;  // сэмплов — чтобы не читать ещё не записанное
 constexpr double kSilent = 1e-5;
 } // namespace
 
 void ShiftModule::prepare (double sampleRate)
 {
     sr = sampleRate > 0 ? sampleRate : 48000;
-    // буфер ≥ 0.6 с (зерно до 300 мс + запас), степень двойки — индекс по маске
-    int size = 1;
-    while (size < (int) (sr * 0.6)) size <<= 1;
-    bufL.assign ((size_t) size, 0.0f);
-    bufR.assign ((size_t) size, 0.0f);
-    mask = size - 1;
+    shifter.prepare (sr); // ≥ 0.6 с: зерно до 300 мс + запас
     reset();
 }
 
 void ShiftModule::reset()
 {
-    std::fill (bufL.begin(), bufL.end(), 0.0f);
-    std::fill (bufR.begin(), bufR.end(), 0.0f);
-    writePos = 0;
+    shifter.clear();
     for (auto& v : voices) v = Voice {};
 }
 
@@ -116,29 +108,13 @@ void ShiftModule::update (const ModuleSettings& s, const ModuleContext& ctx)
             voices[i].releasing = true;
 }
 
-float ShiftModule::read (const std::vector<float>& buf, double pos) const
-{
-    // линейная интерполяция в кольцевом буфере (pos — абсолютная позиция, может быть < 0)
-    const double fl = std::floor (pos);
-    const int i0 = (int) fl & mask;
-    const int i1 = (i0 + 1) & mask;
-    const float f = (float) (pos - fl);
-    return buf[(size_t) i0] + (buf[(size_t) i1] - buf[(size_t) i0]) * f;
-}
-
 void ShiftModule::process (const float* inL, const float* inR, float* outL, float* outR, int n)
 {
     for (int i = 0; i < n; ++i) outL[i] = outR[i] = 0.0f;
-    if (bufL.empty()) return;
+    if (! shifter.ready()) return;
 
     // вход пишется в буфер всегда (даже без голосов) — новый голос сразу имеет историю
-    const int start = writePos;
-    for (int s = 0; s < n; ++s)
-    {
-        bufL[(size_t) ((start + s) & mask)] = inL[s];
-        bufR[(size_t) ((start + s) & mask)] = inR[s];
-    }
-    writePos = (start + n) & mask;
+    const int start = shifter.write (inL, inR, n);
 
     const double grain = std::clamp ((double) settings.grainMs, 10.0, 300.0) * 0.001 * sr;
     const double spreadPhase = 0.25 * std::clamp ((double) settings.spread, 0.0, 1.0);
@@ -155,22 +131,10 @@ void ShiftModule::process (const float* inL, const float* inR, float* outL, floa
             v.offset = v.offsetTarget + (v.offset - v.offsetTarget) * offsetCoef;
             v.pan = v.panTarget + (v.pan - v.panTarget) * panCoef;
 
-            const double ratio = std::pow (2.0, v.offset / 12.0);
-            v.phase += (1.0 - ratio) / grain;
-            v.phase -= std::floor (v.phase);
-
-            const double now = (double) (start + s); // позиция только что записанного сэмпла
-            auto tap = [&] (const std::vector<float>& buf, double ph)
-            {
-                ph -= std::floor (ph);
-                const double pb = ph + 0.5 - std::floor (ph + 0.5);
-                const double wa = std::sin (kPi * ph), wb = std::sin (kPi * pb);
-                return read (buf, now - kMinDelay - ph * grain) * (float) (wa * wa)
-                     + read (buf, now - kMinDelay - pb * grain) * (float) (wb * wb);
-            };
-
-            const float yl = tap (bufL, v.phase);
-            const float yr = tap (bufR, v.phase + spreadPhase);
+            DelayShifter::advance (v.phase, std::pow (2.0, v.offset / 12.0), grain);
+            const double now = (double) (start + s);
+            const float yl = shifter.tap (0, now, v.phase, grain);
+            const float yr = shifter.tap (1, now, v.phase + spreadPhase, grain);
 
             const double a = (v.pan * 0.6 + 1.0) * 0.25 * kPi; // мягкая панорама по X тела
             const double gl = std::cos (a) * 1.4142, gr = std::sin (a) * 1.4142;

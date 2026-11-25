@@ -162,10 +162,46 @@ static void testCommandOverflow()
     CHECK (std::abs (s.bodies[1].mass - 9.0f) < 1e-4f, "overflow: last edit lost (mass %g)", (double) s.bodies[1].mass);
 }
 
+// Резонатор через весь процессор (setBodyModule → команда → цепочка): пила 220 Гц, mix 100%
+static void testResonatorThroughPlugin()
+{
+    for (float focus : { 0.0f, 1.0f })
+    {
+        auto p = makeProcessor (2, 2, 48000, 512);
+        p->getAPVTS().getParameter (pid::mix)->setValueNotifyingHost (1.0f);
+        for (int i : p->getConfig().chainOrder (p->getBaseSystem()))
+        {
+            tb::ModuleSettings m;
+            m.type = tb::ModuleType::Resonator;
+            m.focus = focus;
+            p->setBodyModule (i, m);
+        }
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        double s2 = 0, i2 = 0; long idx = 0, n = 0;
+        for (int b = 0; b < 48000 * 4 / 512; ++b)
+        {
+            for (int i = 0; i < 512; ++i, ++idx)
+            {
+                const float x = (float) (0.5 * (2.0 * std::fmod ((double) idx * 220.0 / 48000.0, 1.0) - 1.0));
+                buf.setSample (0, i, x); buf.setSample (1, i, x);
+                if (b > 90) i2 += x * x;
+            }
+            p->processBlock (buf, midi);
+            if (b > 90)
+                for (int i = 0; i < 512; ++i) { s2 += buf.getSample (0, i) * buf.getSample (0, i); ++n; }
+        }
+        const double db = 20 * std::log10 (std::sqrt (s2 / n) / std::sqrt (i2 / n) + 1e-12);
+        std::printf ("plugin resonator focus %.0f, saw 220 Hz, mix 100%%: %.1f dB vs input\n", focus, db);
+        CHECK (db > -20.0, "resonator inaudible through plugin (%.1f dB)", db);
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
     testAudioPath();
+    testResonatorThroughPlugin();
     testStateRoundTrip();
     testCommandOverflow();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);

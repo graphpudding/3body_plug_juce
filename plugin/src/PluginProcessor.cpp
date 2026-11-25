@@ -150,6 +150,8 @@ void ThreeBodyPadProcessor::updateTail()
             t = juce::jmax (t, (double) m.decay * m.focus + (double) m.release);
         else if (m.type == tb::ModuleType::Shift)
             t = juce::jmax (t, (double) m.release + m.grainMs * 0.001);
+        else if (m.type == tb::ModuleType::Bend)
+            t = juce::jmax (t, m.grainMs * 0.001);
     tailSeconds.store (t);
 }
 
@@ -470,6 +472,11 @@ juce::ValueTree moduleToTree (int index, const tb::ModuleSettings& m, int order)
     t.setProperty ("grainMs", m.grainMs, nullptr);
     t.setProperty ("spread", m.spread, nullptr);
     t.setProperty ("rangeOct", m.rangeOct, nullptr);
+    t.setProperty ("bendAmount", m.bendAmount, nullptr);
+    t.setProperty ("bendCurve", m.bendCurve, nullptr);
+    t.setProperty ("bendResponse", m.bendResponse, nullptr);
+    t.setProperty ("vibDepth", m.vibDepth, nullptr);
+    t.setProperty ("vibRate", m.vibRate, nullptr);
     return t;
 }
 
@@ -490,6 +497,11 @@ tb::ModuleSettings moduleFromTree (const juce::ValueTree& t)
     m.grainMs = t.getProperty ("grainMs", m.grainMs);
     m.spread = t.getProperty ("spread", m.spread);
     m.rangeOct = t.getProperty ("rangeOct", m.rangeOct);
+    m.bendAmount = t.getProperty ("bendAmount", m.bendAmount);
+    m.bendCurve = t.getProperty ("bendCurve", m.bendCurve);
+    m.bendResponse = t.getProperty ("bendResponse", m.bendResponse);
+    m.vibDepth = t.getProperty ("vibDepth", m.vibDepth);
+    m.vibRate = t.getProperty ("vibRate", m.vibRate);
     return m;
 }
 } // namespace
