@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Three-Body — Gravity Sim</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="renderCanvas" touch-action="none"></canvas>
+
+    <div id="panel">
+      <h1>3&#8209;Body</h1>
+
+      <label class="slider">
+        <span>Scenario</span>
+        <select id="scenario"></select>
+      </label>
+
+      <div class="row">
+        <button id="btnPlay">⏸ Pause</button>
+        <button id="btnReset">↻ Reset</button>
+      </div>
+
+      <label class="slider">
+        <span>Time speed: <b id="speedVal">1.0×</b></span>
+        <input id="speed" type="range" min="0" max="20" step="0.1" value="1" />
+      </label>
+
+      <label class="check">
+        <input id="trails" type="checkbox" checked />
+        <span>Show trails</span>
+      </label>
+
+      <label class="check">
+        <input id="grid" type="checkbox" checked />
+        <span>Reference grid</span>
+      </label>
+
+      <label class="slider">
+        <span>Trail length: <b id="trailVal">260</b></span>
+        <input id="trailLen" type="range" min="0" max="600" step="10" value="260" />
+      </label>
+
+      <label class="check">
+        <input id="randomize" type="checkbox" />
+        <span>Random parameters (mass/position)</span>
+      </label>
+
+      <div id="bodiesHead">Music</div>
+      <label class="slider">
+        <span>Note mode</span>
+        <select id="mode">
+          <option value="quantized">Quantized (step)</option>
+          <option value="glide">Glide (portamento)</option>
+          <option value="wave">Wave (no retrigger)</option>
+        </select>
+      </label>
+      <label class="slider">
+        <span>Glide range: <b id="pbVal">12</b> st</span>
+        <input id="pbRange" type="range" min="2" max="48" step="1" value="12" />
+      </label>
+      <label class="slider">
+        <span>Default scale</span>
+        <select id="scale"></select>
+      </label>
+      <label class="slider">
+        <span>Root: <b id="rootVal">C3</b></span>
+        <input id="root" type="range" min="24" max="72" step="1" value="48" />
+      </label>
+      <label class="slider">
+        <span>Band width: <b id="bandVal">1.0×</b></span>
+        <input id="band" type="range" min="0.2" max="3" step="0.05" value="1" />
+      </label>
+      <label class="slider">
+        <span>Field radius: <b id="fieldVal">40</b></span>
+        <input id="field" type="range" min="8" max="120" step="1" value="40" />
+      </label>
+      <label class="slider">
+        <span>Void note: <b id="voidVal">C2</b></span>
+        <input id="void" type="range" min="21" max="84" step="1" value="36" />
+      </label>
+      <label class="check">
+        <input id="midiOn" type="checkbox" />
+        <span>Send MIDI</span>
+      </label>
+      <label class="slider">
+        <span>MIDI output</span>
+        <select id="midiOut"></select>
+      </label>
+
+      <div id="bodiesHead">Bodies</div>
+      <div id="bodies"></div>
+
+      <div id="readout"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

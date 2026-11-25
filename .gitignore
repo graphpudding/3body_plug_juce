@@ -1,0 +1,7 @@
+node_modules/
+dist/
+plugin/build/
+plugin/web/
+build/
+.cache/
+*.swp
