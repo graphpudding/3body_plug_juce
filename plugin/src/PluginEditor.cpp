@@ -1,159 +1,104 @@
 #include "PluginEditor.h"
 
-ThreeBodySynthEditor::ThreeBodySynthEditor (ThreeBodySynthProcessor& p)
+ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
     : AudioProcessorEditor (&p),
-      processorRef (p)
+      processorRef (p),
+      scene (p),
+      panel (p, [this] { scene.syncFromViewState(); })
 {
-    addAndMakeVisible (webView);
+    setLookAndFeel (&lnf);
+
+    addAndMakeVisible (scene);
+    viewport.setViewedComponent (&panel, false);
+    viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarThickness (8);
+    addAndMakeVisible (viewport);
+
+    panel.onGpuToggled = [this] (bool on) { setGpu (on); };
+
     setResizable (true, true);
-    setResizeLimits (600, 450, 2560, 1600);
-    setSize (1000, 720);
+    setResizeLimits (820, 560, 2560, 1600);
+    setSize (1180, 780);
 
-    // Load the built web UI via the resource provider (or dev server origin).
-    webView.goToURL (webView.getResourceProviderRoot());
+    setGpu (processorRef.getViewState().getProperty ("gpu", false));
 
-    // Push transport state to JS at ~20 Hz.
-    startTimerHz (20);
-}
-
-ThreeBodySynthEditor::~ThreeBodySynthEditor()
-{
-    stopTimer();
-}
-
-void ThreeBodySynthEditor::paint (juce::Graphics& g)
-{
-    g.fillAll (juce::Colours::black);
-}
-
-void ThreeBodySynthEditor::resized()
-{
-    webView.setBounds (getLocalBounds());
-}
-
-void ThreeBodySynthEditor::timerCallback()
-{
-    juce::DynamicObject::Ptr obj = new juce::DynamicObject();
-    obj->setProperty ("bpm", processorRef.hostBpm.load (std::memory_order_relaxed));
-    obj->setProperty ("isPlaying", processorRef.hostIsPlaying.load (std::memory_order_relaxed));
-    obj->setProperty ("ppqPosition", processorRef.hostPpqPosition.load (std::memory_order_relaxed));
-
-    webView.emitEventIfBrowserIsVisible ("transportUpdate", juce::var (obj.get()));
-}
-
-void ThreeBodySynthEditor::handleRequestState()
-{
-    juce::DynamicObject::Ptr obj = new juce::DynamicObject();
-    obj->setProperty ("json", processorRef.getUIState());
-    webView.emitEventIfBrowserIsVisible ("stateRestore", juce::var (obj.get()));
-}
-
-juce::File ThreeBodySynthEditor::getWebRootDirectory() const
-{
-    auto pluginFile = juce::File::getSpecialLocation (
-        juce::File::SpecialLocationType::currentApplicationFile);
-
-    // <binary>/../../web  → Contents/web/
-    auto webDir = pluginFile.getParentDirectory()
-                      .getParentDirectory()
-                      .getChildFile ("web");
-    if (webDir.isDirectory())
-        return webDir;
-
-    // <bundle>/Contents/web/ (pluginFile is the .vst3 itself)
-    webDir = pluginFile.getChildFile ("Contents").getChildFile ("web");
-    if (webDir.isDirectory())
-        return webDir;
-
-    // sibling <parent>/web/
-    webDir = pluginFile.getParentDirectory().getChildFile ("web");
-    if (webDir.isDirectory())
-        return webDir;
-
-    // three levels up (build-dir layout)
-    webDir = pluginFile.getParentDirectory()
-                 .getParentDirectory()
-                 .getParentDirectory()
-                 .getChildFile ("web");
-    if (webDir.isDirectory())
-        return webDir;
-
-    // fallback: source tree (development only)
-    return juce::File (__FILE__)
-        .getParentDirectory()   // src/
-        .getParentDirectory()   // plugin/
-        .getChildFile ("web");
-}
-
-std::optional<juce::WebBrowserComponent::Resource>
-ThreeBodySynthEditor::getResource (const juce::String& url)
-{
-    auto urlToRetrieve = url == "/" ? juce::String { "index.html" }
-                                    : url.fromFirstOccurrenceOf ("/", false, false);
-
-    auto webRoot = getWebRootDirectory();
-    auto file = webRoot.getChildFile (urlToRetrieve);
-
-    if (file.existsAsFile())
+#if THREEBODY_DEV_HOOKS
+    // Отладка (только -DTHREEBODY_DEV_HOOKS=ON):
+    //   THREEBODY_SCENARIO=n — сценарий при открытии; THREEBODY_GPU=1 — включить GPU;
+    //   THREEBODY_SNAPSHOT=/path/shot.png — через THREEBODY_SNAPSHOT_MS (4000) снимок окна и панели.
+    if (const auto sc = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SCENARIO", {}); sc.isNotEmpty())
+        processorRef.loadScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, sc.getIntValue()), false);
+    if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_GPU", {}) == "1")
+        setGpu (true);
+    const auto snapPath = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SNAPSHOT", {});
+    if (snapPath.isNotEmpty())
     {
-        juce::MemoryBlock data;
-        file.loadFileAsData (data);
-
-        auto ext = file.getFileExtension().trimCharactersAtStart (".");
-        auto mime = juce::String (getMimeForExtension (ext));
-
-        std::vector<std::byte> bytes (data.getSize());
-        std::memcpy (bytes.data(), data.getData(), data.getSize());
-
-        return juce::WebBrowserComponent::Resource { std::move (bytes), mime };
-    }
-
-    // SPA fallback: extension-less paths → index.html
-    if (! urlToRetrieve.contains ("."))
-    {
-        auto indexFile = webRoot.getChildFile ("index.html");
-        if (indexFile.existsAsFile())
+        juce::Component::SafePointer<ThreeBodyPadEditor> self (this);
+        const int delayMs = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SNAPSHOT_MS", "4000").getIntValue();
+        juce::Timer::callAfterDelay (delayMs, [self, snapPath]
         {
-            juce::MemoryBlock data;
-            indexFile.loadFileAsData (data);
+            if (self == nullptr) return;
+            const auto img = self->createComponentSnapshot (self->getLocalBounds());
+            juce::File f (snapPath);
+            f.deleteFile();
+            juce::FileOutputStream out (f);
+            juce::PNGImageFormat().writeImageToStream (img, out);
+            // и панель целиком (без прокрутки)
+            const auto pimg = self->panel.createComponentSnapshot (self->panel.getLocalBounds());
+            juce::File pf (snapPath.upToLastOccurrenceOf (".", false, false) + "_panel.png");
+            pf.deleteFile();
+            juce::FileOutputStream pout (pf);
+            juce::PNGImageFormat().writeImageToStream (pimg, pout);
 
-            std::vector<std::byte> bytes (data.getSize());
-            std::memcpy (bytes.data(), data.getData(), data.getSize());
-
-            return juce::WebBrowserComponent::Resource { std::move (bytes),
-                                                         juce::String { "text/html" } };
-        }
+            // замер: 30 offscreen-отрисовок сцены (тот же paint, что и на экране)
+            for (auto& v : self->scene.sectionMs) v = 0;
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 30; ++i)
+                self->scene.createComponentSnapshot (self->scene.getLocalBounds());
+            std::printf ("[dev] scene paint avg %.2f ms (%dx%d)\n",
+                         (juce::Time::getMillisecondCounterHiRes() - t0) / 30.0, self->scene.getWidth(), self->scene.getHeight());
+            const char* names[] { "grid", "fields", "trails", "bodies", "bloom", "readout" };
+            for (int i = 0; i < 6; ++i)
+                std::printf ("[dev]   %-8s %.2f ms\n", names[i], self->scene.sectionMs[i] / 30.0);
+            std::fflush (stdout);
+        });
     }
-
-    return std::nullopt;
+#endif
 }
 
-const char* ThreeBodySynthEditor::getMimeForExtension (const juce::String& extension)
+ThreeBodyPadEditor::~ThreeBodyPadEditor()
 {
-    static const std::unordered_map<juce::String, const char*> mimeMap =
-    {
-        { "html",  "text/html"                },
-        { "htm",   "text/html"                },
-        { "js",    "text/javascript"          },
-        { "mjs",   "text/javascript"          },
-        { "css",   "text/css"                 },
-        { "json",  "application/json"         },
-        { "png",   "image/png"                },
-        { "jpg",   "image/jpeg"               },
-        { "jpeg",  "image/jpeg"               },
-        { "gif",   "image/gif"                },
-        { "svg",   "image/svg+xml"            },
-        { "ico",   "image/vnd.microsoft.icon" },
-        { "woff",  "font/woff"                },
-        { "woff2", "font/woff2"               },
-        { "ttf",   "font/ttf"                 },
-        { "map",   "application/json"         },
-        { "wasm",  "application/wasm"         },
-        { "txt",   "text/plain"               }
-    };
+    glContext.detach();
+    setLookAndFeel (nullptr);
+}
 
-    if (auto it = mimeMap.find (extension.toLowerCase()); it != mimeMap.end())
-        return it->second;
+void ThreeBodyPadEditor::setGpu (bool on)
+{
+    // Тот же код рисования juce::Graphics, только рендер через OpenGL.
+    if (on && ! glContext.isAttached())
+        glContext.attachTo (*this);
+    else if (! on && glContext.isAttached())
+        glContext.detach();
+}
 
-    return "application/octet-stream";
+void ThreeBodyPadEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::bg);
+}
+
+void ThreeBodyPadEditor::paintOverChildren (juce::Graphics& g)
+{
+    // рамка панели поверх сцены
+    auto r = viewport.getBounds().toFloat();
+    g.setColour (theme::line);
+    g.drawRoundedRectangle (r.expanded (0.5f), 10.0f, 1.0f);
+}
+
+void ThreeBodyPadEditor::resized()
+{
+    scene.setBounds (getLocalBounds());
+    auto panelArea = getLocalBounds().reduced (14).removeFromLeft (kPanelWidth);
+    viewport.setBounds (panelArea);
+    panel.setSize (kPanelWidth - viewport.getScrollBarThickness(), panel.getIdealHeight());
+    scene.setPanelBounds (panelArea);
 }

@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ThreeBodySynth VERSION 0.1.0)
+project(ThreeBodyPad VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# On Linux, pin glibc-2.43 float symbols (atan2f/sqrtf) back to @GLIBC_2.2.5 so
-# the plugin loads on hosts with older glibc (e.g. Bitwig's Flatpak runtime).
+# On Linux, pin glibc-2.43 math symbols back to older versions so the plugin
+# loads on hosts with older glibc (e.g. Bitwig's Flatpak runtime).
 # Must be set before add_subdirectory(JUCE) so it also applies to JUCE's code.
 if(UNIX AND NOT APPLE)
   add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/glibc_compat.h)
@@ -19,67 +19,77 @@ endif()
 add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 
 option(COPY_AFTER_BUILD "Copy plugin to system VST3 folder after build" ON)
+option(THREEBODY_DEV_HOOKS "Debug hooks via env vars (snapshot PNG, paint timing)" OFF)
 
-juce_add_plugin(ThreeBodySynth
+# ── ядро без JUCE: физика, сценарии, музыка, DSP ─────────────────────────────
+add_library(threebody_core STATIC
+    src/core/Simulation.cpp
+    src/core/Scenarios.cpp
+    src/core/Music.cpp
+    src/core/PadEngine.cpp)
+target_include_directories(threebody_core PUBLIC src/core)
+set_target_properties(threebody_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_executable(core_tests tests/core_tests.cpp)
+target_link_libraries(core_tests PRIVATE threebody_core)
+
+# ── плагин ───────────────────────────────────────────────────────────────────
+juce_add_plugin(ThreeBodyPad
     COMPANY_NAME "ThreeBody"
     PLUGIN_MANUFACTURER_CODE Tbdy
-    PLUGIN_CODE Tb3s
+    PLUGIN_CODE Tb3p
     FORMATS VST3 Standalone
-    PRODUCT_NAME "3Body Synth"
+    PRODUCT_NAME "3Body Pad"
 
     IS_SYNTH FALSE
     IS_MIDI_EFFECT FALSE
     NEEDS_MIDI_INPUT FALSE
-    NEEDS_MIDI_OUTPUT TRUE
-    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    NEEDS_WEB_BROWSER TRUE
-    NEEDS_CURL FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    VST3_CATEGORIES Fx
 
     COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
 
-juce_generate_juce_header(ThreeBodySynth)
+juce_generate_juce_header(ThreeBodyPad)
 
-target_sources(ThreeBodySynth
+target_sources(ThreeBodyPad
     PRIVATE
         src/PluginProcessor.cpp
-        src/PluginEditor.cpp)
+        src/PluginEditor.cpp
+        src/ui/SceneView.cpp
+        src/ui/ControlPanel.cpp)
 
-if(WIN32)
-  include(FetchContent)
-  FetchContent_Declare(webview2
-      URL "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40"
-      DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-  FetchContent_MakeAvailable(webview2)
-  set(WEBVIEW2_PACKAGE_DIR "${webview2_SOURCE_DIR}")
+target_include_directories(ThreeBodyPad PRIVATE src)
+
+# хуки — только в двух файлах, чтобы переключение не пересобирало JUCE
+if(THREEBODY_DEV_HOOKS)
+  set_source_files_properties(src/PluginEditor.cpp src/ui/SceneView.cpp
+      PROPERTIES COMPILE_DEFINITIONS THREEBODY_DEV_HOOKS=1)
 endif()
 
-target_compile_definitions(ThreeBodySynth
+target_compile_definitions(ThreeBodyPad
     PUBLIC
-        JUCE_WEB_BROWSER=1
+        JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
-        $<$<PLATFORM_ID:Windows>:JUCE_USE_WIN_WEBVIEW2=1>)
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-if(WIN32 AND WEBVIEW2_PACKAGE_DIR)
-  target_include_directories(ThreeBodySynth
-      PUBLIC "${WEBVIEW2_PACKAGE_DIR}/build/native/include")
-  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-    target_link_directories(ThreeBodySynth
-        PUBLIC "${WEBVIEW2_PACKAGE_DIR}/build/native/x64")
-  else()
-    target_link_directories(ThreeBodySynth
-        PUBLIC "${WEBVIEW2_PACKAGE_DIR}/build/native/x86")
-  endif()
-  target_link_libraries(ThreeBodySynth PUBLIC WebView2LoaderStatic.lib)
-endif()
-
-target_link_libraries(ThreeBodySynth
+target_link_libraries(ThreeBodyPad
     PRIVATE
+        threebody_core
         juce::juce_audio_utils
-        juce::juce_gui_extra
+        juce::juce_opengl
     PUBLIC
         juce::juce_recommended_config_flags
         # juce::juce_recommended_lto_flags  # LTO disabled: link-time codegen
-        # regenerates fresh sqrtf/atan2f calls that bypass the per-TU .symver
+        # regenerates fresh libm calls that bypass the per-TU .symver
         # redirect in glibc_compat.h, re-introducing a GLIBC_2.43 requirement.
         juce::juce_recommended_warning_flags)
+
+# headless-тесты процессора (звуковой путь, state) — линкуются с shared code плагина
+add_executable(processor_tests tests/processor_tests.cpp)
+target_include_directories(processor_tests PRIVATE src
+    $<TARGET_PROPERTY:ThreeBodyPad,INCLUDE_DIRECTORIES>)
+target_compile_definitions(processor_tests PRIVATE
+    $<TARGET_PROPERTY:ThreeBodyPad,COMPILE_DEFINITIONS>)
+target_link_libraries(processor_tests PRIVATE ThreeBodyPad)

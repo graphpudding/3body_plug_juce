@@ -1,153 +1,466 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-ThreeBodySynthProcessor::ThreeBodySynthProcessor()
+namespace {
+constexpr int kChunk = 32;           // control-тик: шаги физики и обновление голосов
+constexpr int kMaxStepsPerChunk = 400;
+
+std::atomic<float>* param (juce::AudioProcessorValueTreeState& s, const char* id)
+{
+    auto* p = s.getRawParameterValue (id);
+    jassert (p != nullptr);
+    return p;
+}
+} // namespace
+
+ThreeBodyPadProcessor::ThreeBodyPadProcessor()
     : AudioProcessor (BusesProperties()
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "ThreeBodyPad", createParameterLayout())
 {
+    pRun = param (apvts, pid::run);
+    pTimeSpeed = param (apvts, pid::timeSpeed);
+    pSync = param (apvts, pid::syncBpm);
+    pMode = param (apvts, pid::noteMode);
+    pGlideRange = param (apvts, pid::glideRange);
+    pScale = param (apvts, pid::scale);
+    pRoot = param (apvts, pid::root);
+    pBand = param (apvts, pid::bandWidth);
+    pField = param (apvts, pid::fieldRadius);
+    pVoid = param (apvts, pid::voidNote);
+    pMix = param (apvts, pid::mix);
+    pInGain = param (apvts, pid::inputGain);
+    pDecay = param (apvts, pid::decay);
+    pBright = param (apvts, pid::brightness);
+    pAttack = param (apvts, pid::attack);
+    pRelease = param (apvts, pid::release);
+    pOutput = param (apvts, pid::output);
+
+    // Аудио ещё не идёт — можно собрать систему напрямую.
+    rebuildBaseSystem();
+    sim.setSystem (tb::buildScenario (config.scenario, config.randomize, config.seed));
+    energy0 = sim.totalEnergy();
 }
 
-ThreeBodySynthProcessor::~ThreeBodySynthProcessor()
+bool ThreeBodyPadProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
+    const auto in = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    auto ok = [] (const juce::AudioChannelSet& s)
+    { return s == juce::AudioChannelSet::mono() || s == juce::AudioChannelSet::stereo(); };
+    return ok (in) && ok (out);
 }
 
-void ThreeBodySynthProcessor::prepareToPlay (double, int)
+double ThreeBodyPadProcessor::getTailLengthSeconds() const
 {
-    midiFifo.reset();
-    for (auto& ch : activeNotes) ch.fill (false);
-    panicFlag.store (false);
-    wasPlaying = false;
+    return (double) pDecay->load() + (double) pRelease->load();
 }
 
-bool ThreeBodySynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+void ThreeBodyPadProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
-    auto mainOutput = layouts.getMainOutputChannelSet();
-    return mainOutput == juce::AudioChannelSet::mono()
-        || mainOutput == juce::AudioChannelSet::stereo();
+    sampleRate = sr;
+    engine.prepare (sr);
+    for (auto* s : { &mixSmoothed, &inGainSmoothed, &outGainSmoothed })
+        s->reset (sr, 0.03);
+    mixSmoothed.setCurrentAndTargetValue (pMix->load());
+    inGainSmoothed.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pInGain->load()));
+    outGainSmoothed.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pOutput->load()));
+    loadMeasurer.reset (sr, samplesPerBlock);
 }
 
-void ThreeBodySynthProcessor::pushRaw (int status, int data1, int data2)
-{
-    const RawMidi m {
-        (juce::uint8) (status & 0xff),
-        (juce::uint8) juce::jlimit (0, 127, data1),
-        (juce::uint8) juce::jlimit (0, 127, data2)
-    };
+// ── команды UI → аудио ───────────────────────────────────────────────────────
 
-    int start1, size1, start2, size2;
-    midiFifo.prepareToWrite (1, start1, size1, start2, size2);
-    if (size1 > 0)
-        midiRing[(size_t) start1] = m;
-    else if (size2 > 0)
-        midiRing[(size_t) start2] = m;
-    midiFifo.finishedWrite ((size1 + size2) > 0 ? 1 : 0);
+void ThreeBodyPadProcessor::push (const Command& c)
+{
+    // config уже обновлён вызывающим — при пересинхронизации достаточно его скопировать
+    if (resyncPending.load (std::memory_order_acquire))
+    {
+        syncPendingConfig();
+        // аудио могло забрать конфиг между проверкой и записью — флаг ставим заново
+        resyncPending.store (true, std::memory_order_release);
+        return;
+    }
+    if (fifo.getFreeSpace() < 1)
+    {
+        syncPendingConfig();
+        resyncPending.store (true, std::memory_order_release);
+        return;
+    }
+    const auto scope = fifo.write (1);
+    if (scope.blockSize1 > 0)
+        commands[(size_t) scope.startIndex1] = c;
+    else if (scope.blockSize2 > 0)
+        commands[(size_t) scope.startIndex2] = c;
 }
 
-void ThreeBodySynthProcessor::panic()
+void ThreeBodyPadProcessor::syncPendingConfig()
 {
-    panicFlag.store (true, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType lock (pendingLock);
+    pendingConfig = config;
 }
 
-void ThreeBodySynthProcessor::processBlock (juce::AudioBuffer<float>& buffer,
-                                            juce::MidiBuffer& midi)
+void ThreeBodyPadProcessor::applyFullConfig (const SystemConfig& c)
+{
+    applyCommand ({ Command::Rebuild, 0, 0, (int) c.scenario, c.randomize, c.seed });
+    for (int i = 0; i < sim.system().count; ++i)
+    {
+        const auto& e = c.edits[(size_t) i];
+        if (e.hasMass)  applyCommand ({ Command::SetMass, i, e.mass, 0, false, 0 });
+        if (e.hasSpeed) applyCommand ({ Command::SetSpeed, i, e.speed, 0, false, 0 });
+        if (e.hasRole)  applyCommand ({ Command::SetRole, i, 0, (int) e.role, false, 0 });
+        if (e.hasScale) applyCommand ({ Command::SetScale, i, 0, e.scale, false, 0 });
+    }
+}
+
+void ThreeBodyPadProcessor::pushFullConfig()
+{
+    Command rb;
+    rb.type = Command::Rebuild;
+    rb.ivalue = (int) config.scenario;
+    rb.flag = config.randomize;
+    rb.seed = config.seed;
+    push (rb);
+
+    for (int i = 0; i < baseSystem.count; ++i)
+    {
+        const auto& e = config.edits[(size_t) i];
+        if (e.hasMass)  push ({ Command::SetMass, i, e.mass, 0, false, 0 });
+        if (e.hasSpeed) push ({ Command::SetSpeed, i, e.speed, 0, false, 0 });
+        if (e.hasRole)  push ({ Command::SetRole, i, 0, (int) e.role, false, 0 });
+        if (e.hasScale) push ({ Command::SetScale, i, 0, e.scale, false, 0 });
+    }
+}
+
+void ThreeBodyPadProcessor::rebuildBaseSystem()
+{
+    baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed);
+    for (int i = 0; i < baseSystem.count; ++i)
+    {
+        const auto& e = config.edits[(size_t) i];
+        auto& b = baseSystem[i];
+        if (e.hasMass)  b.mass = e.mass;
+        if (e.hasRole)  b.role = e.role;
+        if (e.hasScale) b.scale = e.scale;
+    }
+}
+
+void ThreeBodyPadProcessor::loadScenario (tb::Scenario s, bool randomize)
+{
+    config.scenario = s;
+    config.randomize = randomize;
+    resetSystem();
+}
+
+void ThreeBodyPadProcessor::resetSystem()
+{
+    if (config.randomize)
+        config.seed = config.seed * 1664525u + 1013904223u; // новый вариант при каждом сбросе
+    config.edits = {};
+    rebuildBaseSystem();
+    pushFullConfig();
+    sendChangeMessage();
+}
+
+void ThreeBodyPadProcessor::setBodyMass (int i, double m)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasMass = true; e.mass = m;
+    baseSystem[i].mass = m;
+    push ({ Command::SetMass, i, m, 0, false, 0 });
+}
+
+void ThreeBodyPadProcessor::setBodySpeed (int i, double v)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasSpeed = true; e.speed = v;
+    push ({ Command::SetSpeed, i, v, 0, false, 0 });
+}
+
+void ThreeBodyPadProcessor::setBodyRole (int i, tb::Role r)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasRole = true; e.role = r;
+    baseSystem[i].role = r;
+    push ({ Command::SetRole, i, 0, (int) r, false, 0 });
+}
+
+void ThreeBodyPadProcessor::setBodyScale (int i, int scale)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasScale = true; e.scale = scale;
+    baseSystem[i].scale = scale;
+    push ({ Command::SetScale, i, 0, scale, false, 0 });
+}
+
+void ThreeBodyPadProcessor::applyCommand (const Command& c)
+{
+    auto& sys = sim.system();
+    const bool valid = c.body >= 0 && c.body < sys.count;
+    switch (c.type)
+    {
+        case Command::Rebuild:
+            sim.setSystem (tb::buildScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, c.ivalue), c.flag, c.seed));
+            engine.releaseAll();
+            stepAccumulator = 0;
+            ++generation;
+            break;
+        case Command::SetMass:
+            if (! valid) return;
+            sys[c.body].mass = juce::jmax (1e-6, c.value);
+            sim.recomputeAccelerations();
+            break;
+        case Command::SetSpeed:
+            if (! valid) return;
+            sim.setSpeed (c.body, juce::jmax (0.0, c.value));
+            break;
+        case Command::SetRole:
+            if (! valid) return;
+            sys[c.body].role = (tb::Role) juce::jlimit (0, 2, c.ivalue);
+            return; // энергию не трогает
+        case Command::SetScale:
+            if (! valid) return;
+            sys[c.body].scale = c.ivalue;
+            return;
+    }
+    energy0 = sim.totalEnergy();
+}
+
+// ── аудио ────────────────────────────────────────────────────────────────────
+
+void ThreeBodyPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    buffer.clear();
+    juce::AudioProcessLoadMeasurer::ScopedTimer timer (loadMeasurer, buffer.getNumSamples());
     midi.clear();
 
-    // Transport snapshot for the JS bridge; also panic on host stop.
-    if (auto* ph = getPlayHead())
+    // команды из UI
     {
-        if (auto pos = ph->getPosition())
+        const int ready = fifo.getNumReady();
+        if (ready > 0)
         {
-            hostBpm.store (pos->getBpm().orFallback (120.0), std::memory_order_relaxed);
-            const bool playing = pos->getIsPlaying();
-            hostIsPlaying.store (playing, std::memory_order_relaxed);
-            hostPpqPosition.store (pos->getPpqPosition().orFallback (0.0), std::memory_order_relaxed);
-
-            if (wasPlaying && ! playing)
-                panicFlag.store (true, std::memory_order_relaxed);
-            wasPlaying = playing;
+            const auto scope = fifo.read (ready);
+            for (int i = 0; i < scope.blockSize1; ++i) applyCommand (commands[(size_t) (scope.startIndex1 + i)]);
+            for (int i = 0; i < scope.blockSize2; ++i) applyCommand (commands[(size_t) (scope.startIndex2 + i)]);
         }
-    }
 
-    // Drain queued MIDI into this block (at sample offset 0).
-    const int ready = midiFifo.getNumReady();
-    if (ready > 0)
-    {
-        int s1, n1, s2, n2;
-        midiFifo.prepareToRead (ready, s1, n1, s2, n2);
-
-        auto emit = [&] (const RawMidi& e)
+        if (resyncPending.load (std::memory_order_acquire))
         {
-            midi.addEvent (juce::MidiMessage (e.status, e.d1, e.d2), 0);
-
-            // Track note on/off per channel for panic.
-            const int type = e.status & 0xf0;
-            const int ch = e.status & 0x0f;
-            if (type == 0x90 && e.d2 > 0)
-                activeNotes[(size_t) ch][(size_t) e.d1] = true;
-            else if (type == 0x80 || (type == 0x90 && e.d2 == 0))
-                activeNotes[(size_t) ch][(size_t) e.d1] = false;
-        };
-
-        for (int i = 0; i < n1; ++i) emit (midiRing[(size_t) (s1 + i)]);
-        for (int i = 0; i < n2; ++i) emit (midiRing[(size_t) (s2 + i)]);
-        midiFifo.finishedRead (n1 + n2);
-    }
-
-    // All-notes-off request (UI reset / host stop): note-offs + centre bends.
-    if (panicFlag.exchange (false, std::memory_order_relaxed))
-    {
-        for (int ch = 0; ch < 16; ++ch)
-        {
-            for (int m = 0; m < 128; ++m)
+            const juce::SpinLock::ScopedTryLockType lock (pendingLock);
+            if (lock.isLocked())
             {
-                if (activeNotes[(size_t) ch][(size_t) m])
-                {
-                    midi.addEvent (juce::MidiMessage::noteOff (ch + 1, m), 0);
-                    activeNotes[(size_t) ch][(size_t) m] = false;
-                }
+                const SystemConfig c = pendingConfig;
+                resyncPending.store (false, std::memory_order_release);
+                applyFullConfig (c);
             }
-            midi.addEvent (juce::MidiMessage::pitchWheel (ch + 1, 8192), 0);
         }
     }
+
+    // параметры
+    tb::MusicParams mp;
+    mp.root = (int) pRoot->load();
+    mp.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
+    mp.bandScale = pBand->load();
+    mp.fieldRadius = pField->load();
+    mp.voidNote = (int) pVoid->load();
+    mp.mode = (tb::NoteMode) juce::jlimit (0, 2, (int) pMode->load());
+
+    tb::PadParams pp;
+    pp.decaySeconds = pDecay->load();
+    pp.brightness = pBright->load();
+    pp.attackSeconds = pAttack->load();
+    pp.releaseSeconds = pRelease->load();
+    pp.glideRange = pGlideRange->load();
+    pp.mode = mp.mode;
+    engine.setParams (pp);
+
+    mixSmoothed.setTargetValue (pMix->load());
+    inGainSmoothed.setTargetValue (juce::Decibels::decibelsToGain (pInGain->load()));
+    outGainSmoothed.setTargetValue (juce::Decibels::decibelsToGain (pOutput->load()));
+
+    // скорость симуляции (шагов в секунду)
+    double bpmFactor = 1.0;
+    if (pSync->load() > 0.5f)
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+                if (auto bpm = pos->getBpm())
+                    bpmFactor = *bpm / 120.0;
+    const double stepsPerSample = (pRun->load() > 0.5f ? 1.0 : 0.0)
+                                * tb::SimConstants::stepsPerSecond * pTimeSpeed->load() * bpmFactor / sampleRate;
+
+    const int numSamples = buffer.getNumSamples();
+    const int numIn = getTotalNumInputChannels();
+    const int numOut = getTotalNumOutputChannels();
+    const float* inL = numIn > 0 ? buffer.getReadPointer (0) : nullptr;
+    const float* inR = numIn > 1 ? buffer.getReadPointer (1) : inL;
+    float* outL = buffer.getWritePointer (0);
+    float* outR = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    float excite[kChunk], wetL[kChunk], wetR[kChunk], dryL[kChunk], dryR[kChunk];
+
+    for (int start = 0; start < numSamples; start += kChunk)
+    {
+        const int n = juce::jmin (kChunk, numSamples - start);
+
+        // физика: дробный аккумулятор шагов по сэмплам
+        stepAccumulator += stepsPerSample * n;
+        int steps = (int) stepAccumulator;
+        if (steps > kMaxStepsPerChunk) { steps = kMaxStepsPerChunk; stepAccumulator = 0; }
+        else stepAccumulator -= steps;
+        for (int s = 0; s < steps; ++s)
+            sim.step (tb::SimConstants::dt);
+
+        tb::computeMusic (sim.system(), mp, frame);
+        engine.update (frame);
+
+        for (int i = 0; i < n; ++i)
+        {
+            dryL[i] = inL != nullptr ? inL[start + i] : 0.0f;
+            dryR[i] = inR != nullptr ? inR[start + i] : 0.0f;
+            excite[i] = 0.5f * (dryL[i] + dryR[i]) * inGainSmoothed.getNextValue();
+            wetL[i] = wetR[i] = 0.0f;
+        }
+
+        engine.process (excite, wetL, wetR, n);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float mix = mixSmoothed.getNextValue();
+            const float g = outGainSmoothed.getNextValue();
+            const float wl = std::tanh (wetL[i]); // soft-clip мокрого сигнала
+            const float wr = std::tanh (wetR[i]);
+            if (outR != nullptr)
+            {
+                outL[start + i] = (dryL[i] * (1.0f - mix) + wl * mix) * g;
+                outR[start + i] = (dryR[i] * (1.0f - mix) + wr * mix) * g;
+            }
+            else
+            {
+                outL[start + i] = (0.5f * (dryL[i] + dryR[i]) * (1.0f - mix) + 0.5f * (wl + wr) * mix) * g;
+            }
+        }
+    }
+
+    for (int ch = 2; ch < numOut; ++ch)
+        buffer.clear (ch, 0, numSamples);
+
+    publishSnapshot (numSamples);
 }
 
-void ThreeBodySynthProcessor::setUIState (const juce::String& json)
+void ThreeBodyPadProcessor::publishSnapshot (int numSamples)
 {
-    std::lock_guard<std::mutex> lock (stateMutex);
-    uiStateJson = json;
+    // дрейф энергии — раз в ~50 мс, это O(n²)
+    if ((energyCountdown -= numSamples) <= 0)
+    {
+        energyCountdown = (int) (sampleRate * 0.05);
+        lastDrift = std::abs (energy0) > 0 ? (sim.totalEnergy() - energy0) / std::abs (energy0) * 100.0 : 0.0;
+    }
+
+    const juce::SpinLock::ScopedTryLockType lock (snapshotLock);
+    if (! lock.isLocked())
+        return; // UI сейчас читает — пропускаем этот блок
+
+    const auto& sys = sim.system();
+    tb::MusicParams mp;
+    mp.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
+
+    snapshot.generation = generation;
+    snapshot.count = sys.count;
+    for (int i = 0; i < sys.count; ++i)
+    {
+        auto& b = snapshot.bodies[i];
+        const auto& s = sys[i];
+        b.x = (float) s.position.x; b.y = (float) s.position.y; b.z = (float) s.position.z;
+        b.mass = (float) s.mass;
+        b.role = s.role;
+        b.scale = tb::resolveScale (s, mp);
+    }
+    snapshot.simTime = sim.time();
+    snapshot.energyDrift = lastDrift;
+    snapshot.voices = engine.activeVoices();
+    snapshot.cpu = loadMeasurer.getLoadAsProportion();
 }
 
-juce::String ThreeBodySynthProcessor::getUIState() const
+void ThreeBodyPadProcessor::copySnapshot (SceneSnapshot& out) const
 {
-    std::lock_guard<std::mutex> lock (stateMutex);
-    return uiStateJson;
+    const juce::SpinLock::ScopedLockType lock (snapshotLock);
+    out = snapshot;
 }
 
-void ThreeBodySynthProcessor::getStateInformation (juce::MemoryBlock& destData)
+// ── state ────────────────────────────────────────────────────────────────────
+
+void ThreeBodyPadProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    std::lock_guard<std::mutex> lock (stateMutex);
-    if (uiStateJson.isNotEmpty())
-        destData.append (uiStateJson.toRawUTF8(), uiStateJson.getNumBytesAsUTF8());
+    auto state = apvts.copyState();
+
+    juce::ValueTree sys ("System");
+    sys.setProperty ("scenario", (int) config.scenario, nullptr);
+    sys.setProperty ("randomize", config.randomize, nullptr);
+    sys.setProperty ("seed", (juce::int64) config.seed, nullptr);
+    for (int i = 0; i < baseSystem.count; ++i)
+    {
+        const auto& e = config.edits[(size_t) i];
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale))
+            continue;
+        juce::ValueTree b ("Body");
+        b.setProperty ("index", i, nullptr);
+        if (e.hasMass)  b.setProperty ("mass", e.mass, nullptr);
+        if (e.hasSpeed) b.setProperty ("speed", e.speed, nullptr);
+        if (e.hasRole)  b.setProperty ("role", (int) e.role, nullptr);
+        if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
+        sys.appendChild (b, nullptr);
+    }
+    state.removeChild (state.getChildWithName ("System"), nullptr);
+    state.appendChild (sys, nullptr);
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
 }
 
-void ThreeBodySynthProcessor::setStateInformation (const void* data, int sizeInBytes)
+void ThreeBodyPadProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (data == nullptr || sizeInBytes <= 0)
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
 
-    std::lock_guard<std::mutex> lock (stateMutex);
-    uiStateJson = juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes);
+    auto state = juce::ValueTree::fromXml (*xml);
+    const auto sys = state.getChildWithName ("System");
+    state.removeChild (sys, nullptr);
+    apvts.replaceState (state);
+
+    config = {};
+    if (sys.isValid())
+    {
+        config.scenario = (tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, (int) sys.getProperty ("scenario", 0));
+        config.randomize = (bool) sys.getProperty ("randomize", false);
+        config.seed = (std::uint32_t) (juce::int64) sys.getProperty ("seed", 1);
+        for (const auto& b : sys)
+        {
+            const int i = b.getProperty ("index", -1);
+            if (i < 0 || i >= tb::kMaxBodies) continue;
+            auto& e = config.edits[(size_t) i];
+            if (b.hasProperty ("mass"))  { e.hasMass = true;  e.mass = b.getProperty ("mass"); }
+            if (b.hasProperty ("speed")) { e.hasSpeed = true; e.speed = b.getProperty ("speed"); }
+            if (b.hasProperty ("role"))  { e.hasRole = true;  e.role = (tb::Role) juce::jlimit (0, 2, (int) b.getProperty ("role")); }
+            if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
+        }
+    }
+
+    rebuildBaseSystem();
+    pushFullConfig();
+    sendChangeMessage();
 }
 
-juce::AudioProcessorEditor* ThreeBodySynthProcessor::createEditor()
+juce::AudioProcessorEditor* ThreeBodyPadProcessor::createEditor()
 {
-    return new ThreeBodySynthEditor (*this);
+    return new ThreeBodyPadEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new ThreeBodySynthProcessor();
+    return new ThreeBodyPadProcessor();
 }
