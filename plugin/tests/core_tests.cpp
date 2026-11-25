@@ -6,6 +6,7 @@
 #include "../src/core/Simulation.h"
 #include "../src/core/Music.h"
 #include "../src/core/PadEngine.h"
+#include "../src/core/ModuleChain.h"
 
 #include <cstdio>
 #include <cstring>
@@ -164,6 +165,58 @@ static void testEngine()
     }
 }
 
+// Цепочка: два извлекателя Figure-8. A (Beta) слушает вход, B (Gamma) — выход A.
+static double runChain (ModuleChain& chain, const BodySystem& sys, bool silent, double seconds)
+{
+    MusicParams mp;
+    MusicFrame fr;
+    std::mt19937 rng (3);
+    std::uniform_real_distribution<float> dist (-0.5f, 0.5f);
+    float inL[32], inR[32], wl[32], wr[32];
+    double sum2 = 0; long n = 0;
+    for (int c = 0; c < (int) (seconds * 48000 / 32); ++c)
+    {
+        computeMusic (sys, mp, fr);
+        for (int i = 0; i < 32; ++i) inL[i] = inR[i] = silent ? 0.f : dist (rng);
+        chain.process (sys, fr, mp, 12, inL, inR, wl, wr, 32);
+        for (int i = 0; i < 32; ++i) { CHECK (std::isfinite (wl[i]) && std::isfinite (wr[i]), "chain non-finite"); sum2 += wl[i] * wl[i]; ++n; }
+    }
+    return std::sqrt (sum2 / (double) n);
+}
+
+static void testChain()
+{
+    const BodySystem sys = buildScenario (Scenario::Figure8); // 0 carrier, 1 и 2 extractors
+    ModuleChain chain;
+    chain.prepare (48000);
+
+    CHECK (runChain (chain, sys, true, 1.0) == 0.0, "chain: silence → silence");
+    const double both = runChain (chain, sys, false, 2.0);
+    CHECK (both > 1e-3, "chain: both to output rms %g", both);
+
+    // B берёт выход A; A только подаёт сигнал дальше
+    ModuleSettings a, b;
+    a.toOutput = false;
+    b.source = 1;
+    chain.setSettings (1, a);
+    chain.setSettings (2, b);
+    CHECK (chain.resolvedSource (sys, 2) == 1, "B source = A");
+    chain.reset();
+    const double serial = runChain (chain, sys, false, 2.0);
+    CHECK (serial > 1e-5, "chain: serial rms %g", serial);
+
+    // источник ниже по цепочке → вход дорожки (петель не бывает)
+    chain.setOrder (2, -1); // B теперь первым
+    CHECK (chain.resolvedSource (sys, 2) == kSourceInput, "source below in chain falls back to Input");
+    // источник не извлекатель → вход
+    b.source = 0;
+    chain.setSettings (2, b);
+    CHECK (chain.resolvedSource (sys, 2) == kSourceInput, "carrier as source falls back to Input");
+
+    // A выключен из выхода, B на Input — звучит только B
+    std::printf ("chain: both %.4f serial %.4f\n", both, serial);
+}
+
 int main (int argc, char** argv)
 {
     if (argc > 1 && std::strcmp (argv[1], "dump") == 0)
@@ -171,6 +224,7 @@ int main (int argc, char** argv)
 
     testMusic();
     testEngine();
+    testChain();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

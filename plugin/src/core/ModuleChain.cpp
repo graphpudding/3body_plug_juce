@@ -1,0 +1,200 @@
+#include "ModuleChain.h"
+
+#include <algorithm>
+
+namespace tb {
+
+const char* moduleTypeName (ModuleType t)
+{
+    switch (t)
+    {
+        case ModuleType::Resonator:  return "Resonator";
+        case ModuleType::Shift:      return "Shift";
+        case ModuleType::Freeze:     return "Freeze";
+        case ModuleType::Modulation: return "Modulation";
+        default:                     return "?";
+    }
+}
+
+bool moduleTypeImplemented (ModuleType t)
+{
+    return t == ModuleType::Resonator;
+}
+
+// ── Resonator ────────────────────────────────────────────────────────────────
+
+void ResonatorModule::update (const ModuleSettings& s, const ModuleContext& ctx)
+{
+    PadParams p;
+    p.decaySeconds = s.decay;
+    p.brightness = s.brightness;
+    p.attackSeconds = s.attack;
+    p.releaseSeconds = s.release;
+    p.glideRange = ctx.glideRange;
+    p.mode = ctx.mode;
+    engine.setParams (p);
+    engine.update (ctx.targets, ctx.numTargets);
+}
+
+void ResonatorModule::process (const float* inL, const float* inR, float* outL, float* outR, int n)
+{
+    float mono[ModuleChain::kMaxChunk];
+    for (int i = 0; i < n; ++i)
+    {
+        mono[i] = 0.5f * (inL[i] + inR[i]);
+        outL[i] = outR[i] = 0.0f;
+    }
+    engine.process (mono, outL, outR, n);
+}
+
+// ── цепочка ──────────────────────────────────────────────────────────────────
+
+Module* ModuleChain::Slot::module (ModuleType t)
+{
+    switch (t)
+    {
+        case ModuleType::Resonator: return &resonator;
+        default:                    return nullptr; // ещё не реализован — слот молчит
+    }
+}
+
+void ModuleChain::prepare (double sampleRate)
+{
+    sr = sampleRate;
+    for (auto& s : slots)
+        s.resonator.prepare (sr);
+}
+
+void ModuleChain::reset()
+{
+    for (auto& s : slots)
+        s.resonator.reset();
+}
+
+void ModuleChain::setSettings (int body, const ModuleSettings& s)
+{
+    if (body < 0 || body >= kMaxBodies) return;
+    auto& slot = slots[body];
+    if (s.type != settings[body].type)
+    {
+        // старый модуль отпускаем (хвост обрывается — смена типа редкая), новый — с нуля
+        if (auto* m = slot.module (s.type)) m->reset();
+        slot.activeType = s.type;
+    }
+    settings[body] = s;
+}
+
+void ModuleChain::releaseAll()
+{
+    for (auto& s : slots)
+        if (auto* m = s.module (s.activeType))
+            m->releaseAll();
+}
+
+void ModuleChain::buildOrder (const BodySystem& sys)
+{
+    orderCount = 0;
+    for (int i = 0; i < sys.count; ++i)
+        if (sys[i].role == Role::Extractor)
+            order[orderCount++] = i;
+    std::stable_sort (order, order + orderCount, [this] (int a, int b) { return orderKey[a] < orderKey[b]; });
+}
+
+int ModuleChain::resolvedSource (const BodySystem& sys, int body) const
+{
+    const int src = settings[body].source;
+    if (src < 0 || src >= sys.count || src == body || sys[src].role != Role::Extractor)
+        return kSourceInput;
+    // источник должен стоять выше по цепочке
+    const auto before = [&] (int a, int b) { return orderKey[a] < orderKey[b] || (orderKey[a] == orderKey[b] && a < b); };
+    return before (src, body) ? src : kSourceInput;
+}
+
+void ModuleChain::process (const BodySystem& sys, const MusicFrame& frame, const MusicParams& mp, double glideRange,
+                           const float* inL, const float* inR, float* wetL, float* wetR, int n)
+{
+    buildOrder (sys);
+    for (int i = 0; i < n; ++i) wetL[i] = wetR[i] = 0.0f;
+    for (auto& s : slots) s.processed = false;
+
+    for (int k = 0; k < orderCount; ++k)
+    {
+        const int body = order[k];
+        auto& slot = slots[body];
+        const auto& st = settings[body];
+        Module* m = slot.module (st.type);
+
+        // голоса этого извлекателя — непрерывный кусок кадра (computeMusic идёт по телам)
+        int first = 0, count = 0;
+        for (int t = 0; t < frame.numTargets; ++t)
+            if ((int) (frame.targets[t].key / 32) == body) { if (count == 0) first = t; ++count; }
+
+        ModuleContext ctx;
+        ctx.targets = count > 0 ? frame.targets + first : nullptr;
+        ctx.numTargets = count;
+        ctx.mode = mp.mode;
+        ctx.glideRange = glideRange;
+        ctx.position = sys[body].position;
+        ctx.velocity = sys[body].velocity;
+        ctx.fieldRadius = mp.fieldRadius;
+
+        if (m == nullptr)
+        {
+            for (int i = 0; i < n; ++i) slot.outL[i] = slot.outR[i] = 0.0f;
+            slot.processed = true;
+            continue;
+        }
+
+        const int src = resolvedSource (sys, body);
+        const float* sl = inL;
+        const float* sr2 = inR;
+        if (src != kSourceInput && slots[src].processed)
+        {
+            sl = slots[src].outL;
+            sr2 = slots[src].outR;
+        }
+
+        m->update (st, ctx);
+        m->process (sl, sr2, slot.outL, slot.outR, n);
+        for (int i = 0; i < n; ++i) { slot.outL[i] *= st.level; slot.outR[i] *= st.level; }
+        slot.processed = true;
+
+        if (st.toOutput)
+            for (int i = 0; i < n; ++i) { wetL[i] += slot.outL[i]; wetR[i] += slot.outR[i]; }
+    }
+
+    // не-извлекатели: голоса их модулей (если тело сменило роль) отпускаются
+    for (int i = 0; i < sys.count; ++i)
+        if (sys[i].role != Role::Extractor)
+            if (auto* m = slots[i].module (slots[i].activeType))
+                if (m->isSounding())
+                {
+                    ModuleContext empty;
+                    empty.mode = mp.mode;
+                    m->update (settings[i], empty);
+                    float zl[kMaxChunk], zr[kMaxChunk], ol[kMaxChunk], orr[kMaxChunk];
+                    for (int j = 0; j < n; ++j) zl[j] = zr[j] = 0.0f;
+                    m->process (zl, zr, ol, orr, n); // хвост доигрывает, но вход уже не нужен
+                    for (int j = 0; j < n; ++j) { wetL[j] += ol[j] * settings[i].level; wetR[j] += orr[j] * settings[i].level; }
+                }
+}
+
+int ModuleChain::activeVoices() const
+{
+    int v = 0;
+    for (const auto& s : slots)
+        if (const auto* m = s.module (s.activeType))
+            v += m->activeVoices();
+    return v;
+}
+
+double ModuleChain::tailSeconds() const
+{
+    double t = 0;
+    for (int i = 0; i < kMaxBodies; ++i)
+        if (const auto* m = slots[i].module (settings[i].type))
+            t = std::max (t, m->tailSeconds (settings[i]));
+    return t;
+}
+
+} // namespace tb

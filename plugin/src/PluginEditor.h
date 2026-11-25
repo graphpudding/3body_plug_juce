@@ -4,6 +4,7 @@
 #include "ui/Theme.h"
 #include "ui/SceneView.h"
 #include "ui/ControlPanel.h"
+#include "ui/ModuleSettingsPanel.h"
 
 class ThreeBodyPadEditor : public juce::AudioProcessorEditor
 {
@@ -17,12 +18,14 @@ public:
 
 private:
     void setGpu (bool on);
+    void openModuleSettings (int body);
 
     ThreeBodyPadProcessor& processorRef;
     ThemeLookAndFeel lnf;
     SceneView scene;
     ControlPanel panel;
     juce::Viewport viewport;
+    ModuleSettingsPanel moduleSettings;
     juce::OpenGLContext glContext;
 
     static constexpr int kPanelWidth = 270;

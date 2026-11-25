@@ -96,7 +96,18 @@ static void testStateRoundTrip()
     a->setBodyRole (2, tb::Role::Mute);
     a->setBodySpeed (4, 3.5);
     a->setBodyScale (0, 7);
-    a->getAPVTS().getParameter (pid::decay)->setValueNotifyingHost (0.8f);
+    a->getAPVTS().getParameter (pid::bandWidth)->setValueNotifyingHost (0.8f);
+    {
+        // цепочка: тело 2 (mute) пропускаем; извлекатели свопаем и настраиваем
+        const auto chain = a->getConfig().chainOrder (a->getBaseSystem());
+        CHECK (chain.size() >= 2, "swarm extractors %d", (int) chain.size());
+        tb::ModuleSettings m;
+        m.decay = 7.5f; m.level = 0.4f; m.toOutput = false;
+        a->setBodyModule (chain[0], m);
+        m.source = chain[0]; m.toOutput = true;
+        a->setBodyModule (chain[1], m);
+        a->moveInChain (chain[1], +1);
+    }
     a->getAPVTS().getParameter (pid::run)->setValueNotifyingHost (0.0f); // пауза: позиции не уйдут
     a->getViewState().setProperty ("trailLength", 420, nullptr);
 
@@ -119,8 +130,17 @@ static void testStateRoundTrip()
 
     CHECK ((int) b->getViewState().getProperty ("trailLength") == 420, "view state lost");
     CHECK (b->getConfig().scenario == tb::Scenario::Swarm && b->getConfig().randomize, "scenario lost");
-    CHECK (std::abs (b->getAPVTS().getRawParameterValue (pid::decay)->load()
-                     - a->getAPVTS().getRawParameterValue (pid::decay)->load()) < 1e-6f, "param lost");
+    CHECK (std::abs (b->getAPVTS().getRawParameterValue (pid::bandWidth)->load()
+                     - a->getAPVTS().getRawParameterValue (pid::bandWidth)->load()) < 1e-6f, "param lost");
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        const auto& ma = a->getConfig().modules[(size_t) i];
+        const auto& mb = b->getConfig().modules[(size_t) i];
+        CHECK (ma.type == mb.type && ma.source == mb.source && std::abs (ma.decay - mb.decay) < 1e-6f
+               && std::abs (ma.level - mb.level) < 1e-6f && ma.toOutput == mb.toOutput, "module %d lost", i);
+        CHECK (a->getConfig().order[(size_t) i] == b->getConfig().order[(size_t) i], "order %d lost", i);
+    }
+    CHECK (b->getTailLengthSeconds() >= 7.5 + 2.5 - 1e-6, "tail %g", b->getTailLengthSeconds());
 }
 
 static void testCommandOverflow()

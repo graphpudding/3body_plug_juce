@@ -13,17 +13,26 @@ void styleSlider (juce::Slider& s)
 }
 } // namespace
 
-// ── карточка тела: масса, скорость, роль, лад ────────────────────────────────
+// ── карточка тела: масса, скорость, роль, лад; у извлекателя — модуль ────────
 
 class ControlPanel::BodyCard : public juce::Component
 {
 public:
-    BodyCard (ThreeBodyPadProcessor& p, int index, const tb::Body& pristine) : processor (p), idx (index)
+    struct ChainInfo
+    {
+        int position = -1, size = 0;                       // место в цепочке (−1 — не извлекатель)
+        std::vector<std::pair<int, juce::String>> sources; // извлекатели выше по цепочке
+    };
+
+    BodyCard (ThreeBodyPadProcessor& p, int index, const tb::Body& pristine, ChainInfo chainInfo)
+        : processor (p), idx (index), chain (std::move (chainInfo))
     {
         const auto& cfg = p.getConfig().edits[(size_t) index];
         const auto& base = p.getBaseSystem()[index];
         name = base.name;
         colour = juce::Colour::fromFloatRGBA (base.color[0], base.color[1], base.color[2], 1.0f);
+        carrier = base.role == tb::Role::Carrier;
+        extractor = base.role == tb::Role::Extractor;
 
         const double mass0 = pristine.mass;
         const double speed0 = pristine.velocity.length();
@@ -47,36 +56,93 @@ public:
         role.onChange = [this]
         {
             processor.setBodyRole (idx, (tb::Role) (role.getSelectedId() - 1));
-            if (onLayoutChanged) onLayoutChanged(); // показать/скрыть строку лада
+            if (onStructureChanged) onStructureChanged(); // набор строк и цепочка поменялись
         };
+        rows.push_back ({ "M", &mass });
+        rows.push_back ({ "V", &speed });
+        rows.push_back ({ "R", &role });
 
-        scale.addItem ("Default", 1);
-        for (int i = 0; i < tb::kNumScales; ++i)
-            scale.addItem (tb::scaleName (i), i + 2);
-        scale.setSelectedId (base.scale >= 0 ? base.scale + 2 : 1, juce::dontSendNotification);
-        scale.onChange = [this]
+        if (carrier)
         {
-            const int id = scale.getSelectedId();
-            processor.setBodyScale (idx, id <= 1 ? tb::kDefaultScale : id - 2);
-        };
+            scale.addItem ("Default", 1);
+            for (int i = 0; i < tb::kNumScales; ++i)
+                scale.addItem (tb::scaleName (i), i + 2);
+            scale.setSelectedId (base.scale >= 0 ? base.scale + 2 : 1, juce::dontSendNotification);
+            scale.onChange = [this]
+            {
+                const int id = scale.getSelectedId();
+                processor.setBodyScale (idx, id <= 1 ? tb::kDefaultScale : id - 2);
+            };
+            rows.push_back ({ juce::String (juce::CharPointer_UTF8 ("\xe2\x99\xaa")), &scale });
+        }
 
-        for (auto* c : std::initializer_list<juce::Component*> { &mass, &speed, &role, &scale })
-            addAndMakeVisible (c);
-        updateVisibility();
+        if (extractor)
+        {
+            const auto& m = p.getConfig().modules[(size_t) index];
+
+            for (int t = 0; t < tb::kNumModuleTypes; ++t)
+            {
+                const auto type = (tb::ModuleType) t;
+                module.addItem (juce::String (tb::moduleTypeName (type)) + (tb::moduleTypeImplemented (type) ? "" : " (soon)"), t + 1);
+                module.setItemEnabled (t + 1, tb::moduleTypeImplemented (type));
+            }
+            module.setSelectedId ((int) m.type + 1, juce::dontSendNotification);
+            module.onChange = [this] { edit ([this] (tb::ModuleSettings& s) { s.type = (tb::ModuleType) (module.getSelectedId() - 1); }); };
+
+            source.addItem ("Input", 1);
+            bool found = false;
+            for (const auto& [body, label] : chain.sources)
+            {
+                source.addItem (label, body + 2);
+                found = found || body == m.source;
+            }
+            source.setSelectedId (found ? m.source + 2 : 1, juce::dontSendNotification);
+            source.onChange = [this]
+            {
+                const int id = source.getSelectedId();
+                edit ([id] (tb::ModuleSettings& s) { s.source = id <= 1 ? tb::kSourceInput : id - 2; });
+            };
+
+            styleSlider (level);
+            level.setRange (0.0, 1.5, 0.01);
+            level.setValue (m.level, juce::dontSendNotification);
+            level.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+            level.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
+            level.updateText();
+            level.onValueChange = [this] { edit ([v = (float) level.getValue()] (tb::ModuleSettings& s) { s.level = v; }); };
+
+            toOutput.setButtonText ("To output");
+            toOutput.setToggleState (m.toOutput, juce::dontSendNotification);
+            toOutput.onClick = [this] { edit ([on = toOutput.getToggleState()] (tb::ModuleSettings& s) { s.toOutput = on; }); };
+            editButton.onClick = [this] { if (onEdit) onEdit (idx); };
+
+            up.onClick = [this] { processor.moveInChain (idx, -1); };
+            down.onClick = [this] { processor.moveInChain (idx, +1); };
+            up.setEnabled (chain.position > 0);
+            down.setEnabled (chain.position >= 0 && chain.position < chain.size - 1);
+            addAndMakeVisible (up);
+            addAndMakeVisible (down);
+
+            rows.push_back ({ "Fx", &module });
+            rows.push_back ({ "In", &source });
+            rows.push_back ({ "Lv", &level });
+            rows.push_back ({ {}, nullptr }); // To output + Edit
+            addAndMakeVisible (toOutput);
+            addAndMakeVisible (editButton);
+        }
+
+        for (auto& r : rows)
+            if (r.comp != nullptr) addAndMakeVisible (r.comp);
     }
 
-    bool isCarrier() const { return role.getSelectedId() == (int) tb::Role::Carrier + 1; }
-
-    void updateVisibility() { scale.setVisible (isCarrier()); }
-
-    int getIdealHeight() const { return 24 + (kCtrlH + 4) * (isCarrier() ? 4 : 3) + 6; }
+    int getIdealHeight() const { return 26 + (kCtrlH + 4) * (int) rows.size() + 4; }
 
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (theme::control.withAlpha (0.6f));
         g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (theme::line);
+        g.setColour (extractor ? colour.withAlpha (0.45f) : theme::line);
         g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
 
         g.setColour (colour.withAlpha (0.4f));
@@ -85,34 +151,63 @@ public:
         g.fillEllipse (11.0f, 9.0f, 8.0f, 8.0f);
         g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (name, 28, 4, getWidth() - 36, 18, juce::Justification::centredLeft);
+        juce::String title = name;
+        if (chain.position >= 0) title = juce::String (chain.position + 1) + ". " + title;
+        g.drawText (title, 28, 4, getWidth() - 90, 18, juce::Justification::centredLeft);
 
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
-        const char* labels[] { "M", "V", "R", "\xe2\x99\xaa" };
-        for (int i = 0; i < (isCarrier() ? 4 : 3); ++i)
-            g.drawText (juce::CharPointer_UTF8 (labels[i]), 8, 24 + i * (kCtrlH + 4), 16, kCtrlH, juce::Justification::centredLeft);
+        for (size_t i = 0; i < rows.size(); ++i)
+            g.drawText (rows[i].label, 8, 26 + (int) i * (kCtrlH + 4), 18, kCtrlH,
+                        juce::Justification::centredLeft);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (24).withTrimmedLeft (18);
-        for (auto* c : std::initializer_list<juce::Component*> { &mass, &speed, &role, &scale })
+        up.setBounds (getWidth() - 56, 4, 24, 18);
+        down.setBounds (getWidth() - 30, 4, 24, 18);
+
+        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26).withTrimmedLeft (20);
+        for (auto& row : rows)
         {
-            c->setBounds (r.removeFromTop (kCtrlH));
+            auto line = r.removeFromTop (kCtrlH);
             r.removeFromTop (4);
+            if (row.comp != nullptr)
+                row.comp->setBounds (line);
+            else
+            {
+                editButton.setBounds (line.removeFromRight (70));
+                toOutput.setBounds (line.withTrimmedLeft (-4));
+            }
         }
     }
 
-    std::function<void()> onLayoutChanged;
+    std::function<void()> onStructureChanged;
+    std::function<void (int)> onEdit;
 
 private:
+    template <typename Fn>
+    void edit (Fn&& fn)
+    {
+        auto m = processor.getConfig().modules[(size_t) idx];
+        fn (m);
+        processor.setBodyModule (idx, m);
+    }
+
+    struct Row { juce::String label; juce::Component* comp; };
+
     ThreeBodyPadProcessor& processor;
     int idx;
+    ChainInfo chain;
     juce::String name;
     juce::Colour colour;
-    juce::Slider mass, speed;
-    juce::ComboBox role, scale;
+    bool carrier = false, extractor = false;
+    juce::Slider mass, speed, level;
+    juce::ComboBox role, scale, module, source;
+    juce::ToggleButton toOutput;
+    juce::TextButton editButton { "Edit..." };
+    juce::TextButton up { juce::CharPointer_UTF8 ("\xe2\x96\xb2") }, down { juce::CharPointer_UTF8 ("\xe2\x96\xbc") };
+    std::vector<Row> rows;
 };
 
 // ── панель ───────────────────────────────────────────────────────────────────
@@ -202,10 +297,6 @@ ControlPanel::ControlPanel (ThreeBodyPadProcessor& p, std::function<void()> view
     header ("Sound");
     makeSlider (pid::mix, "Mix");
     makeSlider (pid::inputGain, "Input gain");
-    makeSlider (pid::decay, "Decay");
-    makeSlider (pid::brightness, "Brightness");
-    makeSlider (pid::attack, "Attack");
-    makeSlider (pid::release, "Release");
     makeSlider (pid::output, "Output");
 
     header ("Bodies");
@@ -290,14 +381,34 @@ void ControlPanel::rebuildBodies()
     // «чистый» сценарий — базовые масса/скорость для диапазонов слайдеров
     const auto pristine = tb::buildScenario (cfg.scenario, cfg.randomize, cfg.seed);
     const auto& base = processor.getBaseSystem();
+
+    // сначала носители и mute по порядку тел, затем извлекатели в порядке цепочки
+    const auto chainList = cfg.chainOrder (base);
+    std::vector<int> displayOrder;
     for (int i = 0; i < base.count; ++i)
+        if (base[i].role != tb::Role::Extractor) displayOrder.push_back (i);
+    displayOrder.insert (displayOrder.end(), chainList.begin(), chainList.end());
+
+    for (int i : displayOrder)
     {
-        auto card = std::make_unique<BodyCard> (processor, i, pristine[i]);
-        card->onLayoutChanged = [this]
+        BodyCard::ChainInfo info;
+        const auto it = std::find (chainList.begin(), chainList.end(), i);
+        if (it != chainList.end())
         {
-            for (auto& c : cards) c->updateVisibility();
-            layoutRows();
+            info.position = (int) (it - chainList.begin());
+            info.size = (int) chainList.size();
+            for (auto j = chainList.begin(); j != it; ++j)
+                info.sources.push_back ({ *j, juce::String (base[*j].name) });
+        }
+
+        auto card = std::make_unique<BodyCard> (processor, i, pristine[i], std::move (info));
+        card->onStructureChanged = [this]
+        {
+            // карточку нельзя удалять из её же колбэка — пересобираем асинхронно
+            juce::Component::SafePointer<ControlPanel> self (this);
+            juce::MessageManager::callAsync ([self] { if (self != nullptr) self->rebuildBodies(); });
         };
+        card->onEdit = [this] (int body) { if (onEditModule) onEditModule (body); };
         addAndMakeVisible (*card);
         cards.push_back (std::move (card));
     }

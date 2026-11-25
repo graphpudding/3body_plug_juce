@@ -26,7 +26,8 @@ add_library(threebody_core STATIC
     src/core/Simulation.cpp
     src/core/Scenarios.cpp
     src/core/Music.cpp
-    src/core/PadEngine.cpp)
+    src/core/PadEngine.cpp
+    src/core/ModuleChain.cpp)
 target_include_directories(threebody_core PUBLIC src/core)
 set_target_properties(threebody_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -57,7 +58,8 @@ target_sources(ThreeBodyPad
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
         src/ui/SceneView.cpp
-        src/ui/ControlPanel.cpp)
+        src/ui/ControlPanel.cpp
+        src/ui/ModuleSettingsPanel.cpp)
 
 target_include_directories(ThreeBodyPad PRIVATE src)
 

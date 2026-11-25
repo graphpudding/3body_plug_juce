@@ -7,7 +7,7 @@
 #include "core/Scenarios.h"
 #include "core/Simulation.h"
 #include "core/Music.h"
-#include "core/PadEngine.h"
+#include "core/ModuleChain.h"
 
 // Снимок состояния для UI. Аудиопоток пишет его под try-lock (никогда не ждёт),
 // UI копирует под обычным lock раз в кадр.
@@ -46,6 +46,22 @@ struct SystemConfig
     bool randomize = false;
     std::uint32_t seed = 1;
     std::array<BodyEdit, tb::kMaxBodies> edits {};
+
+    // модуль каждого тела (используется, когда тело — извлекатель) и порядок цепочки
+    std::array<tb::ModuleSettings, tb::kMaxBodies> modules {};
+    std::array<int, tb::kMaxBodies> order {};
+
+    SystemConfig() { for (int i = 0; i < tb::kMaxBodies; ++i) order[(size_t) i] = i; }
+
+    // Извлекатели в порядке цепочки.
+    std::vector<int> chainOrder (const tb::BodySystem& sys) const
+    {
+        std::vector<int> v;
+        for (int i = 0; i < sys.count; ++i)
+            if (sys[i].role == tb::Role::Extractor) v.push_back (i);
+        std::stable_sort (v.begin(), v.end(), [this] (int a, int b) { return order[(size_t) a] < order[(size_t) b]; });
+        return v;
+    }
 };
 
 class ThreeBodyPadProcessor : public juce::AudioProcessor,
@@ -92,6 +108,8 @@ public:
     void setBodySpeed (int i, double v);
     void setBodyRole (int i, tb::Role r);
     void setBodyScale (int i, int scale);    // tb::kDefaultScale = «по умолчанию»
+    void setBodyModule (int i, const tb::ModuleSettings& m);
+    void moveInChain (int i, int direction); // −1 выше, +1 ниже среди извлекателей
 
     // Настройки вида (следы, сетка, камера…) — хранятся в state, не автоматизируются.
     juce::ValueTree getViewState() { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
@@ -102,12 +120,13 @@ public:
 private:
     struct Command
     {
-        enum Type : int { Rebuild, SetMass, SetSpeed, SetRole, SetScale } type = Rebuild;
+        enum Type : int { Rebuild, SetMass, SetSpeed, SetRole, SetScale, SetModule, SetOrder } type = Rebuild;
         int body = 0;
         double value = 0;
         int ivalue = 0;
         bool flag = false;
         std::uint32_t seed = 1;
+        tb::ModuleSettings module {};
     };
 
     void push (const Command& c);
@@ -115,6 +134,8 @@ private:
     void applyFullConfig (const SystemConfig& c);
     void pushFullConfig();                   // Rebuild + все правки
     void rebuildBaseSystem();
+    void updateTail();
+    std::atomic<double> tailSeconds { 6.5 };
     void applyCommand (const Command& c);
     void publishSnapshot (int numSamples);
 
@@ -133,10 +154,6 @@ private:
     std::atomic<float>* pVoid = nullptr;
     std::atomic<float>* pMix = nullptr;
     std::atomic<float>* pInGain = nullptr;
-    std::atomic<float>* pDecay = nullptr;
-    std::atomic<float>* pBright = nullptr;
-    std::atomic<float>* pAttack = nullptr;
-    std::atomic<float>* pRelease = nullptr;
     std::atomic<float>* pOutput = nullptr;
 
     // ── message thread ──
@@ -155,7 +172,7 @@ private:
 
     // ── аудиопоток ──
     tb::Simulation sim;
-    tb::PadEngine engine;
+    tb::ModuleChain chain;
     tb::MusicFrame frame;
     double sampleRate = 48000;
     double stepAccumulator = 0;

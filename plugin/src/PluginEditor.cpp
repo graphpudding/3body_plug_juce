@@ -4,7 +4,8 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
     : AudioProcessorEditor (&p),
       processorRef (p),
       scene (p),
-      panel (p, [this] { scene.syncFromViewState(); })
+      panel (p, [this] { scene.syncFromViewState(); }),
+      moduleSettings (p)
 {
     setLookAndFeel (&lnf);
 
@@ -15,6 +16,8 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
     addAndMakeVisible (viewport);
 
     panel.onGpuToggled = [this] (bool on) { setGpu (on); };
+    panel.onEditModule = [this] (int body) { openModuleSettings (body); };
+    addChildComponent (moduleSettings);
 
     setResizable (true, true);
     setResizeLimits (820, 560, 2560, 1600);
@@ -30,6 +33,8 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
         processorRef.loadScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, sc.getIntValue()), false);
     if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_GPU", {}) == "1")
         setGpu (true);
+    if (const auto ed = juce::SystemStats::getEnvironmentVariable ("THREEBODY_EDIT", {}); ed.isNotEmpty())
+        openModuleSettings (ed.getIntValue()); // окно настроек модуля тела n
     const auto snapPath = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SNAPSHOT", {});
     if (snapPath.isNotEmpty())
     {
@@ -64,6 +69,14 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
         });
     }
 #endif
+}
+
+void ThreeBodyPadEditor::openModuleSettings (int body)
+{
+    const bool wasOpen = moduleSettings.isVisible();
+    moduleSettings.open (body);
+    if (! wasOpen) // первый раз — справа от панели, сверху
+        moduleSettings.setTopLeftPosition (viewport.getRight() + 20, 20);
 }
 
 ThreeBodyPadEditor::~ThreeBodyPadEditor()

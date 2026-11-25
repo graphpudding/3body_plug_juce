@@ -21,6 +21,8 @@ public:
 
     // вызывает редактор при переключении GPU
     std::function<void (bool)> onGpuToggled;
+    // кнопка Edit… в карточке извлекателя
+    std::function<void (int)> onEditModule;
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;

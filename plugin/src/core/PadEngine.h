@@ -26,7 +26,7 @@ struct PadParams
 class PadEngine
 {
 public:
-    static constexpr int kMaxVoices = 48;
+    static constexpr int kMaxVoices = 16; // на одного извлекателя: до ~5 полей + хвосты
     static constexpr int kPartials = 4;
 
     void prepare (double sampleRate);
@@ -34,8 +34,9 @@ public:
 
     void setParams (const PadParams& p);
 
-    // Обновить набор голосов по кадру музыки (вызывается раз в control-тик).
-    void update (const MusicFrame& frame);
+    // Обновить набор голосов (раз в control-тик).
+    void update (const VoiceTarget* targets, int numTargets);
+    void update (const MusicFrame& frame) { update (frame.targets, frame.numTargets); }
 
     // Обработать n сэмплов: моно-возбуждение (in) → стерео выход (добавляется в outL/outR).
     void process (const float* in, float* outL, float* outR, int n);
@@ -44,6 +45,7 @@ public:
     void releaseAll();
 
     int activeVoices() const;
+    bool anyVoice() const; // включая доигрывающие хвосты
 
 private:
     struct Partial

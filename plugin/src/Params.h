@@ -17,10 +17,6 @@ inline constexpr const char* fieldRadius = "fieldRadius";
 inline constexpr const char* voidNote    = "voidNote";
 inline constexpr const char* mix         = "mix";
 inline constexpr const char* inputGain   = "inputGain";
-inline constexpr const char* decay       = "decay";
-inline constexpr const char* brightness  = "brightness";
-inline constexpr const char* attack      = "attack";
-inline constexpr const char* release     = "release";
 inline constexpr const char* output      = "output";
 } // namespace pid
 
@@ -35,7 +31,6 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    auto seconds = [] (float v, int) { return v < 1.0f ? String (roundToInt (v * 1000.0f)) + " ms" : String (v, 2) + " s"; };
     auto db = [] (float v, int) { return String (v, 1) + " dB"; };
     auto pct = [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; };
     auto note = [] (int v, int) { return midiNoteName (v); };
@@ -78,14 +73,6 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         NormalisableRange<float> (0.0f, 1.0f), 0.5f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::inputGain, 1 }, "Input gain",
         NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withStringFromValueFunction (db)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::decay, 1 }, "Decay",
-        skewed (0.2f, 20.0f, 3.0f), 4.0f, AudioParameterFloatAttributes().withStringFromValueFunction (seconds)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::brightness, 1 }, "Brightness",
-        NormalisableRange<float> (0.0f, 1.0f), 0.5f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::attack, 1 }, "Attack",
-        skewed (0.005f, 5.0f, 0.5f), 0.5f, AudioParameterFloatAttributes().withStringFromValueFunction (seconds)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::release, 1 }, "Release",
-        skewed (0.05f, 10.0f, 1.5f), 2.5f, AudioParameterFloatAttributes().withStringFromValueFunction (seconds)));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::output, 1 }, "Output",
         NormalisableRange<float> (-36.0f, 12.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withStringFromValueFunction (db)));
 

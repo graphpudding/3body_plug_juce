@@ -121,13 +121,13 @@ void PadEngine::updateCoefficients (Voice& v)
     v.coefCountdown = kCoefInterval;
 }
 
-void PadEngine::update (const MusicFrame& frame)
+void PadEngine::update (const VoiceTarget* targets, int numTargets)
 {
     bool seen[kMaxVoices] {};
 
-    for (int i = 0; i < frame.numTargets; ++i)
+    for (int i = 0; i < numTargets; ++i)
     {
-        const VoiceTarget& t = frame.targets[i];
+        const VoiceTarget& t = targets[i];
         Voice* v = findVoice (t.key);
 
         bool restart = false;
@@ -245,4 +245,14 @@ int PadEngine::activeVoices() const
     return n;
 }
 
+} // namespace tb
+
+namespace tb {
+bool PadEngine::anyVoice() const
+{
+    for (const auto& v : voices)
+        if (v.used)
+            return true;
+    return false;
+}
 } // namespace tb

@@ -31,16 +31,12 @@ ThreeBodyPadProcessor::ThreeBodyPadProcessor()
     pVoid = param (apvts, pid::voidNote);
     pMix = param (apvts, pid::mix);
     pInGain = param (apvts, pid::inputGain);
-    pDecay = param (apvts, pid::decay);
-    pBright = param (apvts, pid::brightness);
-    pAttack = param (apvts, pid::attack);
-    pRelease = param (apvts, pid::release);
     pOutput = param (apvts, pid::output);
 
     // Аудио ещё не идёт — можно собрать систему напрямую.
     rebuildBaseSystem();
-    sim.setSystem (tb::buildScenario (config.scenario, config.randomize, config.seed));
-    energy0 = sim.totalEnergy();
+    applyFullConfig (config);
+    updateTail();
 }
 
 bool ThreeBodyPadProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -54,13 +50,13 @@ bool ThreeBodyPadProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 
 double ThreeBodyPadProcessor::getTailLengthSeconds() const
 {
-    return (double) pDecay->load() + (double) pRelease->load();
+    return tailSeconds.load();
 }
 
 void ThreeBodyPadProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampleRate = sr;
-    engine.prepare (sr);
+    chain.prepare (sr);
     for (auto* s : { &mixSmoothed, &inGainSmoothed, &outGainSmoothed })
         s->reset (sr, 0.03);
     mixSmoothed.setCurrentAndTargetValue (pMix->load());
@@ -111,6 +107,13 @@ void ThreeBodyPadProcessor::applyFullConfig (const SystemConfig& c)
         if (e.hasRole)  applyCommand ({ Command::SetRole, i, 0, (int) e.role, false, 0 });
         if (e.hasScale) applyCommand ({ Command::SetScale, i, 0, e.scale, false, 0 });
     }
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        Command m { Command::SetModule, i, 0, 0, false, 0 };
+        m.module = c.modules[(size_t) i];
+        applyCommand (m);
+        applyCommand ({ Command::SetOrder, i, 0, c.order[(size_t) i], false, 0 });
+    }
 }
 
 void ThreeBodyPadProcessor::pushFullConfig()
@@ -130,6 +133,22 @@ void ThreeBodyPadProcessor::pushFullConfig()
         if (e.hasRole)  push ({ Command::SetRole, i, 0, (int) e.role, false, 0 });
         if (e.hasScale) push ({ Command::SetScale, i, 0, e.scale, false, 0 });
     }
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        Command m { Command::SetModule, i, 0, 0, false, 0 };
+        m.module = config.modules[(size_t) i];
+        push (m);
+        push ({ Command::SetOrder, i, 0, config.order[(size_t) i], false, 0 });
+    }
+}
+
+void ThreeBodyPadProcessor::updateTail()
+{
+    double t = 0;
+    for (const auto& m : config.modules)
+        if (m.type == tb::ModuleType::Resonator)
+            t = juce::jmax (t, (double) m.decay + (double) m.release);
+    tailSeconds.store (t);
 }
 
 void ThreeBodyPadProcessor::rebuildBaseSystem()
@@ -147,6 +166,13 @@ void ThreeBodyPadProcessor::rebuildBaseSystem()
 
 void ThreeBodyPadProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
+    // другой сценарий — другие тела: модули и порядок цепочки по умолчанию
+    if (s != config.scenario)
+    {
+        config.modules = {};
+        for (int i = 0; i < tb::kMaxBodies; ++i) config.order[(size_t) i] = i;
+        updateTail();
+    }
     config.scenario = s;
     config.randomize = randomize;
     resetSystem();
@@ -197,6 +223,34 @@ void ThreeBodyPadProcessor::setBodyScale (int i, int scale)
     push ({ Command::SetScale, i, 0, scale, false, 0 });
 }
 
+void ThreeBodyPadProcessor::setBodyModule (int i, const tb::ModuleSettings& m)
+{
+    if (i < 0 || i >= tb::kMaxBodies) return;
+    config.modules[(size_t) i] = m;
+    updateTail();
+    Command c { Command::SetModule, i, 0, 0, false, 0 };
+    c.module = m;
+    push (c);
+}
+
+void ThreeBodyPadProcessor::moveInChain (int i, int direction)
+{
+    auto chainList = config.chainOrder (baseSystem);
+    const auto it = std::find (chainList.begin(), chainList.end(), i);
+    if (it == chainList.end()) return;
+    const auto pos = (int) (it - chainList.begin());
+    const int other = pos + (direction < 0 ? -1 : 1);
+    if (other < 0 || other >= (int) chainList.size()) return;
+    std::swap (chainList[(size_t) pos], chainList[(size_t) other]);
+    // перенумеровать ключи извлекателей подряд, сохраняя новый порядок
+    for (size_t k = 0; k < chainList.size(); ++k)
+    {
+        config.order[(size_t) chainList[k]] = (int) k;
+        push ({ Command::SetOrder, chainList[k], 0, (int) k, false, 0 });
+    }
+    sendChangeMessage();
+}
+
 void ThreeBodyPadProcessor::applyCommand (const Command& c)
 {
     auto& sys = sim.system();
@@ -205,7 +259,7 @@ void ThreeBodyPadProcessor::applyCommand (const Command& c)
     {
         case Command::Rebuild:
             sim.setSystem (tb::buildScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, c.ivalue), c.flag, c.seed));
-            engine.releaseAll();
+            chain.releaseAll();
             stepAccumulator = 0;
             ++generation;
             break;
@@ -225,6 +279,12 @@ void ThreeBodyPadProcessor::applyCommand (const Command& c)
         case Command::SetScale:
             if (! valid) return;
             sys[c.body].scale = c.ivalue;
+            return;
+        case Command::SetModule:
+            chain.setSettings (c.body, c.module);
+            return;
+        case Command::SetOrder:
+            chain.setOrder (c.body, c.ivalue);
             return;
     }
     energy0 = sim.totalEnergy();
@@ -269,14 +329,7 @@ void ThreeBodyPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     mp.voidNote = (int) pVoid->load();
     mp.mode = (tb::NoteMode) juce::jlimit (0, 2, (int) pMode->load());
 
-    tb::PadParams pp;
-    pp.decaySeconds = pDecay->load();
-    pp.brightness = pBright->load();
-    pp.attackSeconds = pAttack->load();
-    pp.releaseSeconds = pRelease->load();
-    pp.glideRange = pGlideRange->load();
-    pp.mode = mp.mode;
-    engine.setParams (pp);
+    const double glideRange = pGlideRange->load();
 
     mixSmoothed.setTargetValue (pMix->load());
     inGainSmoothed.setTargetValue (juce::Decibels::decibelsToGain (pInGain->load()));
@@ -300,7 +353,7 @@ void ThreeBodyPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     float* outL = buffer.getWritePointer (0);
     float* outR = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
 
-    float excite[kChunk], wetL[kChunk], wetR[kChunk], dryL[kChunk], dryR[kChunk];
+    float exL[kChunk], exR[kChunk], wetL[kChunk], wetR[kChunk], dryL[kChunk], dryR[kChunk];
 
     for (int start = 0; start < numSamples; start += kChunk)
     {
@@ -315,17 +368,17 @@ void ThreeBodyPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             sim.step (tb::SimConstants::dt);
 
         tb::computeMusic (sim.system(), mp, frame);
-        engine.update (frame);
 
         for (int i = 0; i < n; ++i)
         {
             dryL[i] = inL != nullptr ? inL[start + i] : 0.0f;
             dryR[i] = inR != nullptr ? inR[start + i] : 0.0f;
-            excite[i] = 0.5f * (dryL[i] + dryR[i]) * inGainSmoothed.getNextValue();
-            wetL[i] = wetR[i] = 0.0f;
+            const float g = inGainSmoothed.getNextValue();
+            exL[i] = dryL[i] * g;
+            exR[i] = dryR[i] * g;
         }
 
-        engine.process (excite, wetL, wetR, n);
+        chain.process (sim.system(), frame, mp, glideRange, exL, exR, wetL, wetR, n);
 
         for (int i = 0; i < n; ++i)
         {
@@ -381,7 +434,7 @@ void ThreeBodyPadProcessor::publishSnapshot (int numSamples)
     }
     snapshot.simTime = sim.time();
     snapshot.energyDrift = lastDrift;
-    snapshot.voices = engine.activeVoices();
+    snapshot.voices = chain.activeVoices();
     snapshot.cpu = loadMeasurer.getLoadAsProportion();
 }
 
@@ -392,6 +445,38 @@ void ThreeBodyPadProcessor::copySnapshot (SceneSnapshot& out) const
 }
 
 // ── state ────────────────────────────────────────────────────────────────────
+
+namespace {
+juce::ValueTree moduleToTree (int index, const tb::ModuleSettings& m, int order)
+{
+    juce::ValueTree t ("Module");
+    t.setProperty ("index", index, nullptr);
+    t.setProperty ("order", order, nullptr);
+    t.setProperty ("type", (int) m.type, nullptr);
+    t.setProperty ("source", m.source, nullptr);
+    t.setProperty ("level", m.level, nullptr);
+    t.setProperty ("toOutput", m.toOutput, nullptr);
+    t.setProperty ("decay", m.decay, nullptr);
+    t.setProperty ("brightness", m.brightness, nullptr);
+    t.setProperty ("attack", m.attack, nullptr);
+    t.setProperty ("release", m.release, nullptr);
+    return t;
+}
+
+tb::ModuleSettings moduleFromTree (const juce::ValueTree& t)
+{
+    tb::ModuleSettings m;
+    m.type = (tb::ModuleType) juce::jlimit (0, tb::kNumModuleTypes - 1, (int) t.getProperty ("type", 0));
+    m.source = juce::jlimit (tb::kSourceInput, tb::kMaxBodies - 1, (int) t.getProperty ("source", tb::kSourceInput));
+    m.level = t.getProperty ("level", m.level);
+    m.toOutput = t.getProperty ("toOutput", m.toOutput);
+    m.decay = t.getProperty ("decay", m.decay);
+    m.brightness = t.getProperty ("brightness", m.brightness);
+    m.attack = t.getProperty ("attack", m.attack);
+    m.release = t.getProperty ("release", m.release);
+    return m;
+}
+} // namespace
 
 void ThreeBodyPadProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
@@ -414,6 +499,9 @@ void ThreeBodyPadProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
         sys.appendChild (b, nullptr);
     }
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        sys.appendChild (moduleToTree (i, config.modules[(size_t) i], config.order[(size_t) i]), nullptr);
+
     state.removeChild (state.getChildWithName ("System"), nullptr);
     state.appendChild (sys, nullptr);
 
@@ -441,6 +529,15 @@ void ThreeBodyPadProcessor::setStateInformation (const void* data, int sizeInByt
         for (const auto& b : sys)
         {
             const int i = b.getProperty ("index", -1);
+            if (b.hasType ("Module"))
+            {
+                if (i >= 0 && i < tb::kMaxBodies)
+                {
+                    config.modules[(size_t) i] = moduleFromTree (b);
+                    config.order[(size_t) i] = b.getProperty ("order", i);
+                }
+                continue;
+            }
             if (i < 0 || i >= tb::kMaxBodies) continue;
             auto& e = config.edits[(size_t) i];
             if (b.hasProperty ("mass"))  { e.hasMass = true;  e.mass = b.getProperty ("mass"); }
@@ -451,6 +548,7 @@ void ThreeBodyPadProcessor::setStateInformation (const void* data, int sizeInByt
     }
 
     rebuildBaseSystem();
+    updateTail();
     pushFullConfig();
     sendChangeMessage();
 }

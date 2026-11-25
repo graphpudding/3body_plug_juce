@@ -1,0 +1,63 @@
+#pragma once
+
+// Модуль обработки на одного извлекателя. У каждого извлекателя свой модуль
+// (Resonator / Shift / Freeze / Modulation), свой источник звука (вход дорожки
+// или выход модуля выше по цепочке) и свои настройки.
+
+#include "Music.h"
+
+namespace tb {
+
+enum class ModuleType : int { Resonator = 0, Shift = 1, Freeze = 2, Modulation = 3, NumTypes };
+constexpr int kNumModuleTypes = (int) ModuleType::NumTypes;
+constexpr int kSourceInput = -1; // источник — вход дорожки
+
+const char* moduleTypeName (ModuleType t);
+bool moduleTypeImplemented (ModuleType t);
+
+// Настройки модуля одного извлекателя (POD — передаётся в аудиопоток командой).
+struct ModuleSettings
+{
+    ModuleType type = ModuleType::Resonator;
+    int   source = kSourceInput; // kSourceInput или индекс тела-извлекателя выше по цепочке
+    float level = 1.0f;          // усиление выхода модуля (линейное)
+    bool  toOutput = true;       // звучит сам или только подаёт сигнал дальше
+
+    // Resonator
+    float decay = 4.0f;          // T60, с
+    float brightness = 0.5f;     // 0…1
+    float attack = 0.5f;         // с
+    float release = 2.5f;        // с
+};
+
+// Что модуль знает о своём извлекателе на этом control-тике.
+struct ModuleContext
+{
+    const VoiceTarget* targets = nullptr; // голоса этого извлекателя
+    int numTargets = 0;
+    NoteMode mode = NoteMode::Quantized;
+    double glideRange = 12;
+    Vec3 position, velocity;
+    double fieldRadius = 40;
+};
+
+class Module
+{
+public:
+    virtual ~Module() = default;
+    virtual void prepare (double sampleRate) = 0;
+    virtual void reset() = 0;
+    // Раз в control-тик (32 сэмпла): настройки + положение тела.
+    virtual void update (const ModuleSettings& s, const ModuleContext& ctx) = 0;
+    // Стерео вход → стерео выход (выход перезаписывается).
+    virtual void process (const float* inL, const float* inR, float* outL, float* outR, int n) = 0;
+    // Все голоса в релиз (пересборка системы).
+    virtual void releaseAll() {}
+    virtual int activeVoices() const { return 0; }
+    // Ещё что-то звучит (в том числе хвосты в релизе).
+    virtual bool isSounding() const { return activeVoices() > 0; }
+    // Сколько звук звучит после того, как вход стих.
+    virtual double tailSeconds (const ModuleSettings&) const { return 0; }
+};
+
+} // namespace tb
