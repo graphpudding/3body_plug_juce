@@ -109,7 +109,6 @@ private:
     std::atomic<float>* pBand = nullptr;
     std::atomic<float>* pField = nullptr;
     std::atomic<float>* pSnap = nullptr;
-    std::atomic<float>* pGlide = nullptr;
     std::atomic<float>* pOutMode = nullptr;
     std::atomic<float>* pBendRange = nullptr;
     std::atomic<float>* pOutside = nullptr;

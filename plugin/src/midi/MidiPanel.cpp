@@ -270,7 +270,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     makeSlider (mid::bandWidth, "Band width");
     makeSlider (mid::fieldRadius, "Field radius");
     makeSlider (mid::snap, "Snap (free / scale notes)");
-    makeSlider (mid::glide, "Glide");
 
     // ── MIDI ──
     header ("MIDI out");

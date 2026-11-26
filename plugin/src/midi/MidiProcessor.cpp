@@ -28,7 +28,6 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     pBand = param (apvts, mid::bandWidth);
     pField = param (apvts, mid::fieldRadius);
     pSnap = param (apvts, mid::snap);
-    pGlide = param (apvts, mid::glide);
     pOutMode = param (apvts, mid::outMode);
     pBendRange = param (apvts, mid::bendRange);
     pOutside = param (apvts, mid::outside);
@@ -235,7 +234,7 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.bandScale = pBand->load();
     p.fieldRadius = pField->load();
     p.snap = pSnap->load();
-    p.glideSeconds = pGlide->load() * 0.001;
+    p.glideSeconds = 0.02; // только убрать «лесенку» MIDI; темп движения задаёт Time speed
     p.bendRange = juce::jlimit (1, 48, (int) pBendRange->load());
     p.mode = outputMode();
     p.outside = (tb::OutsideMode) juce::jlimit (0, 1, (int) pOutside->load());

@@ -14,7 +14,6 @@ inline constexpr const char* root        = "root";
 inline constexpr const char* bandWidth   = "bandWidth";
 inline constexpr const char* fieldRadius = "fieldRadius";
 inline constexpr const char* snap        = "snap";
-inline constexpr const char* glide       = "glide";
 inline constexpr const char* outMode     = "outMode";
 inline constexpr const char* bendRange   = "bendRange";
 inline constexpr const char* outside     = "outside";
@@ -43,8 +42,6 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     NormalisableRange<float> speedRange (0.0f, 20.0f);
     speedRange.setSkewForCentre (2.0f);
-    NormalisableRange<float> glideRange (0.0f, 1000.0f, 1.0f);
-    glideRange.setSkewForCentre (120.0f);
 
     // ── симуляция ──
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
@@ -65,8 +62,6 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { snap, 1 }, "Snap",
         NormalisableRange<float> (0.0f, 1.0f), 0.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { glide, 1 }, "Glide", glideRange, 120.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
 
     // ── MIDI ──
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
