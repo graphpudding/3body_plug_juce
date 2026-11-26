@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Сборка 3Body Pad (VST3 + Standalone) и тестов ядра.
+# Сборка 3Body Pad и 3Body MIDI (VST3 + Standalone) и тестов ядра.
 #   ./build-plugin.sh [Release|Debug]
 set -euo pipefail
 
@@ -8,7 +8,7 @@ JUCE_DIR="${JUCE_DIR:-$HOME/JUCE}"
 BUILD_TYPE="${1:-Release}"
 BUILD_DIR="$SCRIPT_DIR/plugin/build"
 
-echo "=== Building 3Body Pad ==="
+echo "=== Building 3Body Pad + 3Body MIDI ==="
 echo "JUCE_DIR: $JUCE_DIR"
 echo "Build type: $BUILD_TYPE"
 
@@ -28,13 +28,13 @@ cmake --build "$BUILD_DIR" --config "$BUILD_TYPE" -j"$(nproc 2>/dev/null || sysc
 echo ""
 echo "--- Core tests ---"
 "$BUILD_DIR/core_tests"
+"$BUILD_DIR/midi_tests"
 
 if [[ "$(uname -s)" == "Linux" ]]; then
-  SO=$(find "$BUILD_DIR" -path "*VST3*" -name "*.so" | head -1)
-  if [[ -n "$SO" ]]; then
+  while IFS= read -r SO; do
     MAX_GLIBC=$(objdump -T "$SO" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
-    echo "Max glibc symbol: $MAX_GLIBC (Bitwig Flatpak needs <= GLIBC_2.42)"
-  fi
+    echo "$(basename "$SO"): max glibc $MAX_GLIBC (Bitwig Flatpak needs <= GLIBC_2.42)"
+  done < <(find "$BUILD_DIR" -path "*VST3*" -name "*.so")
 fi
 
 echo ""

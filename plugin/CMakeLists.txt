@@ -101,3 +101,59 @@ target_include_directories(processor_tests PRIVATE src
 target_compile_definitions(processor_tests PRIVATE
     $<TARGET_PROPERTY:ThreeBodyPad,COMPILE_DEFINITIONS>)
 target_link_libraries(processor_tests PRIVATE ThreeBodyPad)
+
+# ── 3Body MIDI: тела ведут ноты pitch bend'ом; аудио не выдаёт ─────────────────
+juce_add_plugin(ThreeBodyMidi
+    COMPANY_NAME "ThreeBody"
+    PLUGIN_MANUFACTURER_CODE Tbdy
+    PLUGIN_CODE Tb3m
+    FORMATS VST3 Standalone
+    PRODUCT_NAME "3Body MIDI"
+
+    IS_SYNTH TRUE
+    IS_MIDI_EFFECT FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    VST3_CATEGORIES Instrument Generator
+
+    COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
+
+juce_generate_juce_header(ThreeBodyMidi)
+
+target_sources(ThreeBodyMidi
+    PRIVATE
+        src/midi/MidiProcessor.cpp
+        src/midi/MidiEditor.cpp
+        src/midi/MidiPanel.cpp
+        src/ui/SceneView.cpp)
+
+target_include_directories(ThreeBodyMidi PRIVATE src)
+
+if(THREEBODY_DEV_HOOKS)
+  set_source_files_properties(src/midi/MidiEditor.cpp
+      PROPERTIES COMPILE_DEFINITIONS THREEBODY_DEV_HOOKS=1)
+endif()
+
+target_compile_definitions(ThreeBodyMidi
+    PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(ThreeBodyMidi
+    PRIVATE
+        threebody_core
+        juce::juce_audio_utils
+        juce::juce_opengl
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+add_executable(midi_processor_tests tests/midi_processor_tests.cpp)
+target_include_directories(midi_processor_tests PRIVATE src
+    $<TARGET_PROPERTY:ThreeBodyMidi,INCLUDE_DIRECTORIES>)
+target_compile_definitions(midi_processor_tests PRIVATE
+    $<TARGET_PROPERTY:ThreeBodyMidi,COMPILE_DEFINITIONS>)
+target_link_libraries(midi_processor_tests PRIVATE ThreeBodyMidi)

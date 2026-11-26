@@ -1,0 +1,201 @@
+// Headless-тесты процессора 3Body MIDI (через createPluginFilter, без хоста):
+// MIDI-поток по блокам, баланс нот, пауза, смена сценария, bypass, транспорт, state.
+
+#include <JuceHeader.h>
+#include "../src/midi/MidiProcessor.h"
+
+#include <map>
+#include <set>
+
+static int failures = 0;
+#define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("FAIL %s:%d: ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
+
+// Что держит синт на каждом канале.
+struct Listener
+{
+    std::map<int, std::multiset<int>> held;
+    int noteOns = 0, noteOffs = 0, bends = 0, ccs = 0, badOff = 0, other = 0;
+
+    void feed (const juce::MidiBuffer& midi, int blockSize)
+    {
+        int lastPos = 0;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            CHECK (meta.samplePosition >= 0 && meta.samplePosition < blockSize, "event outside the block");
+            CHECK (meta.samplePosition >= lastPos, "events not ordered");
+            lastPos = meta.samplePosition;
+            const int ch = m.getChannel();
+            if (m.isNoteOn()) { ++noteOns; held[ch].insert (m.getNoteNumber()); }
+            else if (m.isNoteOff())
+            {
+                ++noteOffs;
+                auto& s = held[ch];
+                const auto it = s.find (m.getNoteNumber());
+                if (it == s.end()) ++badOff; else s.erase (it);
+            }
+            else if (m.isPitchWheel()) ++bends;
+            else if (m.isController()) ++ccs;
+            else ++other;
+        }
+    }
+
+    int heldCount() const { int n = 0; for (const auto& [c, s] : held) n += (int) s.size(); return n; }
+    int maxPerChannel() const { size_t n = 0; for (const auto& [c, s] : held) n = std::max (n, s.size()); return (int) n; }
+};
+
+struct FakePlayHead : juce::AudioPlayHead
+{
+    bool playing = true;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setIsPlaying (playing);
+        p.setBpm (120.0);
+        return p;
+    }
+};
+
+static std::unique_ptr<ThreeBodyMidiProcessor> makeProcessor (double sr, int block)
+{
+    std::unique_ptr<ThreeBodyMidiProcessor> p (dynamic_cast<ThreeBodyMidiProcessor*> (createPluginFilter()));
+    p->setRateAndBufferSizeDetails (sr, block);
+    p->prepareToPlay (sr, block);
+    return p;
+}
+
+static void setParam (ThreeBodyMidiProcessor& p, const char* id, float plainValue)
+{
+    auto* prm = p.getAPVTS().getParameter (id);
+    prm->setValueNotifyingHost (prm->convertTo0to1 (plainValue));
+}
+
+static void run (ThreeBodyMidiProcessor& p, Listener& l, double seconds, int block, bool bypassed = false)
+{
+    juce::AudioBuffer<float> buf (2, block);
+    juce::MidiBuffer midi;
+    const int blocks = (int) (seconds * p.getSampleRate() / block);
+    for (int b = 0; b < blocks; ++b)
+    {
+        buf.clear();
+        midi.clear();
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); // вход должен игнорироваться
+        if (bypassed) p.processBlockBypassed (buf, midi);
+        else p.processBlock (buf, midi);
+        l.feed (midi, block);
+        CHECK (buf.getMagnitude (0, block) <= 0.0f, "audio output must be silent");
+    }
+}
+
+static void testBlocksAndBalance()
+{
+    for (int block : { 1, 17, 64, 512 })
+    {
+        auto p = makeProcessor (48000, block);
+        p->loadScenario (tb::Scenario::StarPlanets, false);
+        Listener l;
+        run (*p, l, 3.0, block);
+        std::printf ("block %3d: note-ons %d, offs %d, bends %d, cc %d, held %d\n",
+                     block, l.noteOns, l.noteOffs, l.bends, l.ccs, l.heldCount());
+        CHECK (l.noteOns > 0 && l.bends > 0 && l.ccs > 0, "block %d: no MIDI", block);
+        CHECK (l.badOff == 0 && l.other == 0, "block %d: bad events", block);
+        CHECK (l.maxPerChannel() <= 1, "block %d: chord on one channel", block);
+        CHECK (l.heldCount() > 0, "block %d: nothing held", block);
+        // бенд не шлётся чаще раза в 2 мс на канал
+        const double bendsPerSec = l.bends / 3.0;
+        CHECK (bendsPerSec < 16 * 520, "block %d: bend flood %.0f/s", block, bendsPerSec);
+
+        // пауза: ноты держатся, новых нет
+        setParam (*p, mid::run, 0.0f);
+        Listener pause;
+        pause.held = l.held;
+        run (*p, pause, 1.0, block);
+        CHECK (pause.noteOns == 0 && pause.heldCount() == l.heldCount(), "block %d: pause changed notes", block);
+        setParam (*p, mid::run, 1.0f);
+
+        // смена сценария: всё погашено до новых нот
+        p->loadScenario (tb::Scenario::Figure8, false);
+        Listener sw;
+        sw.held = l.held;
+        run (*p, sw, 0.5, block);
+        CHECK (sw.badOff == 0 && sw.maxPerChannel() <= 1, "block %d: scenario switch left old notes", block);
+
+        // bypass гасит всё
+        Listener by;
+        by.held = sw.held;
+        run (*p, by, 0.1, block, true);
+        CHECK (by.heldCount() == 0, "block %d: bypass left %d notes", block, by.heldCount());
+    }
+}
+
+static void testTransport()
+{
+    auto p = makeProcessor (48000, 256);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    setParam (*p, mid::followPlay, 1.0f);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.heldCount() > 0, "transport playing: notes");
+    ph.playing = false;
+    run (*p, l, 0.5, 256);
+    CHECK (l.heldCount() == 0, "transport stopped: %d notes left", l.heldCount());
+    const int ons = l.noteOns;
+    run (*p, l, 0.5, 256);
+    CHECK (l.noteOns == ons, "transport stopped: new notes");
+    ph.playing = true;
+    run (*p, l, 0.5, 256);
+    CHECK (l.heldCount() > 0, "transport restarted: notes");
+    p->setPlayHead (nullptr);
+    std::printf ("transport ok\n");
+}
+
+static void testMpe()
+{
+    auto p = makeProcessor (48000, 256);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    setParam (*p, mid::outMode, 1.0f);
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.held[1].empty(), "MPE: nothing on master channel");
+    CHECK (l.heldCount() > 0 && l.maxPerChannel() <= 1, "MPE: one note per member channel");
+    std::printf ("mpe: held %d notes\n", l.heldCount());
+}
+
+static void testState()
+{
+    auto a = makeProcessor (48000, 256);
+    a->loadScenario (tb::Scenario::DoubleBinary, false);
+    a->setBodyRole (1, tb::Role::Carrier);
+    a->setBodyScale (1, 2);
+    a->setBodyMass (0, 3.5);
+    setParam (*a, mid::snap, 0.25f);
+    setParam (*a, mid::bendRange, 12.0f);
+    juce::MemoryBlock mb;
+    a->getStateInformation (mb);
+
+    auto b = makeProcessor (48000, 256);
+    b->setStateInformation (mb.getData(), (int) mb.getSize());
+    const auto& c = b->getConfig();
+    CHECK (c.scenario == tb::Scenario::DoubleBinary, "state: scenario");
+    CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "state: body edits");
+    CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
+    CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::snap)->load() - 0.25f) < 1e-3, "state: snap");
+    CHECK ((int) b->getAPVTS().getRawParameterValue (mid::bendRange)->load() == 12, "state: bend range");
+    Listener l;
+    run (*b, l, 0.5, 256);
+    CHECK (l.badOff == 0, "restored: events ok");
+    std::printf ("state ok\n");
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    testBlocksAndBalance();
+    testTransport();
+    testMpe();
+    testState();
+    std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}
