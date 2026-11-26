@@ -128,6 +128,23 @@ static void testBlocksAndBalance()
     }
 }
 
+static void testMute()
+{
+    auto p = makeProcessor (48000, 256);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    run (*p, l, 0.5, 256);
+    CHECK (! l.held[2].empty(), "body 1 plays on ch 2");
+    p->setBodyMute (1, true);
+    run (*p, l, 0.2, 256);
+    CHECK (l.held[2].empty() && ! l.held[3].empty(), "mute body 1: ch 2 silent, others play");
+    p->resetSystem();
+    CHECK (p->getConfig().edits[1].mute, "Reset keeps Mute");
+    p->loadScenario (tb::Scenario::Figure8, false);
+    CHECK (! p->getConfig().edits[1].mute, "new scenario clears Mute");
+    std::printf ("mute ok\n");
+}
+
 static void testTransport()
 {
     auto p = makeProcessor (48000, 256);
@@ -171,6 +188,7 @@ static void testState()
     a->setBodyScale (1, 2);
     a->setBodyMass (0, 3.5);
     a->setBodyVoidNote (2, 43);
+    a->setBodyMute (3, true);
     setParam (*a, mid::snap, 0.25f);
     setParam (*a, mid::bendRange, 12.0f);
     juce::MemoryBlock mb;
@@ -182,6 +200,7 @@ static void testState()
     CHECK (c.scenario == tb::Scenario::DoubleBinary, "state: scenario");
     CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "state: body edits");
     CHECK (c.edits[2].hasVoid && c.edits[2].voidNote == 43 && b->getBaseSystem()[2].voidNote == 43, "state: space note");
+    CHECK (c.edits[3].mute && ! c.edits[2].mute, "state: mute");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
     CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::snap)->load() - 0.25f) < 1e-3, "state: snap");
     CHECK ((int) b->getAPVTS().getRawParameterValue (mid::bendRange)->load() == 12, "state: bend range");
@@ -195,6 +214,7 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
     testBlocksAndBalance();
+    testMute();
     testTransport();
     testMpe();
     testState();

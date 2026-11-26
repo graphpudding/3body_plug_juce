@@ -58,6 +58,10 @@ void ThreeBodyMidiProcessor::prepareToPlay (double sr, int samplesPerBlock)
 
 void ThreeBodyMidiProcessor::publishConfig()
 {
+    std::uint32_t mask = 0;
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        if (config.edits[(size_t) i].mute) mask |= 1u << i;
+    muteMask.store (mask, std::memory_order_relaxed);
     {
         const juce::SpinLock::ScopedLockType lock (pendingLock);
         pendingConfig = config;
@@ -81,6 +85,8 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
 
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
+    if (s != config.scenario) // другие тела — Mute сбрасывается
+        for (auto& e : config.edits) e.mute = false;
     config.scenario = s;
     config.randomize = randomize;
     resetSystem();
@@ -90,7 +96,11 @@ void ThreeBodyMidiProcessor::resetSystem()
 {
     if (config.randomize)
         config.seed = config.seed * 1664525u + 1013904223u;
+    // Reset сбрасывает правки тел, но Mute сохраняет (как модули в Pad)
+    std::array<bool, tb::kMaxBodies> mutes {};
+    for (int i = 0; i < tb::kMaxBodies; ++i) mutes[(size_t) i] = config.edits[(size_t) i].mute;
     config.edits = {};
+    for (int i = 0; i < tb::kMaxBodies; ++i) config.edits[(size_t) i].mute = mutes[(size_t) i];
     ++config.rebuildId;
     rebuildBaseSystem();
     publishConfig();
@@ -138,6 +148,13 @@ void ThreeBodyMidiProcessor::setBodyVoidNote (int i, int note)
     auto& e = config.edits[(size_t) i];
     e.hasVoid = true; e.voidNote = note < 0 ? -1 : juce::jlimit (0, 127, note);
     baseSystem[i].voidNote = e.voidNote;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodyMute (int i, bool mute)
+{
+    if (i < 0 || i >= tb::kMaxBodies) return;
+    config.edits[(size_t) i].mute = mute;
     publishConfig();
 }
 
@@ -226,6 +243,7 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.velocity = (int) pVelocity->load();
     p.ccProximity = (int) pCcProx->load();
     p.ccSpeed = (int) pCcSpeed->load();
+    p.muteMask = muteMask.load (std::memory_order_relaxed);
     return p;
 }
 
@@ -404,7 +422,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid || e.mute))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -413,6 +431,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasRole)  b.setProperty ("role", (int) e.role, nullptr);
         if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
         if (e.hasVoid)  b.setProperty ("spaceNote", e.voidNote, nullptr);
+        if (e.mute)     b.setProperty ("mute", true, nullptr);
         sys.appendChild (b, nullptr);
     }
 
@@ -451,6 +470,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             if (b.hasProperty ("speed")) { e.hasSpeed = true; e.speed = b.getProperty ("speed"); }
             if (b.hasProperty ("role"))  { e.hasRole = true;  e.role = (tb::Role) juce::jlimit (0, 2, (int) b.getProperty ("role")); }
             if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
+            e.mute = (bool) b.getProperty ("mute", false);
             if (b.hasProperty ("spaceNote")) { e.hasVoid = true; e.voidNote = juce::jlimit (-1, 127, (int) b.getProperty ("spaceNote")); }
         }
     }

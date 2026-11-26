@@ -87,6 +87,13 @@ public:
             };
             space.setTooltip ("Space note: where this body goes outside every field (Outside the field = Space note)");
             rows.push_back ({ "Sp", &space });
+
+            muteButton.setClickingTogglesState (true);
+            muteButton.setToggleState (cfg.mute, juce::dontSendNotification);
+            muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffb04050));
+            muteButton.setTooltip ("Mute: the body keeps flying but sends no notes");
+            muteButton.onClick = [this] { processor.setBodyMute (idx, muteButton.getToggleState()); };
+            addAndMakeVisible (muteButton);
         }
 
         for (auto& r : rows)
@@ -103,7 +110,8 @@ public:
         juce::String ch = mpe ? (b.sounding ? "MPE ch " + juce::String (b.channel) : juce::String ("MPE"))
                               : "Ch " + juce::String (idx + 1);
         juce::String note;
-        if (! b.sounding) note = "-";
+        if (muteButton.getToggleState()) note = "muted";
+        else if (! b.sounding) note = "-";
         else if (b.isVoid) note = "space " + mid::noteName (juce::roundToInt (b.pitch));
         else
         {
@@ -133,7 +141,7 @@ public:
         g.fillEllipse (11.0f, 9.0f, 8.0f, 8.0f);
         g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (name, 28, 4, getWidth() - 36, 18, juce::Justification::centredLeft);
+        g.drawText (name, 28, 4, getWidth() - (extractor ? 96 : 36), 18, juce::Justification::centredLeft);
 
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
@@ -154,6 +162,7 @@ public:
 
     void resized() override
     {
+        muteButton.setBounds (getWidth() - 60, 4, 52, 18);
         auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26).withTrimmedLeft (26);
         for (auto& row : rows)
         {
@@ -176,6 +185,7 @@ private:
     static constexpr int kSpaceDefault = 20;
     juce::Slider mass, speed, space;
     juce::ComboBox role, scale;
+    juce::TextButton muteButton { "Mute" };
     std::vector<Row> rows;
 };
 

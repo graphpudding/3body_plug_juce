@@ -22,6 +22,7 @@ struct MidiSystemConfig
         bool hasRole = false;  tb::Role role = tb::Role::Carrier;
         bool hasScale = false; int scale = tb::kDefaultScale;
         bool hasVoid = false;  int voidNote = -1;   // −1 — общая нота космоса
+        bool mute = false;                          // тело летает, но нот не шлёт
     };
 
     tb::Scenario scenario = tb::Scenario::Figure8;
@@ -77,6 +78,7 @@ public:
     void setBodyRole (int i, tb::Role r);
     void setBodyScale (int i, int scale);
     void setBodyVoidNote (int i, int note);  // −1 — общая
+    void setBodyMute (int i, bool mute);
 
     // ── SceneSource ──
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
@@ -138,6 +140,7 @@ private:
     std::uint32_t generation = 0;
     int energyCountdown = 0;
     double lastDrift = 0;
+    std::atomic<std::uint32_t> muteMask { 0 };
     bool wasPlaying = true;
     bool bypassedOff = false;
     juce::AudioProcessLoadMeasurer loadMeasurer;

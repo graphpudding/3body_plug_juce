@@ -77,7 +77,7 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
     for (int i = 0; i < sys.count && n < kMaxVoices; ++i)
     {
         const Body& b = sys[i];
-        if (b.role != Role::Extractor) continue;
+        if (b.role != Role::Extractor || (p.muteMask >> i) & 1u) continue;
         const double speed = b.velocity.length();
 
         int nearest = -1;

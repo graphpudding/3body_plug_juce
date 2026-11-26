@@ -225,6 +225,21 @@ static void testOutside()
         synth.play (ev);
         CHECK (std::abs (synth.pitch (2) - p.voidNote) < 0.01, "default space note (%.2f)", synth.pitch (2));
     }
+    // Mute: нота гаснет, тело молчит, пока Mute включён
+    {
+        MidiVoices mv;
+        mv.reset();
+        MidiVoiceParams p;
+        VirtualSynth synth;
+        MidiEventList ev;
+        auto sys = twoBodies (4.0);
+        mv.update (sys, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (synth.held() == 1, "unmuted plays");
+        p.muteMask = 1u << 1;
+        for (int k = 0; k < 5; ++k) { ev.clear(); mv.update (sys, p, 0.01, ev); synth.play (ev); }
+        CHECK (synth.held() == 0 && ! mv.info (1).sounding, "muted body silent");
+    }
     std::printf ("outside field ok\n");
 }
 
