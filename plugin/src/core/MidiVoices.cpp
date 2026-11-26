@@ -82,7 +82,7 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
 
         int nearest = -1;
         Target best;
-        double bestDist = 1e300;
+        double bestWeight = -1, wSum = 0, wPitch = 0, wProx = 0;
         int inFields = 0;
 
         for (int c = 0; c < sys.count; ++c)
@@ -107,17 +107,26 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
                 t.key = voiceKey (i, c);
                 if (n < kMaxVoices) out[n++] = t;
             }
-            else if (d < bestDist)
+            else
             {
-                bestDist = d;
-                best = t;
-                nearest = c;
+                // смешивание носителей: вес резко растёт к ближнему ((1/d)^6), у края поля плавно
+                // гаснет — на стыке полей высота перетягивается от одного носителя к другому
+                const double w = std::pow (1.0 / std::max (d, 1e-3), 6.0) * std::min (1.0, t.proximity / 0.15);
+                wSum += w;
+                wPitch += w * t.pitch;
+                wProx += w * t.proximity;
+                if (w > bestWeight) { bestWeight = w; best = t; nearest = c; }
             }
         }
 
         if (p.mode == MidiOutMode::Channels && nearest >= 0)
         {
             best.key = (std::uint32_t) i;
+            if (wSum > 0)
+            {
+                best.pitch = wPitch / wSum;
+                best.proximity = wProx / wSum;
+            }
             out[n++] = best;
         }
         else if (inFields == 0 && p.outside == OutsideMode::VoidNote)
@@ -291,8 +300,8 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             continue;
         }
 
-        // ушли дальше диапазона бенда — перезапуск ноты на новой высоте
-        if (v->note < 0 || std::abs (v->pitch - v->note) > p.bendRange)
+        // ушли дальше диапазона бенда: Restrike — перезапуск ноты, иначе струна упирается в край
+        if (v->note < 0 || (p.restrike && std::abs (v->pitch - v->note) > p.bendRange))
         {
             stopNote (*v, out);
             startNote (*v, p, out);

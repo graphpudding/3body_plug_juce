@@ -16,6 +16,7 @@ inline constexpr const char* fieldRadius = "fieldRadius";
 inline constexpr const char* snap        = "snap";
 inline constexpr const char* outMode     = "outMode";
 inline constexpr const char* bendRange   = "bendRange";
+inline constexpr const char* restrike    = "restrike";
 inline constexpr const char* outside     = "outside";
 inline constexpr const char* voidNote    = "voidNote";
 inline constexpr const char* velocity    = "velocity";
@@ -65,9 +66,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     // ── MIDI ──
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
-        StringArray { "Channel per body", "MPE (one synth)" }, 0));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { bendRange, 1 }, "Bend range", 1, 48, 24,
+        StringArray { "Channel per body", "MPE (one synth)" }, 1));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { bendRange, 1 }, "Bend range", 1, 48, 48,
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (juce::CharPointer_UTF8 ("\xc2\xb1")) + String (v) + " st"; })));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { restrike, 1 }, "Restrike past bend range", false));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outside, 1 }, "Outside the field",
         StringArray { "Note off", "Space note" }, 0));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { voidNote, 1 }, "Space note", 21, 84, 36,

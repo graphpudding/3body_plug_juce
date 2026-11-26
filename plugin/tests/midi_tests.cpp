@@ -6,6 +6,7 @@
 #include "../src/core/Simulation.h"
 #include "../src/core/Scenarios.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -130,12 +131,13 @@ static void testPitchMath()
 }
 
 // Тело медленно уходит от носителя: высота синта = расчётная, без перезапусков при ±24.
-static void testGlideOut (int range, int& noteOnsOut, double& worstErr)
+static void testGlideOut (int range, bool restrike, int& noteOnsOut, double& worstErr)
 {
     MidiVoices mv;
     mv.reset();
     MidiVoiceParams p;
     p.bendRange = range;
+    p.restrike = restrike;
     p.snap = 0.5;
     p.glideSeconds = 0.0;
     VirtualSynth synth;
@@ -153,7 +155,9 @@ static void testGlideOut (int range, int& noteOnsOut, double& worstErr)
         const double want = mv.info (1).pitch;
         const double heard = synth.pitch (2);
         CHECK (synth.ch[2].range == range, "RPN range %d not sent (got %d)", range, synth.ch[2].range);
-        worstErr = std::max (worstErr, std::abs (heard - want));
+        // без Restrike струна упирается в край диапазона
+        const double reach = std::clamp (want, (double) synth.ch[2].held.front() - range, (double) synth.ch[2].held.front() + range);
+        worstErr = std::max (worstErr, std::abs (heard - reach));
     }
     CHECK (synth.badBends == 0, "bend out of 14-bit");
     CHECK (mv.info (1).channel == 2, "channels mode: body 1 → ch 2");
@@ -163,15 +167,20 @@ static void testGlideOut (int range, int& noteOnsOut, double& worstErr)
 static void testChannels()
 {
     int ons = 0; double err = 0;
-    testGlideOut (24, ons, err);
+    testGlideOut (24, true, ons, err);
     std::printf ("glide out ±24: note-ons %d, worst pitch error %.4f st\n", ons, err);
     CHECK (ons == 1, "±24: one held note expected, got %d", ons);
     CHECK (err < 0.05, "±24: heard pitch off by %.4f", err); // бенд шлётся раз в 2 мс — отставание < 5 центов
 
-    testGlideOut (2, ons, err);
-    std::printf ("glide out ±2:  note-ons %d, worst pitch error %.4f st\n", ons, err);
+    testGlideOut (2, true, ons, err);
+    std::printf ("glide out ±2 restrike:  note-ons %d, worst pitch error %.4f st\n", ons, err);
     CHECK (ons > 3, "±2: notes should restart when the pitch leaves the bend range");
     CHECK (err < 0.05, "±2: heard pitch off by %.4f", err);
+
+    testGlideOut (2, false, ons, err);
+    std::printf ("glide out ±2 one strike: note-ons %d, worst error vs clamped %.4f st\n", ons, err);
+    CHECK (ons == 1, "no restrike: one strike only (%d)", ons);
+    CHECK (err < 0.05, "no restrike: bend clamps at the range edge (%.4f)", err);
 }
 
 // Выход из поля: Note off — тишина; Void note — нота пустоты. Ноты не залипают.

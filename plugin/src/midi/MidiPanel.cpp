@@ -275,6 +275,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     header ("MIDI out");
     makeCombo (mid::outMode, "Output");
     makeSlider (mid::bendRange, "Bend range (set the same in the synth)");
+    makeToggle (mid::restrike, "Restrike past bend range");
     makeCombo (mid::outside, "Outside the field");
     makeSlider (mid::voidNote, "Space note (default)");
     makeSlider (mid::velocity, "Velocity");

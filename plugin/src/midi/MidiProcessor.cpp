@@ -31,6 +31,7 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     pOutMode = param (apvts, mid::outMode);
     pBendRange = param (apvts, mid::bendRange);
     pOutside = param (apvts, mid::outside);
+    pRestrike = param (apvts, mid::restrike);
     pVoid = param (apvts, mid::voidNote);
     pVelocity = param (apvts, mid::velocity);
     pCcProx = param (apvts, mid::ccProximity);
@@ -242,6 +243,7 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.velocity = (int) pVelocity->load();
     p.ccProximity = (int) pCcProx->load();
     p.ccSpeed = (int) pCcSpeed->load();
+    p.restrike = pRestrike->load() > 0.5f;
     p.muteMask = muteMask.load (std::memory_order_relaxed);
     return p;
 }

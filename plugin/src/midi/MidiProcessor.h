@@ -112,6 +112,7 @@ private:
     std::atomic<float>* pOutMode = nullptr;
     std::atomic<float>* pBendRange = nullptr;
     std::atomic<float>* pOutside = nullptr;
+    std::atomic<float>* pRestrike = nullptr;
     std::atomic<float>* pVoid = nullptr;
     std::atomic<float>* pVelocity = nullptr;
     std::atomic<float>* pCcProx = nullptr;

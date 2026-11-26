@@ -131,6 +131,7 @@ static void testBlocksAndBalance()
 static void testMute()
 {
     auto p = makeProcessor (48000, 256);
+    setParam (*p, mid::outMode, 0.0f); // канал = номер тела
     p->loadScenario (tb::Scenario::StarPlanets, false);
     Listener l;
     run (*p, l, 0.5, 256);
