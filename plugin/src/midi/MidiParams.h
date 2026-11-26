@@ -74,8 +74,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { bendRange, 1 }, "Bend range", 1, 48, 24,
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (juce::CharPointer_UTF8 ("\xc2\xb1")) + String (v) + " st"; })));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outside, 1 }, "Outside the field",
-        StringArray { "Note off", "Void note" }, 0));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { voidNote, 1 }, "Void note", 21, 84, 36,
+        StringArray { "Note off", "Space note" }, 0));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { voidNote, 1 }, "Space note", 21, 84, 36,
         AudioParameterIntAttributes().withStringFromValueFunction (note)));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { velocity, 1 }, "Velocity", 1, 127, 100));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { ccProximity, 1 }, "Proximity CC", 0, 119, 74,

@@ -70,6 +70,25 @@ public:
             rows.push_back ({ juce::String (juce::CharPointer_UTF8 ("\xe2\x99\xaa")), &scale });
         }
 
+        if (extractor)
+        {
+            // нота космоса тела: крайнее левое положение — «Default» (общая с панели)
+            styleSlider (space);
+            space.setRange (kSpaceDefault, 84, 1);
+            space.setValue (base.voidNote >= 0 ? base.voidNote : kSpaceDefault, juce::dontSendNotification);
+            space.setDoubleClickReturnValue (true, kSpaceDefault);
+            space.textFromValueFunction = [] (double v)
+            { return v <= kSpaceDefault ? juce::String ("Default") : mid::noteName ((int) v); };
+            space.updateText();
+            space.onValueChange = [this]
+            {
+                const int v = (int) space.getValue();
+                processor.setBodyVoidNote (idx, v <= kSpaceDefault ? -1 : v);
+            };
+            space.setTooltip ("Space note: where this body goes outside every field (Outside the field = Space note)");
+            rows.push_back ({ "Sp", &space });
+        }
+
         for (auto& r : rows)
             addAndMakeVisible (r.comp);
     }
@@ -85,7 +104,7 @@ public:
                               : "Ch " + juce::String (idx + 1);
         juce::String note;
         if (! b.sounding) note = "-";
-        else if (b.isVoid) note = "void";
+        else if (b.isVoid) note = "space " + mid::noteName (juce::roundToInt (b.pitch));
         else
         {
             const int n = juce::roundToInt (b.pitch);
@@ -154,7 +173,8 @@ private:
     juce::String name, channelText, noteText { "-" };
     juce::Colour colour;
     bool carrier = false, extractor = false;
-    juce::Slider mass, speed;
+    static constexpr int kSpaceDefault = 20;
+    juce::Slider mass, speed, space;
     juce::ComboBox role, scale;
     std::vector<Row> rows;
 };
@@ -247,7 +267,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     makeCombo (mid::outMode, "Output");
     makeSlider (mid::bendRange, "Bend range (set the same in the synth)");
     makeCombo (mid::outside, "Outside the field");
-    makeSlider (mid::voidNote, "Void note");
+    makeSlider (mid::voidNote, "Space note (default)");
     makeSlider (mid::velocity, "Velocity");
     makeSlider (mid::ccProximity, "Proximity to carrier");
     makeSlider (mid::ccSpeed, "Body speed");

@@ -21,6 +21,7 @@ struct MidiSystemConfig
         bool hasSpeed = false; double speed = 0;
         bool hasRole = false;  tb::Role role = tb::Role::Carrier;
         bool hasScale = false; int scale = tb::kDefaultScale;
+        bool hasVoid = false;  int voidNote = -1;   // −1 — общая нота космоса
     };
 
     tb::Scenario scenario = tb::Scenario::Figure8;
@@ -75,6 +76,7 @@ public:
     void setBodySpeed (int i, double v);
     void setBodyRole (int i, tb::Role r);
     void setBodyScale (int i, int scale);
+    void setBodyVoidNote (int i, int note);  // −1 — общая
 
     // ── SceneSource ──
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }

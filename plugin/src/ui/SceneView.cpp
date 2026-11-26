@@ -437,7 +437,7 @@ void SceneView::drawLabels (juce::Graphics& g)
 
         juce::String text;
         if (! b.sounding) text = "-";
-        else if (b.isVoid) text = "void";
+        else if (b.isVoid) text = "space";
         else
         {
             const int note = juce::roundToInt (b.pitch);

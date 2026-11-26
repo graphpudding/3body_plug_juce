@@ -125,7 +125,7 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             Target t;
             t.key = p.mode == MidiOutMode::Mpe ? voiceKey (i, kVoidSource) : (std::uint32_t) i;
             t.body = i;
-            t.pitch = p.voidNote;
+            t.pitch = b.voidNote >= 0 ? b.voidNote : p.voidNote;
             t.speed = speed;
             t.isVoid = true;
             out[n++] = t;

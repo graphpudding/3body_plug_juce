@@ -34,6 +34,7 @@ struct Body
     float  color[3] { 1, 1, 1 };
     Role   role = Role::Carrier;
     int    scale = kDefaultScale; // индекс лада или kDefaultScale
+    int    voidNote = -1;         // 3Body MIDI: нота космоса тела, −1 — общая
 
     Vec3 position, velocity, acceleration;
 };

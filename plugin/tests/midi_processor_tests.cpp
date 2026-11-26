@@ -170,6 +170,7 @@ static void testState()
     a->setBodyRole (1, tb::Role::Carrier);
     a->setBodyScale (1, 2);
     a->setBodyMass (0, 3.5);
+    a->setBodyVoidNote (2, 43);
     setParam (*a, mid::snap, 0.25f);
     setParam (*a, mid::bendRange, 12.0f);
     juce::MemoryBlock mb;
@@ -180,6 +181,7 @@ static void testState()
     const auto& c = b->getConfig();
     CHECK (c.scenario == tb::Scenario::DoubleBinary, "state: scenario");
     CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "state: body edits");
+    CHECK (c.edits[2].hasVoid && c.edits[2].voidNote == 43 && b->getBaseSystem()[2].voidNote == 43, "state: space note");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
     CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::snap)->load() - 0.25f) < 1e-3, "state: snap");
     CHECK ((int) b->getAPVTS().getRawParameterValue (mid::bendRange)->load() == 12, "state: bend range");

@@ -205,6 +205,26 @@ static void testOutside()
         CHECK (synth.held() == 0, "all notes off leaves %d notes", synth.held());
         CHECK (synth.noteOns == synth.noteOffs, "on %d / off %d", synth.noteOns, synth.noteOffs);
     }
+    // своя нота космоса у тела вместо общей
+    {
+        MidiVoices mv;
+        mv.reset();
+        MidiVoiceParams p;
+        p.outside = OutsideMode::VoidNote;
+        p.glideSeconds = 0.0;
+        VirtualSynth synth;
+        MidiEventList ev;
+        auto sys = twoBodies (200.0);
+        sys[1].voidNote = 55;
+        mv.update (sys, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (std::abs (synth.pitch (2) - 55) < 0.01, "per-body space note (%.2f)", synth.pitch (2));
+        sys[1].voidNote = -1;
+        ev.clear();
+        for (int k = 0; k < 10; ++k) mv.update (sys, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (std::abs (synth.pitch (2) - p.voidNote) < 0.01, "default space note (%.2f)", synth.pitch (2));
+    }
     std::printf ("outside field ok\n");
 }
 

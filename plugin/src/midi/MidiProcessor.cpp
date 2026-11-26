@@ -75,6 +75,7 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         if (e.hasMass)  b.mass = e.mass;
         if (e.hasRole)  b.role = e.role;
         if (e.hasScale) b.scale = e.scale;
+        if (e.hasVoid)  b.voidNote = e.voidNote;
     }
 }
 
@@ -131,6 +132,15 @@ void ThreeBodyMidiProcessor::setBodyScale (int i, int scale)
     publishConfig();
 }
 
+void ThreeBodyMidiProcessor::setBodyVoidNote (int i, int note)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasVoid = true; e.voidNote = note < 0 ? -1 : juce::jlimit (0, 127, note);
+    baseSystem[i].voidNote = e.voidNote;
+    publishConfig();
+}
+
 void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
 {
     sim.setSystem (tb::buildScenario (c.scenario, c.randomize, c.seed));
@@ -141,6 +151,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasMass)  sys[i].mass = juce::jmax (1e-6, e.mass);
         if (e.hasRole)  sys[i].role = e.role;
         if (e.hasScale) sys[i].scale = e.scale;
+        if (e.hasVoid)  sys[i].voidNote = e.voidNote;
     }
     sim.recomputeAccelerations();
     for (int i = 0; i < sys.count; ++i)
@@ -189,6 +200,8 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
             sys[i].role = e.role;
         if (e.hasScale && (! a.hasScale || e.scale != a.scale))
             sys[i].scale = e.scale;
+        if (e.hasVoid && (! a.hasVoid || e.voidNote != a.voidNote))
+            sys[i].voidNote = e.voidNote;
     }
     if (energyChanged)
         energy0 = sim.totalEnergy();
@@ -391,7 +404,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -399,6 +412,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasSpeed) b.setProperty ("speed", e.speed, nullptr);
         if (e.hasRole)  b.setProperty ("role", (int) e.role, nullptr);
         if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
+        if (e.hasVoid)  b.setProperty ("spaceNote", e.voidNote, nullptr);
         sys.appendChild (b, nullptr);
     }
 
@@ -437,6 +451,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             if (b.hasProperty ("speed")) { e.hasSpeed = true; e.speed = b.getProperty ("speed"); }
             if (b.hasProperty ("role"))  { e.hasRole = true;  e.role = (tb::Role) juce::jlimit (0, 2, (int) b.getProperty ("role")); }
             if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
+            if (b.hasProperty ("spaceNote")) { e.hasVoid = true; e.voidNote = juce::jlimit (-1, 127, (int) b.getProperty ("spaceNote")); }
         }
     }
 
