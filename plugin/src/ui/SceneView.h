@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../PluginProcessor.h"
+#include "SceneSource.h"
 #include "Raster.h"
 #include <vector>
 
@@ -11,7 +11,7 @@
 class SceneView : public juce::Component, private juce::Timer
 {
 public:
-    explicit SceneView (ThreeBodyPadProcessor&);
+    explicit SceneView (SceneSource&);
     ~SceneView() override;
 
     void paint (juce::Graphics&) override;
@@ -48,9 +48,10 @@ private:
     void drawBodies (juce::Graphics&, bool glowOnly);
     void drawBloom();
     void drawReadout (juce::Graphics&);
+    void drawLabels (juce::Graphics&);
     void saveCamera();
 
-    ThreeBodyPadProcessor& processor;
+    SceneSource& processor;
     SceneSnapshot snap;
     std::uint32_t lastGeneration = 0xffffffff;
     double lastSimTime = -1;

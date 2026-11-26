@@ -1,6 +1,7 @@
 #include "SceneView.h"
 #include "Theme.h"
 #include "Raster.h"
+#include "core/Music.h"
 
 namespace {
 constexpr float kFov = 0.8f;        // вертикальный угол обзора, как у Babylon по умолчанию
@@ -53,7 +54,7 @@ juce::Colour bodyColour (const tb::Body& b, float factor = 1.0f)
 }
 } // namespace
 
-SceneView::SceneView (ThreeBodyPadProcessor& p) : processor (p)
+SceneView::SceneView (SceneSource& p) : processor (p)
 {
     setOpaque (true);
     clearTrails();
@@ -236,6 +237,7 @@ void SceneView::paint (juce::Graphics& g)
     lap (4);
 
     g.drawImageAt (frame, 0, 0);
+    drawLabels (g);
     drawReadout (g);
     lap (5);
 
@@ -287,10 +289,10 @@ void SceneView::drawGrid (const raster::Canvas& cv)
 // пустота. Сами кольца нот не рисуем — так сцена читается чище.
 void SceneView::drawFieldEdges (const raster::Canvas& cv)
 {
-    auto& apvts = processor.getAPVTS();
-    const float bandScale = apvts.getRawParameterValue (pid::bandWidth)->load();
-    const float field = apvts.getRawParameterValue (pid::fieldRadius)->load();
-    const int root = (int) apvts.getRawParameterValue (pid::root)->load();
+    const auto fp = processor.getFieldParams();
+    const float bandScale = fp.bandScale;
+    const float field = fp.fieldRadius;
+    const int root = fp.root;
     const auto col = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.3f));
 
     for (int i = 0; i < snap.count; ++i)
@@ -415,6 +417,42 @@ void SceneView::drawBloom()
     juce::Image::BitmapData dst (frame, juce::Image::BitmapData::readWrite);
     juce::Image::BitmapData src (bloomImage, juce::Image::BitmapData::readOnly);
     raster::addUpscaled (raster::Canvas (dst), raster::Canvas (src), 0.9f);
+}
+
+// Подпись у звучащего извлекателя: нота и интервал от Root («G +7»).
+void SceneView::drawLabels (juce::Graphics& g)
+{
+    if (! processor.showNoteLabels()) return;
+    static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const auto& base = processor.getBaseSystem();
+    const int n = juce::jmin (snap.count, base.count);
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& b = snap.bodies[i];
+        if (b.role != tb::Role::Extractor) continue;
+        const auto p = project ({ b.x, b.y, b.z });
+        if (! p.visible) continue;
+
+        juce::String text;
+        if (! b.sounding) text = "-";
+        else if (b.isVoid) text = "void";
+        else
+        {
+            const int note = juce::roundToInt (b.pitch);
+            const int iv = note - snap.root;
+            text << names[((note % 12) + 12) % 12] << " " << (iv > 0 ? "+" : "") << iv;
+        }
+
+        const float r = juce::jmax (1.5f, base[i].radius * p.scale);
+        const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 80.0f, 16.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.drawText (text, area.translated (1.0f, 1.0f), juce::Justification::centredLeft, false);
+        g.setColour (bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f)
+                         .withAlpha (b.sounding ? 1.0f : 0.45f));
+        g.drawText (text, area, juce::Justification::centredLeft, false);
+    }
 }
 
 void SceneView::drawReadout (juce::Graphics& g)

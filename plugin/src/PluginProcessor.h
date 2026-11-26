@@ -8,27 +8,7 @@
 #include "core/Simulation.h"
 #include "core/Music.h"
 #include "core/ModuleChain.h"
-
-// Снимок состояния для UI. Аудиопоток пишет его под try-lock (никогда не ждёт),
-// UI копирует под обычным lock раз в кадр.
-struct SceneSnapshot
-{
-    struct BodyState
-    {
-        float x = 0, y = 0, z = 0;
-        float mass = 0;
-        tb::Role role = tb::Role::Carrier;
-        int scale = 0;               // уже разрешённый (с учётом лада по умолчанию)
-    };
-
-    std::uint32_t generation = 0;    // меняется при пересборке системы
-    int count = 0;
-    BodyState bodies[tb::kMaxBodies];
-    double simTime = 0;
-    double energyDrift = 0;          // %
-    int voices = 0;
-    double cpu = 0;                  // загрузка аудиоблока, 0…1
-};
+#include "ui/SceneSource.h"
 
 // Правки тел поверх сценария — источник правды на message thread.
 // Отсюда же — state плагина и базовые значения слайдеров в UI.
@@ -65,7 +45,8 @@ struct SystemConfig
 };
 
 class ThreeBodyPadProcessor : public juce::AudioProcessor,
-                              public juce::ChangeBroadcaster
+                              public juce::ChangeBroadcaster,
+                              public SceneSource
 {
 public:
     ThreeBodyPadProcessor();
@@ -100,7 +81,7 @@ public:
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     const SystemConfig& getConfig() const { return config; }
     // Система сценария с правками массы/роли/лада (без живых позиций) — база для UI.
-    const tb::BodySystem& getBaseSystem() const { return baseSystem; }
+    const tb::BodySystem& getBaseSystem() const override { return baseSystem; }
 
     void loadScenario (tb::Scenario s, bool randomize);
     void resetSystem();                      // пересборка текущего сценария (новый seed при рандоме)
@@ -112,10 +93,11 @@ public:
     void moveInChain (int i, int direction); // −1 выше, +1 ниже среди извлекателей
 
     // Настройки вида (следы, сетка, камера…) — хранятся в state, не автоматизируются.
-    juce::ValueTree getViewState() { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
+    juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
+    SceneFieldParams getFieldParams() const override;
 
     // UI забирает свежий снимок.
-    void copySnapshot (SceneSnapshot& out) const;
+    void copySnapshot (SceneSnapshot& out) const override;
 
 private:
     struct Command

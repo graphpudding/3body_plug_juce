@@ -444,6 +444,11 @@ void ThreeBodyPadProcessor::publishSnapshot (int numSamples)
     snapshot.cpu = loadMeasurer.getLoadAsProportion();
 }
 
+SceneFieldParams ThreeBodyPadProcessor::getFieldParams() const
+{
+    return { pBand->load(), pField->load(), (int) pRoot->load() };
+}
+
 void ThreeBodyPadProcessor::copySnapshot (SceneSnapshot& out) const
 {
     const juce::SpinLock::ScopedLockType lock (snapshotLock);
