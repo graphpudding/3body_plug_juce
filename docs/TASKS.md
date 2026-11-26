@@ -41,4 +41,6 @@
 - [x] Channel per body (канал = номер тела) и MPE; RPN 0 / MPE-конфиг; CC близости и скорости.
 - [x] Подписи «нота + интервал» на сцене и в карточке.
 - [x] Своя нота космоса у каждого извлекателя (Sp в карточке, Default — общая).
+- [x] Панель упрощена: убрано всё, что должно стоять в одном положении (Snap, Restrike, Bend range → ±48, CC, Velocity, Band/Field, BPM/transport, View); Outside + Space note → Sp в карточке (Off — гаснет).
+- [ ] Проверить в Bitwig, что синт стоит на ±48 (MPE / PB Range).
 - [ ] Проверить в Bitwig разводку каналов по синтам (Note Receiver / Channel Filter).

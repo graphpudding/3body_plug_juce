@@ -14,7 +14,7 @@ static int failures = 0;
 struct Listener
 {
     std::map<int, std::multiset<int>> held;
-    int noteOns = 0, noteOffs = 0, bends = 0, ccs = 0, badOff = 0, other = 0;
+    int noteOns = 0, noteOffs = 0, bends = 0, ccs = 0, ccOther = 0, badOff = 0, other = 0;
 
     void feed (const juce::MidiBuffer& midi, int blockSize)
     {
@@ -35,7 +35,12 @@ struct Listener
                 if (it == s.end()) ++badOff; else s.erase (it);
             }
             else if (m.isPitchWheel()) ++bends;
-            else if (m.isController()) ++ccs;
+            else if (m.isController())
+            {
+                ++ccs;
+                const int n = m.getControllerNumber();
+                if (n != 100 && n != 101 && n != 6 && n != 38) ++ccOther; // всё, кроме RPN
+            }
             else ++other;
         }
     }
@@ -146,27 +151,34 @@ static void testMute()
     std::printf ("mute ok\n");
 }
 
-static void testTransport()
+// Play with transport убран: стоп DAW нот не гасит, тела звучат всегда.
+static void testIgnoresTransport()
 {
     auto p = makeProcessor (48000, 256);
     FakePlayHead ph;
     p->setPlayHead (&ph);
-    setParam (*p, mid::followPlay, 1.0f);
+    setParam (*p, mid::followPlay, 1.0f); // старый проект с галочкой
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    ph.playing = false;
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.heldCount() > 0, "transport stopped: notes still play");
+    p->setPlayHead (nullptr);
+    std::printf ("transport ignored ok\n");
+}
+
+// Старый проект со Snap/Bend range/CC: значения зашиты, CC не шлются.
+static void testFixedValues()
+{
+    auto p = makeProcessor (48000, 256);
+    setParam (*p, mid::ccProximity, 74.0f);
+    setParam (*p, mid::ccSpeed, 1.0f);
     p->loadScenario (tb::Scenario::StarPlanets, false);
     Listener l;
     run (*p, l, 1.0, 256);
-    CHECK (l.heldCount() > 0, "transport playing: notes");
-    ph.playing = false;
-    run (*p, l, 0.5, 256);
-    CHECK (l.heldCount() == 0, "transport stopped: %d notes left", l.heldCount());
-    const int ons = l.noteOns;
-    run (*p, l, 0.5, 256);
-    CHECK (l.noteOns == ons, "transport stopped: new notes");
-    ph.playing = true;
-    run (*p, l, 0.5, 256);
-    CHECK (l.heldCount() > 0, "transport restarted: notes");
-    p->setPlayHead (nullptr);
-    std::printf ("transport ok\n");
+    CHECK (l.heldCount() > 0, "fixed: notes play");
+    CHECK (l.ccOther == 0, "fixed: %d CC besides RPN/MCM sent", l.ccOther);
+    std::printf ("fixed values ok\n");
 }
 
 static void testMpe()
@@ -216,7 +228,8 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     testBlocksAndBalance();
     testMute();
-    testTransport();
+    testIgnoresTransport();
+    testFixedValues();
     testMpe();
     testState();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);

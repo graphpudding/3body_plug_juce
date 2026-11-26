@@ -14,8 +14,6 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     viewport.setScrollBarThickness (8);
     addAndMakeVisible (viewport);
 
-    panel.onGpuToggled = [this] (bool on) { setGpu (on); };
-
     setResizable (true, true);
     setResizeLimits (820, 560, 2560, 1600);
     setSize (1180, 780);

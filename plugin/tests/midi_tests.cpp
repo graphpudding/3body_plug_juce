@@ -233,6 +233,13 @@ static void testOutside()
         for (int k = 0; k < 10; ++k) mv.update (sys, p, 0.01, ev);
         synth.play (ev);
         CHECK (std::abs (synth.pitch (2) - p.voidNote) < 0.01, "default space note (%.2f)", synth.pitch (2));
+
+        // как в плагине: общей ноты нет, Sp = Off — вне поля нота гаснет
+        p.voidNote = -1;
+        ev.clear();
+        mv.update (sys, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (synth.held() == 0 && ! mv.info (1).sounding, "Sp Off: note stops outside the field");
     }
     // Mute: нота гаснет, тело молчит, пока Mute включён
     {

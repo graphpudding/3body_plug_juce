@@ -19,7 +19,6 @@ public:
 
     int getIdealHeight() const { return idealHeight; }
 
-    std::function<void (bool)> onGpuToggled;
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -41,6 +40,7 @@ private:
     void timerCallback() override;
     void rebuildBodies();
     void refreshSystemControls();
+    void fixViewState();
     void layoutRows();
 
     juce::Slider& makeSlider (const char* paramId, const juce::String& label);
@@ -59,10 +59,6 @@ private:
 
     juce::ComboBox scenarioBox;
     juce::TextButton playButton { "Pause" }, resetButton { "Reset" };
-    juce::ToggleButton randomizeToggle { "Random parameters" };
-    juce::ToggleButton trailsToggle { "Show trails" }, gridToggle { "Reference grid" },
-                       topViewToggle { "Top view" }, gpuToggle { "GPU acceleration" };
-    juce::Slider trailLength;
     std::unique_ptr<ButtonAttachment> playAttachment;
 
     std::vector<std::unique_ptr<BodyCard>> cards;

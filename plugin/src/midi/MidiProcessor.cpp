@@ -21,21 +21,9 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
 {
     pRun = param (apvts, mid::run);
     pTimeSpeed = param (apvts, mid::timeSpeed);
-    pSync = param (apvts, mid::syncBpm);
-    pFollow = param (apvts, mid::followPlay);
     pScale = param (apvts, mid::scale);
     pRoot = param (apvts, mid::root);
-    pBand = param (apvts, mid::bandWidth);
-    pField = param (apvts, mid::fieldRadius);
-    pSnap = param (apvts, mid::snap);
     pOutMode = param (apvts, mid::outMode);
-    pBendRange = param (apvts, mid::bendRange);
-    pOutside = param (apvts, mid::outside);
-    pRestrike = param (apvts, mid::restrike);
-    pVoid = param (apvts, mid::voidNote);
-    pVelocity = param (apvts, mid::velocity);
-    pCcProx = param (apvts, mid::ccProximity);
-    pCcSpeed = param (apvts, mid::ccSpeed);
 
     rebuildBaseSystem();
     pendingConfig = config;
@@ -232,18 +220,20 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     tb::MidiVoiceParams p;
     p.root = (int) pRoot->load();
     p.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
-    p.bandScale = pBand->load();
-    p.fieldRadius = pField->load();
-    p.snap = pSnap->load();
+    // Всё, что должно стоять в одном положении, чтобы вообще работало, — зашито:
+    // свободное скольжение, один удар, ±48 (стандарт MPE), без CC.
+    p.bandScale = 1.0;
+    p.fieldRadius = 40.0;
+    p.snap = 0.0;
     p.glideSeconds = 0.02; // только убрать «лесенку» MIDI; темп движения задаёт Time speed
-    p.bendRange = juce::jlimit (1, 48, (int) pBendRange->load());
+    p.bendRange = kBendRange;
     p.mode = outputMode();
-    p.outside = (tb::OutsideMode) juce::jlimit (0, 1, (int) pOutside->load());
-    p.voidNote = (int) pVoid->load();
-    p.velocity = (int) pVelocity->load();
-    p.ccProximity = (int) pCcProx->load();
-    p.ccSpeed = (int) pCcSpeed->load();
-    p.restrike = pRestrike->load() > 0.5f;
+    p.outside = tb::OutsideMode::VoidNote; // у тела Sp: Off — нота гаснет, иначе нота космоса
+    p.voidNote = -1;
+    p.velocity = 100;
+    p.ccProximity = 0;
+    p.ccSpeed = 0;
+    p.restrike = false;
     p.muteMask = muteMask.load (std::memory_order_relaxed);
     return p;
 }
@@ -309,36 +299,9 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         built = true;
     }
 
-    // транспорт и темп
-    double bpmFactor = 1.0;
-    bool playing = true;
-    if (auto* ph = getPlayHead())
-        if (auto pos = ph->getPosition())
-        {
-            if (pSync->load() > 0.5f)
-                if (auto bpm = pos->getBpm())
-                    bpmFactor = *bpm / 120.0;
-            if (pFollow->load() > 0.5f)
-                playing = pos->getIsPlaying();
-        }
-
-    if (! playing)
-    {
-        if (wasPlaying)
-        {
-            events.clear();
-            voices.allNotesOff (events);
-            flush (midi, 0);
-        }
-        wasPlaying = false;
-        publishSnapshot (numSamples);
-        return;
-    }
-    wasPlaying = true;
-
     const auto vp = readParams();
     const double stepsPerSample = (pRun->load() > 0.5f ? 1.0 : 0.0)
-                                * tb::SimConstants::stepsPerSecond * pTimeSpeed->load() * bpmFactor / sampleRate;
+                                * tb::SimConstants::stepsPerSecond * pTimeSpeed->load() / sampleRate;
 
     for (int start = 0; start < numSamples; start += kChunk)
     {
@@ -407,7 +370,7 @@ void ThreeBodyMidiProcessor::copySnapshot (SceneSnapshot& out) const
 
 SceneFieldParams ThreeBodyMidiProcessor::getFieldParams() const
 {
-    return { pBand->load(), pField->load(), (int) pRoot->load() };
+    return { 1.0, 40.0, (int) pRoot->load() };
 }
 
 // ── state ────────────────────────────────────────────────────────────────────

@@ -129,7 +129,8 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             }
             out[n++] = best;
         }
-        else if (inFields == 0 && p.outside == OutsideMode::VoidNote)
+        else if (inFields == 0 && p.outside == OutsideMode::VoidNote
+                 && (b.voidNote >= 0 || p.voidNote >= 0)) // ни своей, ни общей ноты — гаснет
         {
             Target t;
             t.key = p.mode == MidiOutMode::Mpe ? voiceKey (i, kVoidSource) : (std::uint32_t) i;

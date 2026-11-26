@@ -72,20 +72,20 @@ public:
 
         if (extractor)
         {
-            // нота космоса тела: крайнее левое положение — «Default» (общая с панели)
+            // нота космоса тела: крайнее левое положение — Off (вне поля нота гаснет)
             styleSlider (space);
             space.setRange (kSpaceDefault, 84, 1);
             space.setValue (base.voidNote >= 0 ? base.voidNote : kSpaceDefault, juce::dontSendNotification);
             space.setDoubleClickReturnValue (true, kSpaceDefault);
             space.textFromValueFunction = [] (double v)
-            { return v <= kSpaceDefault ? juce::String ("Default") : mid::noteName ((int) v); };
+            { return v <= kSpaceDefault ? juce::String ("Off") : mid::noteName ((int) v); };
             space.updateText();
             space.onValueChange = [this]
             {
                 const int v = (int) space.getValue();
                 processor.setBodyVoidNote (idx, v <= kSpaceDefault ? -1 : v);
             };
-            space.setTooltip ("Space note: where this body goes outside every field (Outside the field = Space note)");
+            space.setTooltip ("Space note: where this body slides outside every field. Off: the note stops");
             rows.push_back ({ "Sp", &space });
 
             muteButton.setClickingTogglesState (true);
@@ -195,7 +195,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     : processor (p), onViewChanged (std::move (viewChanged))
 {
     setOpaque (true);
-    auto view = processor.getViewState();
+    fixViewState();
 
     // ── система ──
     header ("3-Body MIDI");
@@ -205,7 +205,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     {
         const int id = scenarioBox.getSelectedId();
         if (id > 0 && id - 1 != (int) processor.getConfig().scenario)
-            processor.loadScenario ((tb::Scenario) (id - 1), randomizeToggle.getToggleState());
+            processor.loadScenario ((tb::Scenario) (id - 1), false);
     };
     addAndMakeVisible (scenarioBox);
     rows.push_back ({ Row::Labelled, "Scenario", &scenarioBox });
@@ -219,68 +219,11 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     rows.push_back ({ Row::Pair, {}, &playButton, &resetButton, 28 });
 
     makeSlider (mid::timeSpeed, "Time speed");
-    makeToggle (mid::syncBpm, "Sync to host BPM");
-    makeToggle (mid::followPlay, "Play only with transport");
-
-    randomizeToggle.onClick = [this]
-    { processor.loadScenario (processor.getConfig().scenario, randomizeToggle.getToggleState()); };
-    addAndMakeVisible (randomizeToggle);
-    rows.push_back ({ Row::Single, {}, &randomizeToggle });
-
-    // ── вид ──
-    header ("View");
-    auto bindToggle = [this, view] (juce::ToggleButton& t, const char* key, bool def)
-    {
-        t.setToggleState (view.getProperty (key, def), juce::dontSendNotification);
-        t.onClick = [this, &t, key]
-        {
-            processor.getViewState().setProperty (key, t.getToggleState(), nullptr);
-            if (onViewChanged) onViewChanged();
-        };
-        addAndMakeVisible (t);
-        rows.push_back ({ Row::Single, {}, &t });
-    };
-    bindToggle (trailsToggle, "trails", true);
-    styleSlider (trailLength);
-    trailLength.setRange (0, 600, 10);
-    trailLength.setValue ((int) view.getProperty ("trailLength", 260), juce::dontSendNotification);
-    trailLength.onValueChange = [this]
-    {
-        processor.getViewState().setProperty ("trailLength", (int) trailLength.getValue(), nullptr);
-        if (onViewChanged) onViewChanged();
-    };
-    addAndMakeVisible (trailLength);
-    rows.push_back ({ Row::Labelled, "Trail length", &trailLength });
-    bindToggle (gridToggle, "grid", true);
-    bindToggle (topViewToggle, "topView", false);
-
-    gpuToggle.setToggleState (view.getProperty ("gpu", false), juce::dontSendNotification);
-    gpuToggle.onClick = [this]
-    {
-        processor.getViewState().setProperty ("gpu", gpuToggle.getToggleState(), nullptr);
-        if (onGpuToggled) onGpuToggled (gpuToggle.getToggleState());
-    };
-    addAndMakeVisible (gpuToggle);
-    rows.push_back ({ Row::Single, {}, &gpuToggle });
-
     // ── ноты ──
     header ("Notes");
-    makeCombo (mid::scale, "Default scale");
+    makeCombo (mid::scale, "Scale");
     makeSlider (mid::root, "Root");
-    makeSlider (mid::bandWidth, "Band width");
-    makeSlider (mid::fieldRadius, "Field radius");
-    makeSlider (mid::snap, "Snap (free / scale notes)");
-
-    // ── MIDI ──
-    header ("MIDI out");
     makeCombo (mid::outMode, "Output");
-    makeSlider (mid::bendRange, "Bend range (set the same in the synth)");
-    makeToggle (mid::restrike, "Restrike past bend range");
-    makeCombo (mid::outside, "Outside the field");
-    makeSlider (mid::voidNote, "Space note (default)");
-    makeSlider (mid::velocity, "Velocity");
-    makeSlider (mid::ccProximity, "Proximity to carrier");
-    makeSlider (mid::ccSpeed, "Body speed");
 
     header ("Bodies");
 
@@ -352,18 +295,23 @@ void MidiPanel::timerCallback()
             c->setLive (snap.bodies[c->bodyIndex()], snap.root, mpe);
 }
 
+// Вид зафиксирован: следы и сетка всегда, без GPU — и в старых проектах тоже.
+void MidiPanel::fixViewState()
+{
+    auto view = processor.getViewState();
+    view.setProperty ("trails", true, nullptr);
+    view.setProperty ("grid", true, nullptr);
+    view.setProperty ("topView", false, nullptr);
+    view.setProperty ("trailLength", 260, nullptr);
+    view.setProperty ("gpu", false, nullptr);
+}
+
 void MidiPanel::refreshSystemControls()
 {
     const auto& cfg = processor.getConfig();
     scenarioBox.setSelectedId ((int) cfg.scenario + 1, juce::dontSendNotification);
-    randomizeToggle.setToggleState (cfg.randomize, juce::dontSendNotification);
 
-    auto view = processor.getViewState();
-    trailsToggle.setToggleState (view.getProperty ("trails", true), juce::dontSendNotification);
-    gridToggle.setToggleState (view.getProperty ("grid", true), juce::dontSendNotification);
-    topViewToggle.setToggleState (view.getProperty ("topView", false), juce::dontSendNotification);
-    gpuToggle.setToggleState (view.getProperty ("gpu", false), juce::dontSendNotification);
-    trailLength.setValue ((int) view.getProperty ("trailLength", 260), juce::dontSendNotification);
+    fixViewState();
     if (onViewChanged) onViewChanged();
 }
 

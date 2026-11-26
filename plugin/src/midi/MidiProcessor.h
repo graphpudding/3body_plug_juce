@@ -37,6 +37,8 @@ class ThreeBodyMidiProcessor : public juce::AudioProcessor,
                                public SceneSource
 {
 public:
+    static constexpr int kBendRange = 48; // ±48 — стандарт MPE; синт должен стоять так же
+
     ThreeBodyMidiProcessor();
     ~ThreeBodyMidiProcessor() override = default;
 
@@ -102,21 +104,9 @@ private:
 
     std::atomic<float>* pRun = nullptr;
     std::atomic<float>* pTimeSpeed = nullptr;
-    std::atomic<float>* pSync = nullptr;
-    std::atomic<float>* pFollow = nullptr;
     std::atomic<float>* pScale = nullptr;
     std::atomic<float>* pRoot = nullptr;
-    std::atomic<float>* pBand = nullptr;
-    std::atomic<float>* pField = nullptr;
-    std::atomic<float>* pSnap = nullptr;
     std::atomic<float>* pOutMode = nullptr;
-    std::atomic<float>* pBendRange = nullptr;
-    std::atomic<float>* pOutside = nullptr;
-    std::atomic<float>* pRestrike = nullptr;
-    std::atomic<float>* pVoid = nullptr;
-    std::atomic<float>* pVelocity = nullptr;
-    std::atomic<float>* pCcProx = nullptr;
-    std::atomic<float>* pCcSpeed = nullptr;
 
     // ── message thread ──
     MidiSystemConfig config;
@@ -141,7 +131,6 @@ private:
     int energyCountdown = 0;
     double lastDrift = 0;
     std::atomic<std::uint32_t> muteMask { 0 };
-    bool wasPlaying = true;
     bool bypassedOff = false;
     juce::AudioProcessLoadMeasurer loadMeasurer;
 
