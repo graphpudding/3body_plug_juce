@@ -18,6 +18,15 @@ if(NOT DEFINED JUCE_DIR)
 endif()
 add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 
+# CLAP (3Body MIDI): clap-juce-extensions, путь: -DCLAP_JUCE_DIR=...
+if(NOT DEFINED CLAP_JUCE_DIR)
+  set(CLAP_JUCE_DIR $ENV{HOME}/clap-juce-extensions)
+endif()
+if(EXISTS ${CLAP_JUCE_DIR}/CMakeLists.txt)
+  add_subdirectory(${CLAP_JUCE_DIR} ${CMAKE_BINARY_DIR}/clap-juce-extensions EXCLUDE_FROM_ALL)
+  set(THREEBODY_CLAP ON)
+endif()
+
 option(COPY_AFTER_BUILD "Copy plugin to system VST3 folder after build" ON)
 option(THREEBODY_DEV_HOOKS "Debug hooks via env vars (snapshot PNG, paint timing)" OFF)
 
@@ -120,6 +129,14 @@ juce_add_plugin(ThreeBodyMidi
     COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
 
 juce_generate_juce_header(ThreeBodyMidi)
+
+if(THREEBODY_CLAP)
+  clap_juce_extensions_plugin(TARGET ThreeBodyMidi
+      CLAP_ID "com.threebody.midi"
+      CLAP_FEATURES instrument note-effect)
+  target_link_libraries(ThreeBodyMidi PRIVATE clap_juce_extensions)
+  target_compile_definitions(ThreeBodyMidi PUBLIC THREEBODY_CLAP=1)
+endif()
 
 target_sources(ThreeBodyMidi
     PRIVATE

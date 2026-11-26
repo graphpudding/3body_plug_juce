@@ -34,7 +34,7 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   while IFS= read -r SO; do
     MAX_GLIBC=$(objdump -T "$SO" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
     echo "$(basename "$SO"): max glibc $MAX_GLIBC (Bitwig Flatpak needs <= GLIBC_2.42)"
-  done < <(find "$BUILD_DIR" -path "*VST3*" -name "*.so")
+  done < <(find "$BUILD_DIR" \( -path "*VST3*" -name "*.so" \) -o -name "*.clap" -type f)
 fi
 
 echo ""

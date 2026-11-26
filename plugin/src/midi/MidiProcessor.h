@@ -12,6 +12,11 @@
 #include "core/MidiVoices.h"
 #include "ui/SceneSource.h"
 
+#if THREEBODY_CLAP
+ #include <clap-juce-extensions/clap-juce-extensions.h>
+ #include "ClapNotes.h"
+#endif
+
 // Правки тел поверх сценария — источник правды на message thread.
 struct MidiSystemConfig
 {
@@ -35,8 +40,20 @@ struct MidiSystemConfig
 class ThreeBodyMidiProcessor : public juce::AudioProcessor,
                                public juce::ChangeBroadcaster,
                                public SceneSource
+#if THREEBODY_CLAP
+                             , public clap_juce_extensions::clap_juce_audio_processor_capabilities
+#endif
 {
 public:
+#if THREEBODY_CLAP
+    // CLAP: ноты с note expression «Tuning» вместо pitch bend — без диапазона бенда.
+    bool supportsOutboundEvents() override { return true; }
+    bool supportsNoteDialectClap (bool) override { return true; }
+    bool prefersNoteDialectClap (bool isInput) override { return ! isInput; }
+    void addOutboundEventsToQueue (const clap_output_events* out, const juce::MidiBuffer& midi, int offset) override
+    { clapNotes.translate (out, midi, offset, kBendRange); }
+#endif
+
     static constexpr int kBendRange = 48; // ±48 — стандарт MPE; синт должен стоять так же
 
     ThreeBodyMidiProcessor();
@@ -139,4 +156,7 @@ private:
     SceneSnapshot snapshot;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThreeBodyMidiProcessor)
+#if THREEBODY_CLAP
+    ClapNoteTranslator clapNotes;
+#endif
 };
