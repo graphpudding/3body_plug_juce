@@ -325,22 +325,32 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             v = {};
         }
 
-    // что играет каждое тело: голос с ближайшим носителем (наибольшая близость)
+    // что играет каждое тело: все его ноты, от ближнего носителя (наибольшая близость) к дальнему
     for (auto& i : infos) i = {};
-    double bestProx[kMaxBodies];
-    for (auto& b : bestProx) b = -1;
+    double prox[kMaxBodies][BodyVoiceInfo::kMaxNotes];
     for (int k = 0; k < n; ++k)
     {
         const Target& t = targets[k];
         const Voice* v = findVoice (t.key);
-        if (v == nullptr || t.proximity <= bestProx[t.body]) continue;
-        bestProx[t.body] = t.proximity;
+        if (v == nullptr) continue;
         auto& info = infos[(size_t) t.body];
-        info.sounding = true;
-        info.isVoid = t.isVoid;
-        info.pitch = (float) v->pitch;
-        info.channel = v->channel;
-        info.carrier = t.carrier;
+        auto* px = prox[t.body];
+        int pos = info.noteCount;
+        while (pos > 0 && px[pos - 1] < t.proximity) --pos;
+        if (pos >= BodyVoiceInfo::kMaxNotes) continue;
+        const int last = std::min (info.noteCount, BodyVoiceInfo::kMaxNotes - 1);
+        for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; px[j] = px[j - 1]; }
+        info.pitches[pos] = (float) v->pitch;
+        px[pos] = t.proximity;
+        info.noteCount = std::min (info.noteCount + 1, BodyVoiceInfo::kMaxNotes);
+        if (pos == 0)
+        {
+            info.sounding = true;
+            info.isVoid = t.isVoid;
+            info.pitch = (float) v->pitch;
+            info.channel = v->channel;
+            info.carrier = t.carrier;
+        }
     }
 }
 

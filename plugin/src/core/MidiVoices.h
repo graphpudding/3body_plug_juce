@@ -66,9 +66,14 @@ struct BodyVoiceInfo
 {
     bool sounding = false;
     bool isVoid = false;
-    float pitch = 0;            // сглаженная высота (MIDI, дробная)
-    int channel = 0;            // 1…16 (в MPE — канал первой ноты тела)
+    float pitch = 0;            // сглаженная высота (MIDI, дробная) — нота ближнего носителя
+    int channel = 0;            // 1…16 (в MPE — канал этой ноты)
     int carrier = -1;
+
+    // MPE: тело в нескольких полях звучит несколькими нотами — от ближнего носителя к дальнему
+    static constexpr int kMaxNotes = 4;
+    int noteCount = 0;
+    float pitches[kMaxNotes] {};
 };
 
 // Высота по «координате кольца» x = расстояние / ширина ступени.

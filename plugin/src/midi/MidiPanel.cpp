@@ -115,9 +115,14 @@ public:
         else if (b.isVoid) note = "space " + mid::noteName (juce::roundToInt (b.pitch));
         else
         {
-            const int n = juce::roundToInt (b.pitch);
-            const int iv = n - root;
-            note = mid::noteName (n) + "  " + (iv > 0 ? "+" : "") + juce::String (iv);
+            const int count = juce::jmax (1, b.noteCount);
+            for (int k = 0; k < count; ++k)
+            {
+                const int n = juce::roundToInt (b.noteCount > 0 ? b.pitches[k] : b.pitch);
+                const int iv = n - root;
+                if (k > 0) note << "   ";
+                note << mid::noteName (n) << (count > 1 ? " " : "  ") << (iv > 0 ? "+" : "") << juce::String (iv);
+            }
         }
         if (ch != channelText || note != noteText)
         {
@@ -156,7 +161,7 @@ public:
             g.drawText (channelText, 8, y, 90, 22, juce::Justification::centredLeft);
             g.setColour (colour.interpolatedWith (juce::Colours::white, 0.5f));
             g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-            g.drawText (noteText, 90, y, getWidth() - 98, 22, juce::Justification::centredRight);
+            g.drawFittedText (noteText, 90, y, getWidth() - 98, 22, juce::Justification::centredRight, 1, 0.6f);
         }
     }
 

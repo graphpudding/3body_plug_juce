@@ -22,6 +22,8 @@ struct SceneSnapshot
         bool isVoid = false;
         float pitch = 0;             // MIDI, дробная
         int channel = 0;
+        int noteCount = 0;           // MPE: ноты тела в нескольких полях, от ближнего носителя
+        float pitches[4] {};
     };
 
     std::uint32_t generation = 0;    // меняется при пересборке системы

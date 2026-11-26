@@ -354,6 +354,8 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
         b.isVoid = info.isVoid;
         b.pitch = info.pitch;
         b.channel = info.channel;
+        b.noteCount = juce::jmin (info.noteCount, 4);
+        for (int k = 0; k < b.noteCount; ++k) b.pitches[k] = info.pitches[k];
     }
     snapshot.simTime = sim.time();
     snapshot.energyDrift = lastDrift;

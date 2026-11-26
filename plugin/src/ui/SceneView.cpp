@@ -440,13 +440,19 @@ void SceneView::drawLabels (juce::Graphics& g)
         else if (b.isVoid) text = "space";
         else
         {
-            const int note = juce::roundToInt (b.pitch);
-            const int iv = note - snap.root;
-            text << names[((note % 12) + 12) % 12] << " " << (iv > 0 ? "+" : "") << iv;
+            // в пересечении полей (MPE) — все ноты тела, ближний носитель первым
+            const int count = juce::jmax (1, b.noteCount);
+            for (int k = 0; k < count; ++k)
+            {
+                const int note = juce::roundToInt (b.noteCount > 0 ? b.pitches[k] : b.pitch);
+                const int iv = note - snap.root;
+                if (k > 0) text << "  ";
+                text << names[((note % 12) + 12) % 12] << " " << (iv > 0 ? "+" : "") << iv;
+            }
         }
 
         const float r = juce::jmax (1.5f, base[i].radius * p.scale);
-        const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 80.0f, 16.0f);
+        const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 220.0f, 16.0f);
         g.setColour (juce::Colours::black.withAlpha (0.6f));
         g.drawText (text, area.translated (1.0f, 1.0f), juce::Justification::centredLeft, false);
         g.setColour (bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f)

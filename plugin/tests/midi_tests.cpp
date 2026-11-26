@@ -323,6 +323,7 @@ static void testMpe()
     for (int c = 2; c <= 16; ++c) chans += synth.ch[c].held.empty() ? 0 : 1;
     CHECK (chans == 2 && synth.polyOnChannel == 0, "two notes on two member channels (got %d)", chans);
     CHECK (synth.ch[2].range == 48 || synth.ch[3].range == 48, "member bend range");
+    CHECK (mv.info (2).noteCount == 2, "label: body in two fields shows %d notes", mv.info (2).noteCount);
 
     // смена режима гасит всё
     p.mode = MidiOutMode::Channels;
