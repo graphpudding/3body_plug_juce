@@ -29,12 +29,16 @@ add_library(threebody_core STATIC
     src/core/PadEngine.cpp
     src/core/ModuleChain.cpp
     src/core/ShiftModule.cpp
-    src/core/BendModule.cpp)
+    src/core/BendModule.cpp
+    src/core/MidiVoices.cpp)
 target_include_directories(threebody_core PUBLIC src/core)
 set_target_properties(threebody_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE threebody_core)
+
+add_executable(midi_tests tests/midi_tests.cpp)
+target_link_libraries(midi_tests PRIVATE threebody_core)
 
 # ── плагин ───────────────────────────────────────────────────────────────────
 juce_add_plugin(ThreeBodyPad
