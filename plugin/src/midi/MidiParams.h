@@ -63,9 +63,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { fieldRadius, 1 }, "Field radius",
         NormalisableRange<float> (8.0f, 120.0f, 1.0f), 40.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { snap, 1 }, "Snap",
-        NormalisableRange<float> (0.0f, 1.0f), 0.7f,
+        NormalisableRange<float> (0.0f, 1.0f), 0.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { glide, 1 }, "Glide", glideRange, 60.0f,
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { glide, 1 }, "Glide", glideRange, 120.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
 
     // ── MIDI ──
@@ -78,9 +78,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { voidNote, 1 }, "Space note", 21, 84, 36,
         AudioParameterIntAttributes().withStringFromValueFunction (note)));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { velocity, 1 }, "Velocity", 1, 127, 100));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ccProximity, 1 }, "Proximity CC", 0, 119, 74,
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ccProximity, 1 }, "Proximity CC", 0, 119, 0,
         AudioParameterIntAttributes().withStringFromValueFunction (ccText)));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ccSpeed, 1 }, "Speed CC", 0, 119, 1,
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ccSpeed, 1 }, "Speed CC", 0, 119, 0,
         AudioParameterIntAttributes().withStringFromValueFunction (ccText)));
 
     return layout;
