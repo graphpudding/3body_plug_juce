@@ -22,6 +22,7 @@ struct SceneSnapshot
         bool isVoid = false;
         float pitch = 0;             // MIDI, дробная
         int channel = 0;
+        float fieldRadius = 0;       // радиус поля носителя; 0 — по массе (как в Pad)
         int noteCount = 0;           // MPE: ноты тела в нескольких полях, от ближнего носителя
         float pitches[4] {};
     };

@@ -91,13 +91,22 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             if (c == i || carrier.role != Role::Carrier) continue;
             const int scale = resolveScale (carrier, mp);
             const double d = (b.position - carrier.position).length();
-            const double eff = effectiveFieldRadius (carrier.mass, p.bandScale, field, p.root, scale);
+            const bool octave = p.octave && carrier.octaveField > 0;
+            const double eff = octave ? carrier.octaveField
+                                      : effectiveFieldRadius (carrier.mass, p.bandScale, field, p.root, scale);
             if (d > eff) continue;
 
             Target t;
             t.body = i;
             t.carrier = c;
-            t.pitch = snappedPitch (d / bandWidth (carrier.mass, p.bandScale), p.root, scale, p.snap);
+            if (octave)
+            {
+                // N ступеней лада + октава: центр кольца 0 — Root у носителя, кольцо N — Root+12 у края
+                const int len = scaleLength (scale);
+                t.pitch = snappedPitch (std::min (d / eff * (len + 1), len + 0.5), p.root, scale, p.snap);
+            }
+            else
+                t.pitch = snappedPitch (d / bandWidth (carrier.mass, p.bandScale), p.root, scale, p.snap);
             t.proximity = eff > 0 ? 1.0 - d / eff : 0.0;
             t.speed = speed;
             ++inFields;

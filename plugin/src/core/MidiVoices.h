@@ -36,6 +36,7 @@ struct MidiVoiceParams
     int ccSpeed = 1;            // 0 — не слать
     bool restrike = false;      // false — один удар, дальше только бенд (упирается в край диапазона)
     std::uint32_t muteMask = 0; // бит i — тело i молчит (Mute в карточке)
+    bool octave = false;        // поле носителя (Body::octaveField) = одна октава от Root
 };
 
 struct MidiEvent

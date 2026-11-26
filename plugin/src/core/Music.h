@@ -28,6 +28,15 @@ int maxRingIndex (int root, int scaleIdx);
 // Внешний радиус поля носителя с учётом диапазона нот.
 double effectiveFieldRadius (double mass, double bandScale, double fieldRadius, int root, int scaleIdx);
 
+// Сколько ступеней в ладу на октаву (Minor Pentatonic — 5).
+int scaleLength (int scaleIdx);
+
+// 3Body MIDI: подогнать поле каждого носителя под конструкцию — каждый
+// извлекатель приписан к ближнему носителю, поле = 1.25 × самое дальнее из
+// приписанных тел. От носителя до края поля — ровно одна октава лада, поэтому
+// любая конструкция звучит в одном регистре.
+void fitOctaveFields (BodySystem& sys);
+
 // Цвет ноты (низкие — синие, высокие — красные), как midiToColor в JS.
 void midiToColor (int midi, float rgb[3]);
 

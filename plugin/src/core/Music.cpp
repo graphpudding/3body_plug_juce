@@ -73,6 +73,37 @@ double effectiveFieldRadius (double mass, double bandScale, double fieldRadius, 
     return std::min (fieldRadius, (maxRingIndex (root, scaleIdx) + 1) * w);
 }
 
+int scaleLength (int scaleIdx)
+{
+    return kScales[(scaleIdx >= 0 && scaleIdx < kNumScales) ? scaleIdx : 1].len;
+}
+
+void fitOctaveFields (BodySystem& sys)
+{
+    double far[kMaxBodies] {};
+    for (int i = 0; i < sys.count; ++i)
+    {
+        if (sys[i].role != Role::Extractor) continue;
+        int best = -1;
+        double bestD = 1e300;
+        for (int c = 0; c < sys.count; ++c)
+        {
+            if (c == i || sys[c].role != Role::Carrier) continue;
+            const double d = (sys[i].position - sys[c].position).length();
+            if (d < bestD) { bestD = d; best = c; }
+        }
+        if (best >= 0) far[best] = std::max (far[best], bestD);
+    }
+    for (int c = 0; c < sys.count; ++c)
+    {
+        if (sys[c].role != Role::Carrier) continue;
+        if (far[c] <= 0) // извлекателей рядом нет — по самому дальнему телу
+            for (int j = 0; j < sys.count; ++j)
+                if (j != c) far[c] = std::max (far[c], (sys[j].position - sys[c].position).length());
+        sys[c].octaveField = far[c] > 0 ? 1.25 * far[c] : 0.0;
+    }
+}
+
 void midiToColor (int midi, float rgb[3])
 {
     const double t = (double) (midi - kMinMidi) / (kMaxMidi - kMinMidi);

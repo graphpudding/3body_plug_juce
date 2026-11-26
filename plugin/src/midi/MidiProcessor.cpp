@@ -158,6 +158,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasScale) sys[i].scale = e.scale;
         if (e.hasVoid)  sys[i].voidNote = e.voidNote;
     }
+    tb::fitOctaveFields (sys);
     sim.recomputeAccelerations();
     for (int i = 0; i < sys.count; ++i)
         if (c.edits[(size_t) i].hasSpeed)
@@ -185,7 +186,7 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
     }
 
     auto& sys = sim.system();
-    bool energyChanged = false;
+    bool energyChanged = false, refitFields = false;
     for (int i = 0; i < sys.count; ++i)
     {
         const auto& e = c.edits[(size_t) i];
@@ -202,7 +203,10 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
             energyChanged = true;
         }
         if (e.hasRole && (! a.hasRole || e.role != a.role))
+        {
             sys[i].role = e.role;
+            refitFields = true;
+        }
         if (e.hasScale && (! a.hasScale || e.scale != a.scale))
             sys[i].scale = e.scale;
         if (e.hasVoid && (! a.hasVoid || e.voidNote != a.voidNote))
@@ -210,6 +214,8 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
     }
     if (energyChanged)
         energy0 = sim.totalEnergy();
+    if (refitFields)
+        tb::fitOctaveFields (sys); // роли сменились — поля по текущим положениям
     applied = c;
 }
 
@@ -234,6 +240,7 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.ccProximity = 0;
     p.ccSpeed = 0;
     p.restrike = false;
+    p.octave = true; // любая конструкция — в одной октаве от Root
     p.muteMask = muteMask.load (std::memory_order_relaxed);
     return p;
 }
@@ -354,6 +361,7 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
         b.isVoid = info.isVoid;
         b.pitch = info.pitch;
         b.channel = info.channel;
+        b.fieldRadius = (float) s.octaveField;
         b.noteCount = juce::jmin (info.noteCount, 4);
         for (int k = 0; k < b.noteCount; ++k) b.pitches[k] = info.pitches[k];
     }

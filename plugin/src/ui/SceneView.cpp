@@ -300,7 +300,8 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
         const auto& b = snap.bodies[i];
         if (b.role != tb::Role::Carrier) continue;
         const V3 c { b.x, b.y, b.z };
-        const float r = (float) tb::effectiveFieldRadius (b.mass, bandScale, field, root, b.scale);
+        const float r = b.fieldRadius > 0 ? b.fieldRadius
+                                          : (float) tb::effectiveFieldRadius (b.mass, bandScale, field, root, b.scale);
         const auto pc = project (c);
         const int seg = juce::jlimit (32, 160, pc.visible ? (int) (r * pc.scale * 0.35f) : 64);
 

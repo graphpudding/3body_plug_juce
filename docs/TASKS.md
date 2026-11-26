@@ -43,6 +43,7 @@
 - [x] Своя нота космоса у каждого извлекателя (Sp в карточке, Default — общая).
 - [x] Панель упрощена: убрано всё, что должно стоять в одном положении (Snap, Restrike, Bend range → ±48, CC, Velocity, Band/Field, BPM/transport, View); Outside + Space note → Sp в карточке (Off — гаснет).
 - [x] CLAP-сборка (clap-juce-extensions): ноты + note expression Tuning вместо pitch bend.
+- [x] Высота — одна октава Root…Root+12, поле носителя подгоняется под конструкцию.
 - [ ] Проверить CLAP в Bitwig: высота на слух = подписи на сцене.
 - [ ] Проверить в Bitwig, что синт стоит на ±48 (MPE / PB Range) — для VST3.
 - [ ] Проверить в Bitwig разводку каналов по синтам (Note Receiver / Channel Filter).

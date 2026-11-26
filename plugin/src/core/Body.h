@@ -35,6 +35,7 @@ struct Body
     Role   role = Role::Carrier;
     int    scale = kDefaultScale; // индекс лада или kDefaultScale
     int    voidNote = -1;         // 3Body MIDI: нота космоса тела, −1 — общая
+    double octaveField = 0;       // 3Body MIDI: радиус поля носителя = одна октава (0 — не задан)
 
     Vec3 position, velocity, acceleration;
 };

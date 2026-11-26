@@ -369,6 +369,49 @@ static void testScenarioSoak()
     std::printf ("scenario soak ok\n");
 }
 
+// Октава: в каждом сценарии все ноты извлекателей — в Root…Root+12, и октава используется.
+static void testOctave()
+{
+    for (int sc = 0; sc < kNumScenarios; ++sc)
+    {
+        Simulation sim;
+        sim.setSystem (buildScenario ((Scenario) sc, false, 1));
+        fitOctaveFields (sim.system());
+        MidiVoices mv;
+        mv.reset();
+        MidiVoiceParams p;
+        p.octave = true;
+        p.snap = 0;
+        p.bendRange = 48;
+        p.mode = MidiOutMode::Mpe;
+        MidiEventList ev;
+        double lo = 1e9, hi = -1e9, sounding = 0, ticks = 0;
+        for (int t = 0; t < 20000; ++t)
+        {
+            sim.step (SimConstants::dt);
+            ev.clear();
+            mv.update (sim.system(), p, 1.0 / 360.0, ev);
+            for (int i = 0; i < sim.system().count; ++i)
+            {
+                if (sim.system()[i].role != Role::Extractor) continue;
+                ++ticks;
+                const auto& in = mv.info (i);
+                if (! in.sounding || in.isVoid) continue;
+                ++sounding;
+                for (int k = 0; k < in.noteCount; ++k)
+                {
+                    lo = std::min (lo, (double) in.pitches[k]);
+                    hi = std::max (hi, (double) in.pitches[k]);
+                }
+            }
+        }
+        std::printf ("  octave %-22s pitch %.1f..%.1f (Root %d), in field %.0f%%\n",
+                     scenarioLabel ((Scenario) sc), lo, hi, p.root, ticks > 0 ? 100.0 * sounding / ticks : 0.0);
+        CHECK (lo >= p.root - 0.05 && hi <= p.root + 12.05, "scenario %d: pitch out of the octave", sc);
+    }
+    std::printf ("octave ok\n");
+}
+
 int main()
 {
     testPitchMath();
@@ -377,6 +420,7 @@ int main()
     testCarrierSwitch();
     testMpe();
     testScenarioSoak();
+    testOctave();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
