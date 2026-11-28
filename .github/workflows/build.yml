@@ -102,7 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           for t in core_tests midi_tests midi_processor_tests; do
-            bin=$(ls build/$t${{ matrix.exe }} build/Release/$t${{ matrix.exe }} 2> /dev/null | head -1)
+            bin=build/$t${{ matrix.exe }}
+            [ -f "$bin" ] || bin=build/Release/$t${{ matrix.exe }}
             echo "== $t ($bin)"
             "$bin"
           done
