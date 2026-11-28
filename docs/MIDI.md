@@ -179,6 +179,45 @@ Bitwig, CLAP-синты). Сборка нужна [clap-juce-extensions](https:/
 
 **Channel per body:** ноты созвучия тела — на его канале; бенд канала ведёт ближний носитель (ноты созвучия подтягиваются вместе).
 
+## Подключение в Ableton Live
+
+Для Ableton 3Body MIDI — инструмент, который не звучит сам, а отдаёт ноты (VST3; CLAP
+Ableton не поддерживает).
+
+1. MIDI-дорожка 1: **3Body MIDI**.
+2. MIDI-дорожка 2: любой синт. В I/O: **MIDI From** — дорожка 1, во втором списке —
+   **3Body MIDI** (не «Pre FX» / «Post FX»), **Monitor** — **In**.
+3. MPE: в Live 11+ у дорожки с MPE-синтом включить MPE (Output — *MPE (one synth)*).
+   Иначе Output — *Channel per body* и на каждой дорожке-синте выбрать свой канал.
+4. После установки новой версии — Settings → Plug-Ins → **Rescan** с зажатым **Alt**:
+   Ableton кэширует плагины и без полного пересканирования может не увидеть новую версию.
+   Должна быть включена **Use VST3 Plug-in System Folders**.
+5. В свёрнутом виде Ableton рисует X-Y-пэд из первых двух параметров плагина — это
+   **Time speed** и **Root** (безопасные; пауза — последним параметром).
+
+Если плагина нет: лог Ableton — `~/Library/Preferences/Ableton/Live */Log.txt` (Mac) или
+`%AppData%\Ableton\Live *\Preferences\Log.txt` (Windows), строки с «3Body».
+
+**Windows, своя сборка:** Defender иногда принимает свежесобранные тесты и плагин за вирус
+(ложное срабатывание на неподписанные файлы). Добавь папку сборки в исключения:
+`Add-MpPreference -ExclusionPath "C:\путь\к\plugin\build"` (PowerShell от администратора).
+
+## Сборка в CI
+
+`.github/workflows/build.yml` — на каждый push в `master`, pull request и вручную (Actions →
+Build → Run workflow). Собирает только 3Body MIDI (VST3) и 3Body MIDI CLAP, прогоняет тесты и
+кладёт установщики в Artifacts:
+
+| Платформа | Установщик | Куда ставит |
+|---|---|---|
+| Windows | `3BodyMIDI-<версия>-Windows-Setup.exe` | `Common Files\VST3`, `Common Files\CLAP` |
+| macOS (arm64 + x86_64, от 11.0) | `3BodyMIDI-<версия>-macOS.pkg`, подписан и нотаризован | `/Library/Audio/Plug-Ins/VST3`, `…/CLAP` |
+| Linux (собран на Ubuntu 22.04) | `3BodyMIDI-<версия>-Linux.tar.gz` → `./install.sh` | `~/.vst3`, `~/.clap` |
+
+Версия — `project(... VERSION x.y.z)` в `plugin/CMakeLists.txt`. Подпись macOS — секреты
+`THREEBODY_*` (сертификаты Developer ID Application / Installer, пароль, Team ID, ключ
+нотаризации); без них `.pkg` собирается неподписанным.
+
 ## Панель
 
 - **Сверху — полоса тел:** плашка на каждое тело (цвет, имя, роль; у извлекателя — что играет).
@@ -192,7 +231,7 @@ Bitwig, CLAP-синты). Сборка нужна [clap-juce-extensions](https:/
 
 | Контрол | Что делает |
 |---|---|
-| **Scenario / Play·Pause / Reset** | Какие тела летают. На паузе ноты **держатся** на тех высотах, где тела замерли. |
+| **Scenario / Play·Pause / Reset** | Какие тела летают. На паузе плагина ноты **держатся** на тех высотах, где тела замерли. **Stop в DAW** — тела замирают и ноты гаснут, Play в DAW — летят дальше с того же места (сброс — кнопкой Reset). |
 | **Time speed** | Скорость симуляции — она же скорость, с которой меняется высота. |
 | **Scale / Root** | Лад по умолчанию и нота нулевого кольца. |
 | **Output** | *MPE* (по умолчанию) — один MPE-синт, каждая нота со своим бендом; *Channel per body* — каждому телу свой канал и синт. |

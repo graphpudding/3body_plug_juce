@@ -478,6 +478,27 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     applyOrbitKnobs (applied);
     const auto vp = readParams();
+
+    // Транспорт хоста: Stop — тела замирают и ноты гаснут, Play — летят дальше с того
+    // же места. Без транспорта (Standalone) — только своя кнопка Play.
+    bool hostPlaying = true;
+    if (auto* ph = getPlayHead())
+        if (const auto pos = ph->getPosition())
+            hostPlaying = pos->getIsPlaying();
+    if (! hostPlaying)
+    {
+        if (! hostStoppedOff)
+        {
+            events.clear();
+            voices.allNotesOff (events);
+            flush (midi, 0);
+            hostStoppedOff = true;
+        }
+        publishSnapshot (numSamples);
+        return;
+    }
+    hostStoppedOff = false;
+
     const double stepsPerSample = (pRun->load() > 0.5f ? 1.0 : 0.0)
                                 * tb::SimConstants::stepsPerSecond * pTimeSpeed->load() / sampleRate;
 

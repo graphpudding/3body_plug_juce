@@ -151,28 +151,37 @@ static void testMute()
     std::printf ("mute ok\n");
 }
 
-// Play with transport убран: стоп DAW нот не гасит, тела звучат всегда.
-static void testIgnoresTransport()
+// Транспорт хоста: Stop — ноты гаснут и тела замирают, Play — летят дальше с того же места.
+static void testTransport()
 {
     auto p = makeProcessor (48000, 256);
     FakePlayHead ph;
     p->setPlayHead (&ph);
-    setParam (*p, mid::followPlay, 1.0f); // старый проект с галочкой
     p->loadScenario (tb::Scenario::StarPlanets, false);
-    ph.playing = false;
     Listener l;
     run (*p, l, 1.0, 256);
-    CHECK (l.heldCount() > 0, "transport stopped: notes still play");
+    CHECK (l.heldCount() > 0, "playing: notes sound");
+    SceneSnapshot a, b;
+    p->copySnapshot (a);
+    ph.playing = false;
+    run (*p, l, 1.0, 256);
+    p->copySnapshot (b);
+    CHECK (l.heldCount() == 0, "stopped: all notes off (%d held)", l.heldCount());
+    CHECK (a.simTime < b.simTime + 1e-9 && b.simTime - a.simTime < 0.2, "stopped: bodies freeze (t %.2f → %.2f)", a.simTime, b.simTime);
+    ph.playing = true;
+    run (*p, l, 0.5, 256);
+    SceneSnapshot c;
+    p->copySnapshot (c);
+    CHECK (l.heldCount() > 0 && c.simTime > b.simTime, "play again: continue from the same place");
+    CHECK (l.badOff == 0, "transport: events ok");
     p->setPlayHead (nullptr);
-    std::printf ("transport ignored ok\n");
+    std::printf ("transport ok\n");
 }
 
-// Старый проект со Snap/Bend range/CC: значения зашиты, CC не шлются.
+// Значения зашиты (бенд ±1, без CC): CC не шлются.
 static void testFixedValues()
 {
     auto p = makeProcessor (48000, 256);
-    setParam (*p, mid::ccProximity, 74.0f);
-    setParam (*p, mid::ccSpeed, 1.0f);
     p->loadScenario (tb::Scenario::StarPlanets, false);
     Listener l;
     run (*p, l, 1.0, 256);
@@ -203,8 +212,8 @@ static void testState()
     a->setBodyVoidNote (2, 43);
     a->setBodyMute (3, true);
     a->setBodyFieldScale (0, 2.0);
-    setParam (*a, mid::snap, 0.25f);
-    setParam (*a, mid::bendRange, 12.0f);
+    setParam (*a, mid::timeSpeed, 3.0f);
+    setParam (*a, mid::root, 50.0f);
     juce::MemoryBlock mb;
     a->getStateInformation (mb);
 
@@ -217,8 +226,11 @@ static void testState()
     CHECK (c.edits[3].mute && ! c.edits[2].mute, "state: mute");
     CHECK (c.edits[0].hasField && std::abs (b->getBaseSystem()[0].fieldScale - 2.0) < 1e-9, "state: field size");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
-    CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::snap)->load() - 0.25f) < 1e-3, "state: snap");
-    CHECK ((int) b->getAPVTS().getRawParameterValue (mid::bendRange)->load() == 12, "state: bend range");
+    CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::timeSpeed)->load() - 3.0f) < 1e-3, "state: time speed");
+    CHECK ((int) b->getAPVTS().getRawParameterValue (mid::root)->load() == 50, "state: root");
+    CHECK (std::string (b->getParameters()[0]->getName (32).toRawUTF8()) == "Time speed"
+           && std::string (b->getParameters()[1]->getName (32).toRawUTF8()) == "Root", "first two parameters: Time speed, Root (Ableton X-Y pad)");
+    CHECK (b->getParameters().size() == 5, "only panel parameters are exposed (%d)", b->getParameters().size());
     Listener l;
     run (*b, l, 0.5, 256);
     CHECK (l.badOff == 0, "restored: events ok");
@@ -317,7 +329,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     testBlocksAndBalance();
     testMute();
-    testIgnoresTransport();
+    testTransport();
     testFixedValues();
     testMpe();
     testState();

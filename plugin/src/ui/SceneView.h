@@ -87,6 +87,7 @@ private:
     float radius = 70.0f;
     V3 camPos, right, up, fwd;
     float focal = 1.0f, cx = 0, cy = 0;
+    float pxScale = 1.0f;                       // физических пикселей на логический (кадр сцены)
     int leftInset = 0;
     juce::Rectangle<int> panelBounds;
     double paintMsSum = 0; int paintCount = 0; // замер paint (dev hooks); поля всегда — один layout класса

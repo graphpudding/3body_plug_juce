@@ -189,6 +189,7 @@ private:
     double lastDrift = 0;
     std::atomic<std::uint32_t> muteMask { 0 };
     bool bypassedOff = false;
+    bool hostStoppedOff = false;   // транспорт хоста стоит — ноты уже погашены
     juce::AudioProcessLoadMeasurer loadMeasurer;
 
     // ── аудио → UI ──

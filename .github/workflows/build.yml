@@ -1,0 +1,293 @@
+name: Build
+
+# Release builds of 3Body MIDI for Windows, macOS and Linux, each packed into an
+# installer. Only the MIDI plugin for now (3Body Pad and the Standalones are
+# development tools and are not built here):
+#
+#   3Body MIDI       VST3  plain MIDI (notes + pitch bend)
+#   3Body MIDI CLAP  CLAP  pitch as note expression Tuning
+#
+#   Windows  -> Inno Setup .exe
+#   macOS    -> .pkg, signed and notarized when the THREEBODY_* secrets are set
+#   Linux    -> .tar.gz with install.sh
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # The JUCE the project is developed against (9.0.0-2-g857aab9c4e), as Voronoi.
+  JUCE_REF: 857aab9c4eb3084af639a380a693dcec7d728b73
+  # clap-juce-extensions the CLAP build is developed against.
+  CLAP_JUCE_REF: 3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            exe: .exe
+            extra: ""
+          - name: macOS
+            os: macos-latest
+            exe: ""
+            # One binary for Apple Silicon and Intel Macs.
+            # Quoted: bash would read the semicolon as the end of the command.
+            extra: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
+          - name: Linux
+            # The oldest supported Ubuntu, so the binaries need no newer glibc
+            # than most users (and Bitwig's Flatpak) have.
+            os: ubuntu-22.04
+            exe: ""
+            extra: ""
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check out JUCE
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: ${{ env.JUCE_REF }}
+          path: JUCE
+
+      - name: Check out clap-juce-extensions
+        uses: actions/checkout@v4
+        with:
+          repository: free-audio/clap-juce-extensions
+          ref: ${{ env.CLAP_JUCE_REF }}
+          path: clap-juce-extensions
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libxi-dev libglu1-mesa-dev mesa-common-dev libegl-dev
+
+      - name: Read version
+        shell: bash
+        run: echo "VERSION=$(sed -nE 's/^project\([^ ]+ VERSION ([0-9.]+).*/\1/p' plugin/CMakeLists.txt)" >> "$GITHUB_ENV"
+
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -S plugin -B build
+          -DJUCE_DIR="$GITHUB_WORKSPACE/JUCE"
+          -DCLAP_JUCE_DIR="$GITHUB_WORKSPACE/clap-juce-extensions"
+          -DCMAKE_BUILD_TYPE=Release
+          -DCOPY_AFTER_BUILD=OFF
+          ${{ matrix.extra }}
+
+      - name: Build
+        shell: bash
+        run: >
+          cmake --build build --config Release --parallel 4
+          --target ThreeBodyMidi_VST3 ThreeBodyMidiClap_CLAP core_tests midi_tests midi_processor_tests
+
+      # Multi-config generators (Visual Studio) put executables under Release/.
+      - name: Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          for t in core_tests midi_tests midi_processor_tests; do
+            bin=$(ls build/$t${{ matrix.exe }} build/Release/$t${{ matrix.exe }} 2> /dev/null | head -1)
+            echo "== $t ($bin)"
+            "$bin"
+          done
+
+      - name: Locate plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          vst3="build/ThreeBodyMidi_artefacts/Release/VST3/3Body MIDI.vst3"
+          clap="build/ThreeBodyMidiClap_artefacts/Release/CLAP/3Body MIDI CLAP.clap"
+          for p in "$vst3" "$clap"; do
+            if [ ! -e "$p" ]; then echo "::error::missing $p"; ls -R build/*_artefacts | head -50; exit 1; fi
+          done
+          { echo "VST3=$vst3"; echo "CLAP=$clap"; } >> "$GITHUB_ENV"
+
+      # --- Linux check -------------------------------------------------------
+      - name: Check glibc (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for so in "$VST3"/Contents/x86_64-linux/*.so "$CLAP"; do
+            echo "$(basename "$so"): $(objdump -T "$so" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)"
+          done
+
+      # --- macOS checks --------------------------------------------------------
+      # Both slices must be there, and the Intel one must work too: the tests
+      # run again under Rosetta where the runner has it.
+      - name: Check universal binaries (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bin in "$VST3/Contents/MacOS/3Body MIDI" "$CLAP/Contents/MacOS/3Body MIDI CLAP"; do
+            archs=$(lipo -archs "$bin")
+            echo "$(basename "$bin"): $archs"
+            if [[ $archs != *arm64* || $archs != *x86_64* ]]; then
+              echo "::error::$(basename "$bin") is not universal ($archs)."
+              exit 1
+            fi
+          done
+
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            for t in core_tests midi_tests midi_processor_tests; do arch -x86_64 "./build/$t"; done
+          else
+            echo "::warning::No Rosetta on this runner; the x86_64 slice was not run."
+          fi
+
+      # --- macOS signing and notarization -----------------------------------
+      # Runs only when the secrets exist (forks and PRs from them have none);
+      # without them the .pkg is built unsigned.
+      - name: Check signing secrets (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APP_P12: ${{ secrets.THREEBODY_APP_CERT_P12 }}
+        run: |
+          if [ -n "$APP_P12" ]; then
+            echo "SIGN=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing secrets; the macOS package stays unsigned."
+          fi
+
+      - name: Import certificates (macOS)
+        if: env.SIGN == '1'
+        shell: bash
+        env:
+          APP_P12: ${{ secrets.THREEBODY_APP_CERT_P12 }}
+          INSTALLER_P12: ${{ secrets.THREEBODY_INSTALLER_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.THREEBODY_CERT_PASSWORD }}
+          TEAM_ID: ${{ secrets.THREEBODY_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kc_pass=$(openssl rand -base64 24)
+
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+
+          echo "$APP_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
+          echo "$INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          for p12 in app installer; do
+            security import "$RUNNER_TEMP/$p12.p12" -k "$keychain" -P "$CERT_PASSWORD" \
+              -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/productsign
+          done
+          rm -f "$RUNNER_TEMP/app.p12" "$RUNNER_TEMP/installer.p12"
+
+          # Lets codesign use the keys without a password prompt.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          security find-identity -v "$keychain"
+          # "|| true": with pipefail a grep that finds nothing would end the
+          # step here, before the error below can say what is missing.
+          app_id=$(security find-identity -v -p codesigning "$keychain" \
+                   | grep "Developer ID Application" | grep "($TEAM_ID)" | head -1 | awk '{print $2}' || true)
+          installer_id=$(security find-identity -v "$keychain" \
+                   | grep "Developer ID Installer" | grep "($TEAM_ID)" | head -1 | sed -E 's/.*"(.*)"$/\1/' || true)
+          if [ -z "$app_id" ] || [ -z "$installer_id" ]; then
+            echo "::error::Developer ID identities for team $TEAM_ID not found in the imported certificates."
+            exit 1
+          fi
+
+          {
+            echo "KEYCHAIN=$keychain"
+            echo "APP_IDENTITY=$app_id"
+            echo "INSTALLER_IDENTITY=$installer_id"
+          } >> "$GITHUB_ENV"
+
+      - name: Sign plugins (macOS)
+        if: env.SIGN == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bundle in "$VST3" "$CLAP"; do
+            codesign --force --timestamp --options runtime \
+                     --sign "$APP_IDENTITY" --keychain "$KEYCHAIN" "$bundle"
+            codesign --verify --strict --verbose=2 "$bundle"
+          done
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$iscc" ]; then
+            choco install innosetup -y --no-progress
+          fi
+          "$iscc" //DAppVersion="$VERSION" \
+                  //DVst3Dir="$(cygpath -w "$PWD/$VST3")" \
+                  //DClapFile="$(cygpath -w "$PWD/$CLAP")" \
+                  //DOutputDir="$(cygpath -w "$PWD/dist")" \
+                  installer/windows/3BodyMIDI.iss
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: bash installer/macos/build-pkg.sh "$VST3" "$CLAP" "$VERSION" dist
+
+      # Notarizing the .pkg covers the plugins inside it as well; the ticket
+      # is stapled to the package so it installs offline too.
+      - name: Notarize (macOS)
+        if: env.SIGN == '1'
+        shell: bash
+        env:
+          NOTARY_KEY_P8: ${{ secrets.THREEBODY_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.THREEBODY_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.THREEBODY_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$NOTARY_KEY_P8" > "$key"
+          trap 'rm -f "$key"' EXIT
+
+          pkg=$(ls dist/*.pkg)
+          pkgutil --check-signature "$pkg"
+
+          result=$(xcrun notarytool submit "$pkg" \
+                     --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+                     --wait --output-format json)
+          echo "$result"
+          status=$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+          id=$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+            echo "::error::Notarization finished with status '$status'."
+            exit 1
+          fi
+
+          xcrun stapler staple "$pkg"
+          xcrun stapler validate "$pkg"
+          spctl --assess --type install --verbose=4 "$pkg"
+
+      - name: Remove keychain (macOS)
+        if: always() && env.KEYCHAIN != ''
+        shell: bash
+        run: security delete-keychain "$KEYCHAIN" || true
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: bash installer/linux/package.sh "$VST3" "$CLAP" "$VERSION" dist
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3BodyMIDI-${{ env.VERSION }}-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error

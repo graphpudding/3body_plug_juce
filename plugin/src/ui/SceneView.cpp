@@ -211,10 +211,10 @@ void SceneView::updateCamera()
     right = { right.x / rl, right.y / rl, right.z / rl };
     up = { fwd.y * right.z - fwd.z * right.y, fwd.z * right.x - fwd.x * right.z, fwd.x * right.y - fwd.y * right.x };
 
-    focal = (float) getHeight() * 0.5f / std::tan (kFov * 0.5f);
+    focal = (float) getHeight() * 0.5f / std::tan (kFov * 0.5f) * pxScale;
     // центр кадра — посередине свободной от панели области
-    cx = (float) leftInset + (float) (getWidth() - leftInset) * 0.5f;
-    cy = (float) getHeight() * 0.5f;
+    cx = ((float) leftInset + (float) (getWidth() - leftInset) * 0.5f) * pxScale;
+    cy = (float) getHeight() * 0.5f * pxScale;
 }
 
 int SceneView::selectedIndex() const
@@ -293,10 +293,19 @@ void SceneView::paint (juce::Graphics& g)
 #else
     auto lap = [] (int) {};
 #endif
+    // 3Body MIDI: кадр — в физических пикселях экрана (Retina, Windows 125–200 %),
+    // иначе растянутая картинка мылит. Подписи рисуются поверх в логических.
+    pxScale = processor.cameraControls()
+                ? juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor()) : 1.0f;
     updateCamera();
-    if (! frame.isValid() || frame.getWidth() != getWidth() || frame.getHeight() != getHeight())
-        frame = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false,
-                             juce::SoftwareImageType());
+    const int fw = juce::jmax (1, juce::roundToInt ((float) getWidth() * pxScale));
+    const int fh = juce::jmax (1, juce::roundToInt ((float) getHeight() * pxScale));
+    if (! frame.isValid() || frame.getWidth() != fw || frame.getHeight() != fh)
+    {
+        frame = juce::Image (juce::Image::RGB, fw, fh, false, juce::SoftwareImageType());
+        bloomImage = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) fw * kBloomScale)),
+                                  juce::jmax (1, juce::roundToInt ((float) fh * kBloomScale)), true, juce::SoftwareImageType());
+    }
 
     // 1) фон, сетка и неактивные кольца — прямо в пиксели
     {
@@ -325,7 +334,12 @@ void SceneView::paint (juce::Graphics& g)
     drawBloom();
     lap (4);
 
-    g.drawImageAt (frame, 0, 0);
+    if (pxScale == 1.0f)
+        g.drawImageAt (frame, 0, 0);
+    else
+        g.drawImageTransformed (frame, juce::AffineTransform::scale (1.0f / pxScale));
+    pxScale = 1.0f; // подписи, мышь — в логических координатах
+    updateCamera();
     drawLabels (g);
     drawReadout (g);
     lap (5);
@@ -388,10 +402,12 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
     const auto ringCol = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.13f));
     const bool rings = processor.showNoteLabels();
 
-    auto circle = [&] (V3 c, float r, const raster::RGBA& colour)
+    // width — толщина в логических пикселях: толстая линия = несколько сдвинутых тонких
+    auto circle = [&] (V3 c, float r, const raster::RGBA& colour, float width = 1.0f)
     {
         const auto pc = project (c);
-        const int seg = juce::jlimit (32, 160, pc.visible ? (int) (r * pc.scale * 0.35f) : 64);
+        const int seg = juce::jlimit (32, 200, pc.visible ? (int) (r * pc.scale * 0.35f) : 64);
+        const int passes = juce::jmax (1, juce::roundToInt (width * pxScale));
         juce::Point<float> p0, p1;
         V3 prev { c.x + r, c.y, c.z };
         for (int k = 1; k <= seg; ++k)
@@ -399,7 +415,20 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
             const float a = juce::MathConstants<float>::twoPi * (float) k / (float) seg;
             const V3 w { c.x + r * std::cos (a), c.y, c.z + r * std::sin (a) };
             if (projectSegment (prev, w, p0, p1))
-                raster::line (cv, p0.x, p0.y, p1.x, p1.y, colour);
+            {
+                if (passes == 1) raster::line (cv, p0.x, p0.y, p1.x, p1.y, colour);
+                else
+                {
+                    // сдвиг поперёк отрезка
+                    const float dx = p1.x - p0.x, dy = p1.y - p0.y, len = std::max (1e-3f, std::hypot (dx, dy));
+                    const float nx = -dy / len, ny = dx / len;
+                    for (int q = 0; q < passes; ++q)
+                    {
+                        const float o = (float) q - 0.5f * (float) (passes - 1);
+                        raster::line (cv, p0.x + nx * o, p0.y + ny * o, p1.x + nx * o, p1.y + ny * o, colour);
+                    }
+                }
+            }
             prev = w;
         }
     };
@@ -411,21 +440,26 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
         const V3 c { b.x, b.y, b.z };
         const float r = b.fieldRadius > 0 ? b.fieldRadius
                                           : (float) tb::effectiveFieldRadius (b.mass, bandScale, field, root, b.scale);
-        circle (c, r, col);
-        if (rings && b.fieldRadius > 0 && b.rings.valid())
+        if (! rings) { circle (c, r, col); continue; } // 3Body Pad — как было
+        // 3Body MIDI: кольца нот — в цвете носителя, толще и ярче, край поля — ещё заметнее
+        const auto& base = processor.getBaseSystem();
+        const auto tint = (i < base.count ? juce::Colour::fromFloatRGBA (base[i].color[0], base[i].color[1], base[i].color[2], 1.0f)
+                                          : juce::Colour (0xff8890a0)).interpolatedWith (juce::Colours::white, 0.35f);
+        if (b.fieldRadius > 0 && b.rings.valid())
             for (int k = 0; k <= b.rings.last; ++k) // k = 0 — внутренняя граница (край тела)
-                circle (c, (float) b.rings.edge[k], ringCol);
+                circle (c, (float) b.rings.edge[k], raster::rgba (tint.withAlpha (0.38f)), 1.6f);
+        circle (c, r, raster::rgba (tint.withAlpha (0.7f)), 2.4f);
     }
 
     // поле центра масс — нейтральным цветом, край — пунктиром не нужен: чуть ярче колец
     if (rings && snap.centreOn && snap.centreRings.valid())
     {
         const V3 c { snap.centreX, snap.centreY, snap.centreZ };
-        const auto edge = raster::rgba (juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.35f));
-        const auto ring = raster::rgba (juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.12f));
+        const auto edge = raster::rgba (juce::Colour::fromFloatRGBA (0.88f, 0.88f, 0.96f, 0.6f));
+        const auto ring = raster::rgba (juce::Colour::fromFloatRGBA (0.88f, 0.88f, 0.96f, 0.3f));
         for (int k = 1; k <= snap.centreRings.last; ++k)
-            circle (c, (float) snap.centreRings.edge[k], ring);
-        circle (c, (float) snap.centreRings.edge[snap.centreRings.last + 1], edge);
+            circle (c, (float) snap.centreRings.edge[k], ring, 1.6f);
+        circle (c, (float) snap.centreRings.edge[snap.centreRings.last + 1], edge, 2.4f);
     }
 }
 

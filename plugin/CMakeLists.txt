@@ -5,6 +5,19 @@ project(ThreeBodyPad VERSION 0.2.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# В исходниках русский текст: MSVC без /utf-8 читает их в локальной кодировке.
+if(MSVC)
+  add_compile_options(/utf-8)
+else()
+  # Без слитного умножения-сложения (FMA): Apple Clang на arm64 сливает по умолчанию,
+  # и хаотичные системы / точные фигуры трёх тел за минуты расходятся с другими
+  # платформами. Без него одна и та же система летит одинаково везде.
+  add_compile_options(-ffp-contract=off)
+endif()
+
+# Рантайм MSVC — внутри плагина: Visual C++ Redistributable пользователю не нужен.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # On Linux, pin glibc-2.43 math symbols back to older versions so the plugin
 # loads on hosts with older glibc (e.g. Bitwig's Flatpak runtime).
 # Must be set before add_subdirectory(JUCE) so it also applies to JUCE's code.
