@@ -18,6 +18,7 @@ public:
     void resized() override;
 
     int getIdealHeight() const { return idealHeight; }
+    void selectionChanged() { rebuildBodies(); } // выделили другое тело (полоса сверху / клик по сцене)
 
 
 private:
@@ -32,6 +33,7 @@ private:
         juce::Component* a = nullptr;
         juce::Component* b = nullptr;
         int height = 26;
+        int y = 0;              // где строка оказалась при раскладке
     };
 
     class BodyCard;
@@ -60,6 +62,12 @@ private:
     juce::ComboBox scenarioBox;
     juce::TextButton playButton { "Pause" }, resetButton { "Reset" };
     std::unique_ptr<ButtonAttachment> playAttachment;
+
+    juce::ComboBox cameraBox;
+    juce::ToggleButton advancedButton { "Mass & speed (risky)" };
+    void refreshCameraBox();
+    int tailFrom = -1;
+    int shownBody = -1;         // чья карточка сейчас в блоке выделенного тела          // строки с этого номера — после карточек тел
 
     std::vector<std::unique_ptr<BodyCard>> cards;
     SceneSnapshot snap;

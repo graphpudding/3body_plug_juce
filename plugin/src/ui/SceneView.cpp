@@ -77,6 +77,11 @@ void SceneView::syncFromViewState()
     alpha = (float) (double) v.getProperty ("camAlpha", (double) alpha);
     beta = (float) (double) v.getProperty ("camBeta", (double) beta);
     radius = (float) (double) v.getProperty ("camRadius", (double) radius);
+    if (processor.cameraControls())
+    {
+        follow = v.getProperty ("follow", -1);
+        trailScale = juce::jlimit (0.0, 2.0, (double) v.getProperty ("trailScale", 1.0));
+    }
     if (len != trailLength)
     {
         trailLength = juce::jlimit (0, 2000, len);
@@ -94,7 +99,11 @@ void SceneView::saveCamera()
 
 void SceneView::clearTrails()
 {
-    trails.assign ((size_t) tb::kMaxBodies, std::vector<V3> ((size_t) juce::jmax (1, trailLength)));
+    const int cap = processor.trailSimTime() > 0 ? kTimedTrailBuffer : trailLength;
+    lastTrailTime = -1e300;
+    trails.assign ((size_t) tb::kMaxBodies, std::vector<V3> ((size_t) juce::jmax (1, cap)));
+    trailTimes.assign ((size_t) tb::kMaxBodies, std::vector<double> ((size_t) juce::jmax (1, cap)));
+    trailTurns.assign ((size_t) tb::kMaxBodies, std::vector<double> ((size_t) juce::jmax (1, cap)));
     trailHead.assign ((size_t) tb::kMaxBodies, 0);
     trailSize.assign ((size_t) tb::kMaxBodies, 0);
 }
@@ -106,21 +115,60 @@ void SceneView::timerCallback()
     if (snap.generation != lastGeneration)
     {
         lastGeneration = snap.generation;
+        for (auto& t : lastTargetA) t = 0; // новая система — ручки на месте, призрак не нужен
+        for (auto& t : orbitShowUntil) t = 0;
         clearTrails();
     }
 
-    // новая точка следа — только если время симуляции шло (на паузе след стоит)
-    if (std::abs (snap.simTime - lastSimTime) > 0 && trailLength > 0)
+    // новая точка следа — только если время симуляции шло (на паузе след стоит).
+    // По времени (3Body MIDI): точка через равные промежутки времени симуляции —
+    // хвост всегда одной длины во времени (≈ виток), как бы часто ни рисовалось окно.
+    const double trailTime = processor.trailSimTime();
+    const bool timed = trailTime > 0;
+    if (timed && (int) trails.front().size() != kTimedTrailBuffer)
+        clearTrails();
+    const bool due = timed ? snap.simTime - lastTrailTime >= trailTime / kTimedTrailPoints || snap.simTime < lastTrailTime
+                           : std::abs (snap.simTime - lastSimTime) > 0;
+    if (due && std::abs (snap.simTime - lastSimTime) > 0 && (timed || trailLength > 0))
     {
         lastSimTime = snap.simTime;
+        lastTrailTime = snap.simTime;
         for (int i = 0; i < snap.count; ++i)
         {
             auto& buf = trails[(size_t) i];
             int& head = trailHead[(size_t) i];
             buf[(size_t) head] = { snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z };
+            trailTimes[(size_t) i][(size_t) head] = snap.simTime;
+            trailTurns[(size_t) i][(size_t) head] = snap.bodies[i].turns; // поворот считает процессор
             head = (head + 1) % (int) buf.size();
             trailSize[(size_t) i] = juce::jmin (trailSize[(size_t) i] + 1, (int) buf.size());
         }
+    }
+
+    // ручку повернули — показать новую орбиту
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < snap.count; ++i)
+        {
+            const auto& b = snap.bodies[i];
+            if (b.targetA <= 0) continue;
+            if (std::abs (b.targetA - lastTargetA[i]) > 1e-4f * b.targetA || std::abs (b.targetE - lastTargetE[i]) > 1e-4f)
+            {
+                if (lastTargetA[i] > 0) orbitShowUntil[i] = now + 2500.0; // первый кадр после сборки — не показывать
+                lastTargetA[i] = b.targetA;
+                lastTargetE[i] = b.targetE;
+            }
+            if (b.orbitMoving) orbitShowUntil[i] = std::max (orbitShowUntil[i], now + 1200.0);
+        }
+    }
+
+    // камера плавно (~0.2 с) едет за телом
+    {
+        const int f = followIndex();
+        const V3 want = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {};
+        const float k = 1.0f - std::exp (-1.0f / (60.0f * 0.2f));
+        camTarget = { camTarget.x + (want.x - camTarget.x) * k, camTarget.y + (want.y - camTarget.y) * k,
+                      camTarget.z + (want.z - camTarget.z) * k };
     }
 
     // всё, кроме прямоугольника под непрозрачной панелью
@@ -169,9 +217,49 @@ void SceneView::updateCamera()
     cy = (float) getHeight() * 0.5f;
 }
 
+int SceneView::selectedIndex() const
+{
+    if (! processor.cameraControls()) return -1;
+    const int sel = processor.getViewState().getProperty ("selected", -1);
+    if (sel >= 0 && sel < snap.count) return sel;
+    int best = 0; // −1 — самое тяжёлое
+    for (int i = 1; i < snap.count; ++i)
+        if (snap.bodies[i].mass > snap.bodies[best].mass) best = i;
+    return snap.count > 0 ? best : -1;
+}
+
+float SceneView::bodyRadius (int i) const
+{
+    const auto& base = processor.getBaseSystem();
+    if (i < 0 || i >= base.count) return 0.5f;
+    return base[i].radius;
+}
+
+int SceneView::followIndex() const
+{
+    if (! processor.cameraControls() || snap.count <= 0) return -1;
+    if (follow >= 0) return follow < snap.count ? follow : -1;
+    if (follow == -3) // выделенное тело
+    {
+        const int sel = selectedIndex();
+        return sel >= 0 && sel < snap.count ? sel : -1;
+    }
+    if (follow == -1)
+    {
+        int best = 0;
+        for (int i = 1; i < snap.count; ++i)
+            if (snap.bodies[i].mass > snap.bodies[best].mass) best = i;
+        // равные массы (фигуры трёх тел) — самого тяжёлого нет, камера в центре масс
+        for (int i = 0; i < snap.count; ++i)
+            if (i != best && snap.bodies[i].mass > 0.95f * snap.bodies[best].mass) return -1;
+        return best;
+    }
+    return -1;
+}
+
 SceneView::V3 SceneView::toCamera (V3 p) const
 {
-    const V3 d { p.x - camPos.x, p.y - camPos.y, p.z - camPos.z };
+    const V3 d { p.x - camTarget.x - camPos.x, p.y - camTarget.y - camPos.y, p.z - camTarget.z - camPos.z };
     return { d.x * right.x + d.y * right.y + d.z * right.z,
              d.x * up.x + d.y * up.y + d.z * up.z,
              d.x * fwd.x + d.y * fwd.y + d.z * fwd.z };
@@ -218,6 +306,7 @@ void SceneView::paint (juce::Graphics& g)
         if (showGrid) drawGrid (cv);
         lap (0);
         drawFieldEdges (cv);
+        drawOrbits (cv);
     }
     // 2) активные кольца, следы, тела — через juce::Graphics (их мало)
     {
@@ -274,19 +363,21 @@ void SceneView::drawGrid (const raster::Canvas& cv)
     const auto minor = raster::rgba (juce::Colour::fromFloatRGBA (0.28f, 0.38f, 0.6f, 0.08f));
     const auto major = raster::rgba (juce::Colour::fromFloatRGBA (0.28f, 0.38f, 0.6f, 0.22f));
 
+    // сетка неподвижна в мире, но её квадрат едет за камерой (шагом главной линии)
+    const float ox = 10.0f * std::round (camTarget.x / 10.0f), oz = 10.0f * std::round (camTarget.z / 10.0f);
     const int n = (int) (2 * half / stepSize);
     juce::Point<float> pa, pb;
     for (int i = 0; i <= n; ++i)
     {
         const float t = -half + (float) i * stepSize;
         const auto& col = (i % 5 == 0) ? major : minor;
-        if (projectSegment ({ t, 0, -half }, { t, 0, half }, pa, pb)) raster::line (cv, pa.x, pa.y, pb.x, pb.y, col);
-        if (projectSegment ({ -half, 0, t }, { half, 0, t }, pa, pb)) raster::line (cv, pa.x, pa.y, pb.x, pb.y, col);
+        if (projectSegment ({ ox + t, 0, oz - half }, { ox + t, 0, oz + half }, pa, pb)) raster::line (cv, pa.x, pa.y, pb.x, pb.y, col);
+        if (projectSegment ({ ox - half, 0, oz + t }, { ox + half, 0, oz + t }, pa, pb)) raster::line (cv, pa.x, pa.y, pb.x, pb.y, col);
     }
 }
 
 // Граница поля каждого носителя (в плоскости XZ): внутри — ноты лада, снаружи —
-// пустота. Сами кольца нот не рисуем — так сцена читается чище.
+// пустота. В 3Body MIDI (поле-октава) — ещё и кольца нот, тоньше границы.
 void SceneView::drawFieldEdges (const raster::Canvas& cv)
 {
     const auto fp = processor.getFieldParams();
@@ -294,6 +385,24 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
     const float field = fp.fieldRadius;
     const int root = fp.root;
     const auto col = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.3f));
+    const auto ringCol = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.13f));
+    const bool rings = processor.showNoteLabels();
+
+    auto circle = [&] (V3 c, float r, const raster::RGBA& colour)
+    {
+        const auto pc = project (c);
+        const int seg = juce::jlimit (32, 160, pc.visible ? (int) (r * pc.scale * 0.35f) : 64);
+        juce::Point<float> p0, p1;
+        V3 prev { c.x + r, c.y, c.z };
+        for (int k = 1; k <= seg; ++k)
+        {
+            const float a = juce::MathConstants<float>::twoPi * (float) k / (float) seg;
+            const V3 w { c.x + r * std::cos (a), c.y, c.z + r * std::sin (a) };
+            if (projectSegment (prev, w, p0, p1))
+                raster::line (cv, p0.x, p0.y, p1.x, p1.y, colour);
+            prev = w;
+        }
+    };
 
     for (int i = 0; i < snap.count; ++i)
     {
@@ -302,19 +411,71 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
         const V3 c { b.x, b.y, b.z };
         const float r = b.fieldRadius > 0 ? b.fieldRadius
                                           : (float) tb::effectiveFieldRadius (b.mass, bandScale, field, root, b.scale);
-        const auto pc = project (c);
-        const int seg = juce::jlimit (32, 160, pc.visible ? (int) (r * pc.scale * 0.35f) : 64);
+        circle (c, r, col);
+        if (rings && b.fieldRadius > 0 && b.rings.valid())
+            for (int k = 0; k <= b.rings.last; ++k) // k = 0 — внутренняя граница (край тела)
+                circle (c, (float) b.rings.edge[k], ringCol);
+    }
 
-        juce::Point<float> p0, p1;
-        V3 prev { c.x + r, c.y, c.z };
-        for (int k = 1; k <= seg; ++k)
+    // поле центра масс — нейтральным цветом, край — пунктиром не нужен: чуть ярче колец
+    if (rings && snap.centreOn && snap.centreRings.valid())
+    {
+        const V3 c { snap.centreX, snap.centreY, snap.centreZ };
+        const auto edge = raster::rgba (juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.35f));
+        const auto ring = raster::rgba (juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.12f));
+        for (int k = 1; k <= snap.centreRings.last; ++k)
+            circle (c, (float) snap.centreRings.edge[k], ring);
+        circle (c, (float) snap.centreRings.edge[snap.centreRings.last + 1], edge);
+    }
+}
+
+// Призрак орбиты: пунктир — куда ведут ручки Shape / Size, тонкая линия — орбита сейчас.
+void SceneView::drawOrbits (const raster::Canvas& cv)
+{
+    const auto& base = processor.getBaseSystem();
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    for (int i = 0; i < juce::jmin (snap.count, base.count); ++i)
+    {
+        const auto& b = snap.bodies[i];
+        if (b.targetA <= 0 || b.orbitA <= 0 || b.orbitLoose) continue;
+        const bool selected = i == selectedIndex();
+        const double left = orbitShowUntil[i] - now;
+        if (left <= 0 && ! selected) continue;
+        const float fade = left <= 0 ? 1.0f : (float) juce::jlimit (0.0, 1.0, left / 800.0);
+
+        const V3 c { b.ocx, b.ocy, b.ocz }, n { b.onx, b.ony, b.onz }, p { b.opx, b.opy, b.opz };
+        const V3 q { n.y * p.z - n.z * p.y, n.z * p.x - n.x * p.z, n.x * p.y - n.y * p.x }; // n × p
+        const auto col = juce::Colour::fromFloatRGBA (base[i].color[0], base[i].color[1], base[i].color[2], 1.0f)
+                             .interpolatedWith (juce::Colours::white, 0.35f);
+
+        auto ellipse = [&] (float a, float e, float alpha, bool dashed)
         {
-            const float a = juce::MathConstants<float>::twoPi * (float) k / (float) seg;
-            const V3 w { c.x + r * std::cos (a), c.y, c.z + r * std::sin (a) };
-            if (projectSegment (prev, w, p0, p1))
-                raster::line (cv, p0.x, p0.y, p1.x, p1.y, col);
-            prev = w;
+            const auto rgba = raster::rgba (col.withAlpha (alpha * fade));
+            const float bAxis = a * std::sqrt (juce::jmax (0.0f, 1.0f - e * e));
+            const int seg = 160;
+            juce::Point<float> pa, pb;
+            auto at = [&] (int k)
+            {
+                const float E = juce::MathConstants<float>::twoPi * (float) k / (float) seg;
+                const float x = a * (std::cos (E) - e), y = bAxis * std::sin (E);
+                return V3 { c.x + p.x * x + q.x * y, c.y + p.y * x + q.y * y, c.z + p.z * x + q.z * y };
+            };
+            V3 prev = at (0);
+            for (int k = 1; k <= seg; ++k)
+            {
+                const V3 w = at (k);
+                if ((! dashed || (k / 3) % 2 == 0) && projectSegment (prev, w, pa, pb))
+                    raster::line (cv, pa.x, pa.y, pb.x, pb.y, rgba);
+                prev = w;
+            }
+        };
+        if (selected && left <= 0)
+        {
+            ellipse (b.orbitA, juce::jlimit (0.0f, 0.99f, b.orbitE), 0.35f, false); // выделенное — орбита всегда
+            continue;
         }
+        ellipse (b.orbitA, juce::jlimit (0.0f, 0.99f, b.orbitE), 0.25f, false); // сейчас
+        ellipse (b.targetA, juce::jlimit (0.0f, 0.99f, b.targetE), b.orbitMoving ? 0.95f : 0.7f, true); // цель
     }
 }
 
@@ -323,15 +484,70 @@ void SceneView::drawTrails (juce::Graphics& g, float widthScale, float alphaScal
     const auto& base = processor.getBaseSystem();
     const int n = juce::jmin (snap.count, base.count);
 
+    const double trailTime = processor.trailSimTime() * trailScale;
+    const double maxTurns = 0.75 * juce::MathConstants<double>::twoPi * trailScale; // ¾ оборота × Trail
+    if (processor.trailSimTime() > 0 && trailScale <= 0) return;
+
+    // камера следит за телом — хвосты рисуются относительно него: вокруг носителя
+    // видна сама форма орбиты, а не след, размазанный движением носителя
+    const int f = followIndex();
+    const bool relative = f >= 0 && processor.trailSimTime() > 0;
+
     for (int i = 0; i < n; ++i)
     {
-        const int size = trailSize[(size_t) i];
-        if (size < 2) continue;
+        int size = trailSize[(size_t) i];
         const auto& buf = trails[(size_t) i];
         const int cap = (int) buf.size();
-        const int oldest = (trailHead[(size_t) i] - size + cap) % cap;
+        const int head = trailHead[(size_t) i];
+        if (processor.trailSimTime() > 0)
+        {
+            // у тела с центром орбиты — по оборотам вокруг него (быстрое ближнее тело не
+            // обматывает носитель), с потолком по времени; у остальных — по времени
+            const auto& times = trailTimes[(size_t) i];
+            const auto& turns = trailTurns[(size_t) i];
+            const bool byTurns = snap.bodies[i].hasTurns;
+            const double timeCap = byTurns ? 4.0 * processor.trailSimTime() : trailTime;
+            const double turnNow = snap.bodies[i].turns;
+            int keep = 0;
+            while (keep < size)
+            {
+                const int k = (head - 1 - keep + 2 * cap) % cap;
+                if (snap.simTime - times[(size_t) k] > timeCap) break;
+                if (byTurns && turnNow - turns[(size_t) k] > maxTurns) break;
+                ++keep;
+            }
+            size = keep;
+            // 3Body MIDI: хвост — короткий след движения, не длиннее 5 радиусов тела
+            if (processor.cameraControls() && size > 1)
+            {
+                const float maxLen = 5.0f * bodyRadius (i);
+                float len = 0;
+                int k = 1;
+                for (; k < size; ++k)
+                {
+                    const V3 a = buf[(size_t) ((head - k + 2 * cap) % cap)], b = buf[(size_t) ((head - k - 1 + 2 * cap) % cap)];
+                    len += std::sqrt ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+                    if (len > maxLen) break;
+                }
+                size = juce::jmin (size, k + 1);
+            }
+        }
+        if (size < 2) continue;
+        const int oldest = (head - size + cap) % cap;
         const juce::Colour col = bodyColour (base[i]);
-        const float worldWidth = base[i].radius * 0.28f * 2.0f; // как TrailMesh в Babylon (диаметр)
+        const float worldWidth = processor.cameraControls() ? juce::jmin (0.35f, bodyRadius (i) * 0.56f) // схема: хвост тонкий у любого тела
+                                                           : bodyRadius (i) * 0.28f * 2.0f; // как TrailMesh в Babylon (диаметр)
+
+        const auto& fbuf = trails[(size_t) juce::jmax (0, f)];
+        const V3 fnow = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {};
+        auto point = [&] (int j)
+        {
+            const size_t k = (size_t) ((oldest + j) % cap);
+            const V3 p = buf[k];
+            if (! relative) return p;
+            const V3 q = fbuf[k]; // буферы всех тел пишутся вместе — та же точка времени
+            return V3 { p.x - q.x + fnow.x, p.y - q.y + fnow.y, p.z - q.z + fnow.z };
+        };
 
         // группы по возрасту: свой Path, прозрачность и толщина на каждую
         for (int bucket = 0; bucket < kTrailBuckets; ++bucket)
@@ -346,7 +562,7 @@ void SceneView::drawTrails (juce::Graphics& g, float widthScale, float alphaScal
             float scaleSum = 0; int scaleCount = 0;
             for (int j = from; j <= to; ++j)
             {
-                const auto p = project (buf[(size_t) ((oldest + j) % cap)]);
+                const auto p = project (point (j));
                 if (! p.visible) { drawing = false; continue; }
                 if (! drawing) { path.startNewSubPath (p.x, p.y); drawing = true; }
                 else path.lineTo (p.x, p.y);
@@ -383,11 +599,11 @@ void SceneView::drawBodies (juce::Graphics& g, bool glowOnly)
         const auto& body = base[i];
         const bool extractor = snap.bodies[i].role == tb::Role::Extractor;
         const float glow = extractor ? 1.8f : 0.85f; // как emissive в веб-версии
-        const float r = juce::jmax (1.5f, body.radius * p.scale);
+        const float r = juce::jmax (processor.cameraControls() ? 2.5f : 1.5f, bodyRadius (i) * p.scale);
         const juce::Colour col = bodyColour (body);
 
         // ореол
-        const float halo = r * (extractor ? 4.0f : 3.0f);
+        const float halo = r * (processor.cameraControls() ? (extractor ? 3.0f : 2.0f) : (extractor ? 4.0f : 3.0f)); // схема: ореол не съедает соседей
         juce::ColourGradient haloGrad (col.withAlpha (glowOnly ? 0.9f : 0.35f * glow), p.x, p.y,
                                        col.withAlpha (0.0f), p.x + halo, p.y, true);
         g.setGradientFill (haloGrad);
@@ -401,6 +617,13 @@ void SceneView::drawBodies (juce::Graphics& g, bool glowOnly)
                                      bodyColour (body, 0.55f), p.x + r, p.y + r, true);
         g.setGradientFill (sphere);
         g.fillEllipse (p.x - r, p.y - r, r * 2, r * 2);
+
+        if (i == selectedIndex()) // выделенное тело — кольцо вокруг
+        {
+            const float ring = r + 5.0f;
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.drawEllipse (p.x - ring, p.y - ring, ring * 2, ring * 2, 1.5f);
+        }
     }
 }
 
@@ -427,6 +650,58 @@ void SceneView::drawLabels (juce::Graphics& g)
     static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const auto& base = processor.getBaseSystem();
     const int n = juce::jmin (snap.count, base.count);
+
+    // ноты колец каждого поля: подпись в середине кольца, у каждого носителя — свой луч,
+    // чтобы подписи пересекающихся полей не ложились друг на друга
+    g.setFont (juce::FontOptions (10.5f));
+    // подписи колец одного поля вдоль луча под углом ang; не в теле и не друг на друге
+    auto ringLabels = [&] (V3 c, const tb::RingLayout& L, float ang, float bodyR, juce::Colour colour)
+    {
+        if (! L.valid()) return;
+        const float dx = std::cos (ang), dz = std::sin (ang);
+        const auto pc = project (c);
+        const float bodyPx = pc.visible && bodyR > 0 ? juce::jmax (2.5f, bodyR * pc.scale) * 1.6f + 9.0f : 0.0f;
+        juce::Point<float> lastLabel { -1e6f, -1e6f };
+        for (int k = 0; k <= L.last; ++k)
+        {
+            auto at = [&] (double rr) { return project ({ c.x + dx * (float) rr, c.y, c.z + dz * (float) rr }); };
+            const auto p0 = at (L.edge[k]), p1 = at (L.edge[k + 1]);
+            auto pm = at (0.5 * (L.edge[k] + L.edge[k + 1]));
+            if (! pm.visible || ! p0.visible || ! p1.visible) continue;
+            if (std::hypot (p1.x - p0.x, p1.y - p0.y) < 9.0f) continue; // кольцо в пару пикселей — без подписи
+            if (pc.visible && bodyPx > 0)
+            {
+                const float d = std::hypot (pm.x - pc.x, pm.y - pc.y);
+                if (std::hypot (p1.x - pc.x, p1.y - pc.y) < bodyPx) continue; // кольцо целиком под телом
+                if (d < bodyPx && d > 0.01f)
+                {
+                    pm.x = pc.x + (pm.x - pc.x) * bodyPx / d;
+                    pm.y = pc.y + (pm.y - pc.y) * bodyPx / d;
+                }
+            }
+            if (std::hypot (pm.x - lastLabel.x, pm.y - lastLabel.y) < 16.0f) continue;
+            lastLabel = { pm.x, pm.y };
+            const int note = L.note[k];
+            const auto area = juce::Rectangle<float> (pm.x - 14.0f, pm.y - 7.0f, 28.0f, 14.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.drawText (names[((note % 12) + 12) % 12], area.translated (1.0f, 1.0f), juce::Justification::centred, false);
+            g.setColour (colour);
+            g.drawText (names[((note % 12) + 12) % 12], area, juce::Justification::centred, false);
+        }
+    };
+
+    int carrierNo = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& b = snap.bodies[i];
+        if (b.role != tb::Role::Carrier || b.fieldRadius <= 0) continue;
+        ringLabels ({ b.x, b.y, b.z }, b.rings, -0.6f + 1.9f * (float) carrierNo++, bodyRadius (i),
+                    bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.6f).withAlpha (0.7f));
+    }
+    if (snap.centreOn)
+        ringLabels ({ snap.centreX, snap.centreY, snap.centreZ }, snap.centreRings, 2.5f, 0.0f,
+                    juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.55f));
+
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
 
     for (int i = 0; i < n; ++i)
@@ -441,7 +716,7 @@ void SceneView::drawLabels (juce::Graphics& g)
         else if (b.isVoid) text = "space";
         else
         {
-            // в пересечении полей (MPE) — все ноты тела, ближний носитель первым
+            // в пересечении полей — все ноты тела (созвучие), ближний носитель первым
             const int count = juce::jmax (1, b.noteCount);
             for (int k = 0; k < count; ++k)
             {
@@ -452,7 +727,7 @@ void SceneView::drawLabels (juce::Graphics& g)
             }
         }
 
-        const float r = juce::jmax (1.5f, base[i].radius * p.scale);
+        const float r = juce::jmax (1.5f, bodyRadius (i) * p.scale);
         const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 220.0f, 16.0f);
         g.setColour (juce::Colours::black.withAlpha (0.6f));
         g.drawText (text, area.translated (1.0f, 1.0f), juce::Justification::centredLeft, false);
@@ -483,6 +758,7 @@ void SceneView::drawReadout (juce::Graphics& g)
 void SceneView::mouseDown (const juce::MouseEvent& e)
 {
     lastMouse = e.position;
+    downMouse = e.position;
 }
 
 void SceneView::mouseDrag (const juce::MouseEvent& e)
@@ -494,9 +770,24 @@ void SceneView::mouseDrag (const juce::MouseEvent& e)
     beta = juce::jlimit (kBetaMin, juce::MathConstants<float>::pi - kBetaMin, beta - d.y * 0.008f);
 }
 
-void SceneView::mouseUp (const juce::MouseEvent&)
+void SceneView::mouseUp (const juce::MouseEvent& e)
 {
     saveCamera();
+    if (! processor.cameraControls() || e.position.getDistanceFrom (downMouse) > 4.0f) return;
+
+    // клик (без перетаскивания) по телу — камера следит за ним
+    const auto& base = processor.getBaseSystem();
+    int best = -1;
+    float bestD = 1e9f;
+    for (int i = 0; i < juce::jmin (snap.count, base.count); ++i)
+    {
+        const auto p = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
+        if (! p.visible) continue;
+        const float d = std::hypot (p.x - e.position.x, p.y - e.position.y);
+        if (d < juce::jmax (1.5f, bodyRadius (i) * p.scale) + 8.0f && d < bestD) { best = i; bestD = d; }
+    }
+    if (best >= 0)
+        processor.getViewState().setProperty ("selected", best, nullptr); // выделить; камера — как выбрано в Camera
 }
 
 void SceneView::mouseDoubleClick (const juce::MouseEvent&)

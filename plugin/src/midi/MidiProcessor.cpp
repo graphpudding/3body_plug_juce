@@ -68,13 +68,32 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         if (e.hasRole)  b.role = e.role;
         if (e.hasScale) b.scale = e.scale;
         if (e.hasVoid)  b.voidNote = e.voidNote;
+        if (e.hasField) b.fieldScale = e.fieldScale;
+        if (e.hasNotes) b.notes = e.notes;
     }
+    baseSystem.centreOn = config.centreOn;
+    if (config.centre.hasScale) baseSystem.centre.scale = config.centre.scale;
+    if (config.centre.hasField) baseSystem.centre.fieldScale = config.centre.fieldScale;
+    if (config.centre.hasNotes) baseSystem.centre.notes = config.centre.notes;
+    std::snprintf (baseSystem.centre.name, sizeof (baseSystem.centre.name), "Centre");
 }
 
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
-    if (s != config.scenario) // другие тела — Mute сбрасывается
+    if (s != config.scenario) // другие тела — Mute сбрасывается, камера — не за телом, которого нет
+    {
         for (auto& e : config.edits) e.mute = false;
+        auto view = getViewState();
+        if ((int) view.getProperty ("follow", -1) >= 0) view.setProperty ("follow", -1, nullptr); // снова за самым тяжёлым
+        view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
+        // камера — чтобы вся система была в кадре
+        auto sys = tb::buildScenario (s, false, 1);
+        tb::fitOctaveFields (sys);
+        double extent = 0;
+        for (int i = 0; i < sys.count; ++i)
+            extent = std::max (extent, sys[i].position.length() + tb::octaveFieldRadius (sys[i]));
+        view.setProperty ("camRadius", juce::jlimit (15.0, 400.0, 1.9 * extent), nullptr);
+    }
     config.scenario = s;
     config.randomize = randomize;
     resetSystem();
@@ -123,10 +142,31 @@ void ThreeBodyMidiProcessor::setBodyRole (int i, tb::Role r)
 
 void ThreeBodyMidiProcessor::setBodyScale (int i, int scale)
 {
-    if (i < 0 || i >= baseSystem.count) return;
-    auto& e = config.edits[(size_t) i];
+    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
     e.hasScale = true; e.scale = scale;
-    baseSystem[i].scale = scale;
+    (i == kCentre ? baseSystem.centre : baseSystem[i]).scale = scale;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodyNotes (int i, const tb::FieldNotes& n)
+{
+    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
+    e.hasNotes = true;
+    e.notes = n;
+    e.notes.octaves = juce::jlimit (1, 4, n.octaves);
+    e.notes.shift = juce::jlimit (-2, 2, n.shift);
+    e.notes.root = n.root < 0 ? -1 : juce::jlimit (0, 127, n.root);
+    for (auto& c : e.notes.curve) c = juce::jlimit (0.0f, 1.0f, c);
+    (i == kCentre ? baseSystem.centre : baseSystem[i]).notes = e.notes;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setCentreOn (bool on)
+{
+    config.centreOn = on;
+    baseSystem.centreOn = on;
     publishConfig();
 }
 
@@ -137,6 +177,53 @@ void ThreeBodyMidiProcessor::setBodyVoidNote (int i, int note)
     e.hasVoid = true; e.voidNote = note < 0 ? -1 : juce::jlimit (0, 127, note);
     baseSystem[i].voidNote = e.voidNote;
     publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodyFieldScale (int i, double scale)
+{
+    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
+    e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, scale);
+    (i == kCentre ? baseSystem.centre : baseSystem[i]).fieldScale = e.fieldScale;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodyOrbit (int i, double shape, double size)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    auto& e = config.edits[(size_t) i];
+    e.hasOrbit = true;
+    e.orbitShape = baseSystem[i].orbitRoot ? juce::jlimit (-0.5, 0.5, shape) : juce::jlimit (0.0, tb::kOrbitShapeMax, shape);
+    e.orbitSize = juce::jlimit (tb::kOrbitSizeMin, tb::kOrbitSizeMax, size);
+    publishConfig();
+}
+
+tb::OrbitShape ThreeBodyMidiProcessor::nominalOrbit (int i) const
+{
+    if (i < 0 || i >= baseSystem.count) return {};
+    return tb::measureOrbit (baseSystem, i);
+}
+
+int ThreeBodyMidiProcessor::selectedBody()
+{
+    const int sel = getViewState().getProperty ("selected", -1);
+    if (sel == kCentre || (sel >= 0 && sel < baseSystem.count)) return sel;
+    int best = 0;
+    for (int i = 1; i < baseSystem.count; ++i)
+        if (baseSystem[i].mass > baseSystem[best].mass) best = i;
+    return best;
+}
+
+void ThreeBodyMidiProcessor::selectBody (int i)
+{
+    getViewState().setProperty ("selected", i == kCentre ? kCentre : juce::jlimit (-1, baseSystem.count - 1, i), nullptr);
+}
+
+bool ThreeBodyMidiProcessor::hasOrbitKnobs() const
+{
+    for (int i = 0; i < baseSystem.count; ++i)
+        if (tb::measureOrbit (baseSystem, i).valid || baseSystem[i].orbitRoot) return true;
+    return false;
 }
 
 void ThreeBodyMidiProcessor::setBodyMute (int i, bool mute)
@@ -157,12 +244,23 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasRole)  sys[i].role = e.role;
         if (e.hasScale) sys[i].scale = e.scale;
         if (e.hasVoid)  sys[i].voidNote = e.voidNote;
+        if (e.hasField) sys[i].fieldScale = e.fieldScale;
+        if (e.hasNotes) sys[i].notes = e.notes;
     }
     tb::fitOctaveFields (sys);
+    tb::fitCentreField (sys);
+    applyCentre (c);
     sim.recomputeAccelerations();
     for (int i = 0; i < sys.count; ++i)
+    {
         if (c.edits[(size_t) i].hasSpeed)
             sim.setSpeed (i, juce::jmax (0.0, c.edits[(size_t) i].speed));
+        if (c.edits[(size_t) i].hasMass || c.edits[(size_t) i].hasSpeed)
+            sim.disableLoop(); // фигура уже не та — пусть живёт своей жизнью
+    }
+    orbits.reset (sys);      // номинальные орбиты — от собранной системы
+    turnSum = {}; turnHas = {};
+    applyOrbitKnobs (c);     // ручки не по умолчанию — сразу переход к ним
     stepAccumulator = 0;
     energy0 = sim.totalEnergy();
     ++generation;
@@ -195,11 +293,13 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         {
             sys[i].mass = juce::jmax (1e-6, e.mass);
             sim.recomputeAccelerations();
+            sim.disableLoop();
             energyChanged = true;
         }
         if (e.hasSpeed && (! a.hasSpeed || differs (e.speed, a.speed)))
         {
             sim.setSpeed (i, juce::jmax (0.0, e.speed));
+            sim.disableLoop();
             energyChanged = true;
         }
         if (e.hasRole && (! a.hasRole || e.role != a.role))
@@ -211,12 +311,83 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
             sys[i].scale = e.scale;
         if (e.hasVoid && (! a.hasVoid || e.voidNote != a.voidNote))
             sys[i].voidNote = e.voidNote;
+        if (e.hasField && (! a.hasField || differs (e.fieldScale, a.fieldScale)))
+            sys[i].fieldScale = e.fieldScale;
+        if (e.hasNotes) sys[i].notes = e.notes; // ноты — без физики, просто взять
     }
+    applyCentre (c);
     if (energyChanged)
         energy0 = sim.totalEnergy();
     if (refitFields)
-        tb::fitOctaveFields (sys); // роли сменились — поля по текущим положениям
+        tb::fitOctaveFields (sys), tb::fitCentreField (sys); // роли сменились — поля по текущим положениям
     applied = c;
+}
+
+// Ручки орбит: своя у тела + у центрального тела (для орбит вокруг него). Переход начинается, только если цель изменилась.
+void ThreeBodyMidiProcessor::applyOrbitKnobs (const MidiSystemConfig& c)
+{
+    const auto& sys = sim.system();
+    for (int i = 0; i < sys.count; ++i)
+    {
+        if (! orbits.controllable (i)) continue;
+        const auto& e = c.edits[(size_t) i];
+        double shape = e.hasOrbit ? e.orbitShape : orbits.nominalOrbit (i).e;
+        double size = e.hasOrbit ? e.orbitSize : 1.0;
+        // ручки центрального тела — сдвиг для орбит вокруг него
+        for (int r = 0; r < sys.count; ++r)
+            if (sys[r].orbitRoot && c.edits[(size_t) r].hasOrbit && (sys[i].orbitAround & (1u << r)))
+            {
+                shape += c.edits[(size_t) r].orbitShape;
+                size *= c.edits[(size_t) r].orbitSize;
+            }
+        orbits.setKnobs (sys, i, shape, size);
+    }
+}
+
+// Поворот тел для хвостов: у тела с центром орбиты — угол вокруг центра; в классических
+// сценариях (хвост без своей длины) — поворот направления скорости. Фигуры — по времени.
+void ThreeBodyMidiProcessor::trackTurns()
+{
+    const auto& sys = sim.system();
+    for (int i = 0; i < sys.count; ++i)
+    {
+        const auto& b = sys[i];
+        double x = 0, z = 0;
+        bool ok = false;
+        if (b.orbitAround != 0)
+        {
+            double m = 0, cx = 0, cz = 0;
+            for (int j = 0; j < sys.count; ++j)
+                if (j != i && (b.orbitAround & (1u << j))) { m += sys[j].mass; cx += sys[j].position.x * sys[j].mass; cz += sys[j].position.z * sys[j].mass; }
+            if (m > 0) { x = b.position.x - cx / m; z = b.position.z - cz / m; ok = true; }
+        }
+        else if (sys.trailTime <= 0 && ! b.pinned)
+        {
+            x = b.velocity.x; z = b.velocity.z; ok = true;
+        }
+        if (! ok || x * x + z * z < 1e-18) continue;
+        const double ang = std::atan2 (z, x);
+        const size_t u = (size_t) i;
+        if (turnHas[u])
+        {
+            double d = ang - turnLast[u];
+            while (d > juce::MathConstants<double>::pi) d -= juce::MathConstants<double>::twoPi;
+            while (d < -juce::MathConstants<double>::pi) d += juce::MathConstants<double>::twoPi;
+            turnSum[u] += std::abs (d);
+        }
+        turnLast[u] = ang;
+        turnHas[u] = true;
+    }
+}
+
+// Поле центра масс: вкл/выкл, лад, ноты, размер.
+void ThreeBodyMidiProcessor::applyCentre (const MidiSystemConfig& c)
+{
+    auto& sys = sim.system();
+    sys.centreOn = c.centreOn;
+    if (c.centre.hasScale) sys.centre.scale = c.centre.scale;
+    if (c.centre.hasField) sys.centre.fieldScale = c.centre.fieldScale;
+    if (c.centre.hasNotes) sys.centre.notes = c.centre.notes;
 }
 
 // ── аудио ────────────────────────────────────────────────────────────────────
@@ -227,11 +398,11 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.root = (int) pRoot->load();
     p.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
     // Всё, что должно стоять в одном положении, чтобы вообще работало, — зашито:
-    // свободное скольжение, один удар, ±48 (стандарт MPE), без CC.
+    // кольцо = нота, подтяжка бендом ±1 (RPN шлём сами), без CC.
     p.bandScale = 1.0;
     p.fieldRadius = 40.0;
     p.snap = 0.0;
-    p.glideSeconds = 0.02; // только убрать «лесенку» MIDI; темп движения задаёт Time speed
+    p.glideSeconds = 0.02; // только убрать «лесенку» бенда; темп движения задаёт Time speed
     p.bendRange = kBendRange;
     p.mode = outputMode();
     p.outside = tb::OutsideMode::VoidNote; // у тела Sp: Off — нота гаснет, иначе нота космоса
@@ -239,7 +410,6 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.velocity = 100;
     p.ccProximity = 0;
     p.ccSpeed = 0;
-    p.restrike = false;
     p.octave = true; // любая конструкция — в одной октаве от Root
     p.muteMask = muteMask.load (std::memory_order_relaxed);
     return p;
@@ -306,6 +476,7 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         built = true;
     }
 
+    applyOrbitKnobs (applied);
     const auto vp = readParams();
     const double stepsPerSample = (pRun->load() > 0.5f ? 1.0 : 0.0)
                                 * tb::SimConstants::stepsPerSecond * pTimeSpeed->load() / sampleRate;
@@ -320,6 +491,10 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         else stepAccumulator -= steps;
         for (int s = 0; s < steps; ++s)
             sim.step (tb::SimConstants::dt);
+        // переход орбит — по времени симуляции: на паузе стоит, на ×20 идёт так же по витку
+        if (steps > 0 && orbits.update (sim.system(), steps * tb::SimConstants::dt * sim.system().timeScale))
+            energy0 = sim.totalEnergy(); // энергию поменяли ручкой, а не ошибкой интегратора
+        if (steps > 0) trackTurns();
 
         // на паузе ноты держатся на тех высотах, где тела замерли
         events.clear();
@@ -361,9 +536,50 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
         b.isVoid = info.isVoid;
         b.pitch = info.pitch;
         b.channel = info.channel;
-        b.fieldRadius = (float) s.octaveField;
+        b.fieldRadius = (float) tb::octaveFieldRadius (s);
+        b.fieldInner = (float) tb::octaveInner (s);
+        if (s.role == tb::Role::Carrier && b.fieldRadius > 0)
+            b.rings = tb::makeRingLayout (s, (int) pRoot->load(), mp.defaultScale);
+        b.orbitAround = s.orbitAround;
+        b.hasTurns = turnHas[(size_t) i];
+        b.turns = turnSum[(size_t) i];
+        b.orbitRoot = s.orbitRoot;
+        b.orbitLoose = s.orbitLoose;
+        b.orbitE = b.orbitA = b.targetA = -1.0f;
+        b.orbitMoving = false;
+        b.orbitLimit = 0;
+        b.ringCarrier = -1;
+        if (orbits.controllable (i))
+        {
+            const auto o = tb::measureOrbit (sys, i);
+            if (o.valid)
+            {
+                b.orbitE = (float) o.e; b.orbitA = (float) o.a;
+                b.ocx = (float) o.centre.x; b.ocy = (float) o.centre.y; b.ocz = (float) o.centre.z;
+                b.onx = (float) o.normal.x; b.ony = (float) o.normal.y; b.onz = (float) o.normal.z;
+                b.opx = (float) o.periDir.x; b.opy = (float) o.periDir.y; b.opz = (float) o.periDir.z;
+            }
+            b.targetA = (float) orbits.targetA_ (i);
+            b.targetE = (float) orbits.targetE_ (i);
+            b.orbitMoving = orbits.transferring (i);
+            b.orbitLimit = orbits.limited (i);
+            double best = 0;
+            for (int j = 0; j < sys.count; ++j)
+                if ((s.orbitAround & (1u << j)) && sys[j].role == tb::Role::Carrier && tb::octaveFieldRadius (sys[j]) > 0
+                    && sys[j].mass > best) { best = sys[j].mass; b.ringCarrier = j; }
+        }
         b.noteCount = juce::jmin (info.noteCount, 4);
         for (int k = 0; k < b.noteCount; ++k) b.pitches[k] = info.pitches[k];
+    }
+    snapshot.centreOn = sys.centreOn;
+    if (sys.centreOn)
+    {
+        double m = 0; tb::Vec3 c;
+        for (int j = 0; j < sys.count; ++j) { m += sys[j].mass; c += sys[j].position * sys[j].mass; }
+        if (m > 0) c = c * (1.0 / m);
+        snapshot.centreX = (float) c.x; snapshot.centreY = (float) c.y; snapshot.centreZ = (float) c.z;
+        snapshot.centreRings = tb::makeRingLayout (sys.centre.notes, sys.centre.scale, tb::octaveFieldRadius (sys.centre), 0.0,
+                                                   (int) pRoot->load(), mp.defaultScale);
     }
     snapshot.simTime = sim.time();
     snapshot.energyDrift = lastDrift;
@@ -385,6 +601,33 @@ SceneFieldParams ThreeBodyMidiProcessor::getFieldParams() const
 
 // ── state ────────────────────────────────────────────────────────────────────
 
+void ThreeBodyMidiProcessor::saveNotes (juce::ValueTree& t, const tb::FieldNotes& n)
+{
+    t.setProperty ("root", n.root, nullptr);
+    t.setProperty ("octaves", n.octaves, nullptr);
+    t.setProperty ("shift", n.shift, nullptr);
+    t.setProperty ("inverted", n.inverted, nullptr);
+    t.setProperty ("customMask", (int) n.customMask, nullptr);
+    t.setProperty ("curve", juce::String (n.curve[0]) + "," + juce::String (n.curve[1]) + ","
+                               + juce::String (n.curve[2]) + "," + juce::String (n.curve[3]), nullptr);
+}
+
+void ThreeBodyMidiProcessor::loadNotes (const juce::ValueTree& t, MidiSystemConfig::BodyEdit& e)
+{
+    if (! t.hasProperty ("octaves")) return;
+    e.hasNotes = true;
+    auto& n = e.notes;
+    n.root = juce::jlimit (-1, 127, (int) t.getProperty ("root", -1));
+    n.octaves = juce::jlimit (1, 4, (int) t.getProperty ("octaves", 1));
+    n.shift = juce::jlimit (-2, 2, (int) t.getProperty ("shift", 0));
+    n.inverted = (bool) t.getProperty ("inverted", false);
+    n.customMask = (std::uint16_t) ((int) t.getProperty ("customMask", 0x0A95) & 0xfff);
+    juce::StringArray parts;
+    parts.addTokens (t.getProperty ("curve", "").toString(), ",", "");
+    if (parts.size() == 4)
+        for (int k = 0; k < 4; ++k) n.curve[k] = juce::jlimit (0.0f, 1.0f, parts[k].getFloatValue());
+}
+
 void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
@@ -396,7 +639,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid || e.mute))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid || e.hasField || e.hasOrbit || e.hasNotes || e.mute))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -405,8 +648,19 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasRole)  b.setProperty ("role", (int) e.role, nullptr);
         if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
         if (e.hasVoid)  b.setProperty ("spaceNote", e.voidNote, nullptr);
+        if (e.hasField) b.setProperty ("fieldScale", e.fieldScale, nullptr);
+        if (e.hasOrbit) { b.setProperty ("orbitShape", e.orbitShape, nullptr); b.setProperty ("orbitSize", e.orbitSize, nullptr); }
         if (e.mute)     b.setProperty ("mute", true, nullptr);
+        if (e.hasNotes) saveNotes (b, e.notes);
         sys.appendChild (b, nullptr);
+    }
+    {
+        juce::ValueTree c ("Centre");
+        c.setProperty ("on", config.centreOn, nullptr);
+        if (config.centre.hasScale) c.setProperty ("scale", config.centre.scale, nullptr);
+        if (config.centre.hasField) c.setProperty ("fieldScale", config.centre.fieldScale, nullptr);
+        if (config.centre.hasNotes) saveNotes (c, config.centre.notes);
+        sys.appendChild (c, nullptr);
     }
 
     state.removeChild (state.getChildWithName ("System"), nullptr);
@@ -435,8 +689,17 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         config.scenario = (tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, (int) sys.getProperty ("scenario", 0));
         config.randomize = (bool) sys.getProperty ("randomize", false);
         config.seed = (std::uint32_t) (juce::int64) sys.getProperty ("seed", 1);
+        if (const auto c = sys.getChildWithName ("Centre"); c.isValid())
+        {
+            config.centreOn = (bool) c.getProperty ("on", false);
+            if (c.hasProperty ("scale")) { config.centre.hasScale = true; config.centre.scale = c.getProperty ("scale"); }
+            if (c.hasProperty ("fieldScale"))
+            { config.centre.hasField = true; config.centre.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) c.getProperty ("fieldScale")); }
+            loadNotes (c, config.centre);
+        }
         for (const auto& b : sys)
         {
+            if (! b.hasType ("Body")) continue;
             const int i = b.getProperty ("index", -1);
             if (i < 0 || i >= tb::kMaxBodies) continue;
             auto& e = config.edits[(size_t) i];
@@ -446,6 +709,15 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
             e.mute = (bool) b.getProperty ("mute", false);
             if (b.hasProperty ("spaceNote")) { e.hasVoid = true; e.voidNote = juce::jlimit (-1, 127, (int) b.getProperty ("spaceNote")); }
+            if (b.hasProperty ("fieldScale"))
+            { e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) b.getProperty ("fieldScale")); }
+            loadNotes (b, e);
+            if (b.hasProperty ("orbitShape") && b.hasProperty ("orbitSize"))
+            {
+                e.hasOrbit = true;
+                e.orbitShape = juce::jlimit (-0.5, tb::kOrbitShapeMax, (double) b.getProperty ("orbitShape"));
+                e.orbitSize = juce::jlimit (tb::kOrbitSizeMin, tb::kOrbitSizeMax, (double) b.getProperty ("orbitSize"));
+            }
         }
     }
 

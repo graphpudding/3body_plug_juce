@@ -1,10 +1,11 @@
 // Тесты MIDI-голосов 3Body MIDI (ядро без JUCE).
 // Поток событий проигрывается «виртуальным синтом» по каналам: держит ноты,
-// бенд и RPN, — и по нему проверяется, что слышал бы синт.
+// бенд и RPN, — и по нему проверяется, что слышал бы синт. Кольцо = нота, бенд ±1.
 
 #include "../src/core/MidiVoices.h"
 #include "../src/core/Simulation.h"
 #include "../src/core/Scenarios.h"
+#include "../src/core/OrbitControl.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,7 @@ struct VirtualSynth
         int cc[128] {};
     };
     Channel ch[17];
-    int noteOns = 0, noteOffs = 0, badBends = 0, polyOnChannel = 0;
+    int noteOns = 0, noteOffs = 0, badBends = 0, polyOnChannel = 0, dupOns = 0;
     int mpeMembers = -1;
 
     void play (const MidiEventList& l)
@@ -44,6 +45,7 @@ struct VirtualSynth
                 case MidiEvent::NoteOn:
                     ++noteOns;
                     if (! c.held.empty()) ++polyOnChannel;
+                    if (std::find (c.held.begin(), c.held.end(), e.data1) != c.held.end()) ++dupOns;
                     c.held.push_back (e.data1);
                     break;
                 case MidiEvent::NoteOff:
@@ -88,6 +90,7 @@ static BodySystem twoBodies (double dist)
     std::strcpy (s[0].name, "Star");
     s[0].mass = 8;   // ∛8 = 2 → ширина ступени 1 при Band width 1
     s[0].role = Role::Carrier;
+    s[0].radius = 0; // кольца — от центра (зазор у края тела проверяет testRingGap)
     std::strcpy (s[1].name, "Probe");
     s[1].mass = 0.01;
     s[1].role = Role::Extractor;
@@ -130,57 +133,179 @@ static void testPitchMath()
     std::printf ("pitch math ok\n");
 }
 
-// Тело медленно уходит от носителя: высота синта = расчётная, без перезапусков при ±24.
-static void testGlideOut (int range, bool restrike, int& noteOnsOut, double& worstErr)
+// Носитель с полем-октавой радиуса R и тело на расстоянии d.
+static BodySystem octaveBodies (double d, double R = 10.0, int scale = 4)
+{
+    auto s = twoBodies (d);
+    s[0].octaveField = R;
+    s[0].scale = scale;
+    return s;
+}
+
+static MidiVoiceParams octaveParams()
+{
+    MidiVoiceParams p;
+    p.octave = true;
+    p.glideSeconds = 0.0;
+    p.bendRange = 1;
+    return p;
+}
+
+// Тело медленно уходит от носителя к краю: на каждом кольце — своя нота лада,
+// новая нота — только при смене кольца, подтяжка — не дальше ±1.
+static void testRingNotes()
+{
+    for (int scale : { 4, 1, 0 }) // Minor Pentatonic, Major, Chromatic
+    {
+        MidiVoices mv;
+        mv.reset();
+        const auto p = octaveParams();
+        VirtualSynth synth;
+        MidiEventList ev;
+        const double R = 10.0, w = octaveRingWidth (R, 0, scale);
+        std::vector<int> struck;
+        double worstBend = 0, worstPitch = 0;
+        const double dt = 32.0 / 48000.0;
+        for (int t = 0; t < 8000; ++t)
+        {
+            const double d = 0.02 * R + t * (0.97 * R / 8000.0);
+            auto sys = octaveBodies (d, R, scale);
+            ev.clear();
+            mv.update (sys, p, dt, ev);
+            const int before = synth.noteOns;
+            synth.play (ev);
+            if (synth.noteOns != before) struck.push_back (synth.ch[2].held.back());
+            CHECK (synth.ch[2].held.size() == 1, "scale %d: one note held (got %zu)", scale, synth.ch[2].held.size());
+            CHECK (synth.ch[2].range == 1, "RPN ±1 not sent (got %d)", synth.ch[2].range);
+            const double heard = synth.pitch (2);
+            const int note = synth.ch[2].held.front();
+            worstBend = std::max (worstBend, std::abs (heard - note));
+            const double cont = snappedPitch (std::min (d / w, scaleLength (scale) + 0.5), p.root, scale, 0);
+            worstPitch = std::max (worstPitch, std::abs (heard - std::clamp (cont, note - 1.0, note + 1.0)));
+            CHECK (std::abs (mv.info (1).pitch - note) < 1e-6, "label = struck note");
+        }
+        const int len = scaleLength (scale);
+        CHECK ((int) struck.size() == len + 1, "scale %d: %d rings → %zu note-ons", scale, len + 1, struck.size());
+        for (size_t k = 0; k < struck.size(); ++k)
+            CHECK (struck[k] == ringToMidi ((int) k, p.root, scale), "scale %d ring %zu: note %d, want %d",
+                   scale, k, struck[k], ringToMidi ((int) k, p.root, scale));
+        CHECK (struck.front() == p.root && struck.back() == p.root + 12, "scale %d: Root..Root+12", scale);
+        CHECK (worstBend <= 1.0 + 1e-3, "scale %d: bend %.3f beyond ±1", scale, worstBend);
+        CHECK (worstPitch < 0.02, "scale %d: heard pitch off by %.3f", scale, worstPitch);
+        std::printf ("rings %-16s note-ons %zu, worst bend %.3f st\n", scaleName (scale), struck.size(), worstBend);
+    }
+}
+
+// Тело ползает вдоль границы кольца: нота не дребезжит.
+static void testNoFlutter()
 {
     MidiVoices mv;
     mv.reset();
-    MidiVoiceParams p;
-    p.bendRange = range;
-    p.restrike = restrike;
-    p.snap = 0.5;
-    p.glideSeconds = 0.0;
+    const auto p = octaveParams();
     VirtualSynth synth;
     MidiEventList ev;
-    worstErr = 0;
-
-    const double dt = 32.0 / 48000.0;
+    const double R = 10.0, w = octaveRingWidth (R, 0, 4);
     for (int t = 0; t < 4000; ++t)
     {
-        auto sys = twoBodies (1.0 + t * 0.002); // 1 → 9: восемь колец
+        const double d = 2.0 * w + 0.12 * w * std::sin (t * 0.01); // граница колец 1|2 ± 12 %
+        auto sys = octaveBodies (d, R);
         ev.clear();
-        mv.update (sys, p, dt, ev);
+        mv.update (sys, p, 0.001, ev);
         synth.play (ev);
-        CHECK (synth.polyOnChannel == 0, "two notes on one channel");
-        const double want = mv.info (1).pitch;
-        const double heard = synth.pitch (2);
-        CHECK (synth.ch[2].range == range, "RPN range %d not sent (got %d)", range, synth.ch[2].range);
-        // без Restrike струна упирается в край диапазона
-        const double reach = std::clamp (want, (double) synth.ch[2].held.front() - range, (double) synth.ch[2].held.front() + range);
-        worstErr = std::max (worstErr, std::abs (heard - reach));
     }
-    CHECK (synth.badBends == 0, "bend out of 14-bit");
-    CHECK (mv.info (1).channel == 2, "channels mode: body 1 → ch 2");
-    noteOnsOut = synth.noteOns;
+    CHECK (synth.noteOns == 1, "flutter at a ring edge: %d note-ons", synth.noteOns);
+    // а заметный заход в соседнее кольцо — новая нота
+    auto sys = octaveBodies (1.5 * w, R); // середина кольца 1
+    ev.clear();
+    mv.update (sys, p, 0.001, ev);
+    synth.play (ev);
+    CHECK (synth.noteOns == 2, "crossing into the next ring strikes (%d)", synth.noteOns);
+    std::printf ("no flutter ok\n");
 }
 
-static void testChannels()
+// Пересечение полей: две ноты сразу (созвучие), каждая — по ладу своего носителя.
+// Одинаковые ноты двух голосов на одном канале не обрывают друг друга.
+static void testChord()
 {
-    int ons = 0; double err = 0;
-    testGlideOut (24, true, ons, err);
-    std::printf ("glide out ±24: note-ons %d, worst pitch error %.4f st\n", ons, err);
-    CHECK (ons == 1, "±24: one held note expected, got %d", ons);
-    CHECK (err < 0.05, "±24: heard pitch off by %.4f", err); // бенд шлётся раз в 2 мс — отставание < 5 центов
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        MidiVoices mv;
+        mv.reset();
+        auto p = octaveParams();
+        p.mode = (MidiOutMode) mode;
+        VirtualSynth synth;
+        MidiEventList ev;
 
-    testGlideOut (2, true, ons, err);
-    std::printf ("glide out ±2 restrike:  note-ons %d, worst pitch error %.4f st\n", ons, err);
-    CHECK (ons > 3, "±2: notes should restart when the pitch leaves the bend range");
-    CHECK (err < 0.05, "±2: heard pitch off by %.4f", err);
+        auto make = [] (double x)
+        {
+            BodySystem s;
+            s.count = 3;
+            s[0].mass = 8; s[0].role = Role::Carrier; s[0].scale = 1; s[0].octaveField = 10;  // Major
+            s[1].mass = 8; s[1].role = Role::Carrier; s[1].scale = 4; s[1].octaveField = 10;  // Minor Pent
+            s[1].position = { 12, 0, 0 };
+            s[0].radius = s[1].radius = 0;
+            s[2].mass = 0.01; s[2].role = Role::Extractor; s[2].position = { x, 0, 0 };
+            return s;
+        };
+        auto held = [&]
+        {
+            int h = 0;
+            for (int c = 1; c <= 16; ++c) h += (int) synth.ch[c].held.size();
+            return h;
+        };
 
-    testGlideOut (2, false, ons, err);
-    std::printf ("glide out ±2 one strike: note-ons %d, worst error vs clamped %.4f st\n", ons, err);
-    CHECK (ons == 1, "no restrike: one strike only (%d)", ons);
-    CHECK (err < 0.05, "no restrike: bend clamps at the range edge (%.4f)", err);
+        auto s = make (5.0); // 5 от первого, 7 от второго
+        mv.update (s, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (held() == 2, "mode %d: chord of two notes (got %d)", mode, held());
+        CHECK (mv.info (2).noteCount == 2, "label shows %d notes", mv.info (2).noteCount);
+        const int nA = ringToMidi ((int) (5.0 / octaveRingWidth (10, 0, 1)), p.root, 1);
+        const int nB = ringToMidi ((int) (7.0 / octaveRingWidth (10, 0, 4)), p.root, 4);
+        CHECK (std::abs (mv.info (2).pitches[0] - nA) < 1e-6 && std::abs (mv.info (2).pitches[1] - nB) < 1e-6,
+               "mode %d: chord %.0f+%.0f, want %d+%d", mode, mv.info (2).pitches[0], mv.info (2).pitches[1], nA, nB);
+        if (mode == 0)
+            CHECK (synth.ch[3].held.size() == 2, "channels: chord on the body's channel");
+
+        // ушли из второго поля — одна нота
+        s = make (1.0);
+        for (int k = 0; k < 3; ++k) { ev.clear(); mv.update (s, p, 0.01, ev); synth.play (ev); }
+        CHECK (held() == 1, "mode %d: one field → one note (got %d)", mode, held());
+        ev.clear();
+        mv.allNotesOff (ev);
+        synth.play (ev);
+        CHECK (held() == 0 && synth.noteOns == synth.noteOffs, "mode %d: stuck notes", mode);
+    }
+
+    // одна и та же нота от двух носителей на канале тела: один note on, и уход одного голоса её не гасит
+    {
+        MidiVoices mv;
+        mv.reset();
+        const auto p = octaveParams();
+        VirtualSynth synth;
+        MidiEventList ev;
+        auto make = [] (double z)
+        {
+            BodySystem s;
+            s.count = 3;
+            s[0].mass = 8; s[0].role = Role::Carrier; s[0].octaveField = 10; s[0].position = { -3, 0, 0 };
+            s[1].mass = 8; s[1].role = Role::Carrier; s[1].octaveField = 10; s[1].position = { 3, 0, 0 };
+            s[0].radius = s[1].radius = 0;
+            s[2].mass = 0.01; s[2].role = Role::Extractor; s[2].position = { z, 0, 0 };
+            return s;
+        };
+        auto s = make (0.0); // на равных расстояниях — одинаковая нота
+        mv.update (s, p, 0.01, ev);
+        synth.play (ev);
+        CHECK (synth.noteOns == 1 && synth.ch[3].held.size() == 1, "same note twice → one note on (%d)", synth.noteOns);
+        const int shared = synth.ch[3].held.front();
+        s = make (2.9); // вплотную ко второму: его нота сменилась, первый держит прежнюю
+        for (int k = 0; k < 3; ++k) { ev.clear(); mv.update (s, p, 0.01, ev); synth.play (ev); }
+        bool still = std::find (synth.ch[3].held.begin(), synth.ch[3].held.end(), shared) != synth.ch[3].held.end();
+        const int want = ringToMidi ((int) (5.9 / octaveRingWidth (10, 0, 4)), p.root, 4);
+        CHECK (still == (want == shared), "shared note cut by the other voice");
+        CHECK (synth.dupOns == 0, "duplicate note on");
+    }
+    std::printf ("chord ok\n");
 }
 
 // Выход из поля: Note off — тишина; Void note — нота пустоты. Ноты не залипают.
@@ -259,44 +384,6 @@ static void testOutside()
     std::printf ("outside field ok\n");
 }
 
-// Два носителя с разными ладами: переезд между ними — без новой ноты и без скачка.
-static void testCarrierSwitch()
-{
-    MidiVoices mv;
-    mv.reset();
-    MidiVoiceParams p;
-    p.bendRange = 48;
-    p.glideSeconds = 0.08;
-    VirtualSynth synth;
-    MidiEventList ev;
-
-    double prev = -1, worstJump = 0;
-    int switches = 0, lastCarrier = -1;
-    const double dt = 32.0 / 48000.0;
-    for (int t = 0; t < 6000; ++t)
-    {
-        BodySystem s;
-        s.count = 3;
-        s[0].mass = 8; s[0].role = Role::Carrier; s[0].scale = 1;           // Major
-        s[1].mass = 8; s[1].role = Role::Carrier; s[1].scale = 4;           // Minor Pentatonic
-        s[1].position = { 12, 0, 0 };
-        s[2].mass = 0.01; s[2].role = Role::Extractor;
-        s[2].position = { 2.0 + t * (8.0 / 6000.0), 0, 0.5 };               // от первого ко второму
-        ev.clear();
-        mv.update (s, p, dt, ev);
-        synth.play (ev);
-        const double heard = synth.pitch (3);
-        if (prev >= 0) worstJump = std::max (worstJump, std::abs (heard - prev));
-        prev = heard;
-        if (mv.info (2).carrier != lastCarrier) { ++switches; lastCarrier = mv.info (2).carrier; }
-    }
-    std::printf ("carrier switch: note-ons %d, carrier changes %d, worst step %.3f st/tick\n",
-                 synth.noteOns, switches, worstJump);
-    CHECK (switches == 2, "expected one switch between carriers (got %d changes)", switches);
-    CHECK (synth.noteOns == 1, "carrier switch must not restart the note (%d note-ons)", synth.noteOns);
-    CHECK (worstJump < 0.25, "pitch jumped %.3f st", worstJump);
-}
-
 // MPE: конфиг-сообщение, ноты на каналах 2…16, тело в двух полях — две ноты.
 static void testMpe()
 {
@@ -304,7 +391,6 @@ static void testMpe()
     mv.reset();
     MidiVoiceParams p;
     p.mode = MidiOutMode::Mpe;
-    p.bendRange = 48;
     VirtualSynth synth;
     MidiEventList ev;
 
@@ -322,7 +408,7 @@ static void testMpe()
     int chans = 0;
     for (int c = 2; c <= 16; ++c) chans += synth.ch[c].held.empty() ? 0 : 1;
     CHECK (chans == 2 && synth.polyOnChannel == 0, "two notes on two member channels (got %d)", chans);
-    CHECK (synth.ch[2].range == 48 || synth.ch[3].range == 48, "member bend range");
+    CHECK (synth.ch[2].range == 1 && synth.ch[3].range == 1, "member bend range ±1");
     CHECK (mv.info (2).noteCount == 2, "label: body in two fields shows %d notes", mv.info (2).noteCount);
 
     // смена режима гасит всё
@@ -330,7 +416,8 @@ static void testMpe()
     ev.clear();
     mv.update (s, p, 0.01, ev);
     synth.play (ev);
-    CHECK (synth.held() == 1 && ! synth.ch[3].held.empty(), "channels mode after MPE: one note on ch 3");
+    // посередине между одинаковыми носителями обе ноты совпадают — на канале тела одна
+    CHECK (synth.held() == 1 && synth.ch[3].held.size() == 1, "channels mode after MPE: note on ch 3");
     std::printf ("mpe ok\n");
 }
 
@@ -346,7 +433,6 @@ static void testScenarioSoak()
             mv.reset();
             MidiVoiceParams p;
             p.mode = (MidiOutMode) mode;
-            p.bendRange = 12;
             VirtualSynth synth;
             MidiEventList ev;
             int overflow = 0;
@@ -358,7 +444,7 @@ static void testScenarioSoak()
                 if (ev.count >= MidiEventList::kMax) ++overflow;
                 synth.play (ev);
             }
-            CHECK (synth.polyOnChannel == 0, "scenario %d mode %d: two notes on a channel", sc, mode);
+            CHECK (synth.dupOns == 0, "scenario %d mode %d: duplicate note on", sc, mode);
             CHECK (synth.badBends == 0 && overflow == 0, "scenario %d: bad bends / overflow", sc);
             ev.clear();
             mv.allNotesOff (ev);
@@ -382,7 +468,6 @@ static void testOctave()
         MidiVoiceParams p;
         p.octave = true;
         p.snap = 0;
-        p.bendRange = 48;
         p.mode = MidiOutMode::Mpe;
         MidiEventList ev;
         double lo = 1e9, hi = -1e9, sounding = 0, ticks = 0;
@@ -412,15 +497,265 @@ static void testOctave()
     std::printf ("octave ok\n");
 }
 
+// Пресеты 3Body MIDI: фигуры замыкаются за период (петля без скачка), музыкальные
+// системы устойчивы, извлекатели всё время в полях и проходят большую часть октавы.
+static void testPresets()
+{
+    for (int sc = kFirstFigure; sc < kNumScenarios; ++sc)
+    {
+        Simulation sim;
+        const auto start = buildScenario ((Scenario) sc);
+        sim.setSystem (start);
+        fitOctaveFields (sim.system());
+        const auto& sys = sim.system();
+        const bool figure = sc < kFirstMusic;
+        CHECK (sys.presetFields && sys.trailTime > 0, "%s: preset fields / trail", scenarioLabel ((Scenario) sc));
+
+        if (figure)
+        {
+            CHECK (sys.loopPeriod > 0 && sys.precise && sys.softening == 0, "%s: figure physics", scenarioLabel ((Scenario) sc));
+            // шаг до конца периода (петля выключена — меряем честно): система там же, откуда начала
+            const double period = sys.loopPeriod;
+            sim.disableLoop();
+            const double h = SimConstants::dt * sys.timeScale;
+            const int steps = (int) std::floor (period / h);
+            for (int t = 0; t < steps; ++t) sim.step (SimConstants::dt);
+            const double rest = period - steps * h; // до точного периода — тем же интегратором
+            Simulation tail;
+            tail.setSystem (sim.system());
+            tail.system().loopPeriod = 0;
+            tail.system().timeScale = 1;
+            if (rest > 0) tail.step (rest);
+            double worst = 0;
+            for (int i = 0; i < sys.count; ++i)
+                worst = std::max (worst, (tail.system()[i].position - start[i].position).length());
+            std::printf ("  %-20s closes within %.4f (period %.1f s at x1)\n", scenarioLabel ((Scenario) sc), worst,
+                         period / sys.timeScale / (SimConstants::dt * SimConstants::stepsPerSecond));
+            CHECK (worst < 0.05, "%s: figure does not close (%.4f)", scenarioLabel ((Scenario) sc), worst);
+        }
+
+        // 120 с на ×1: все извлекатели в полях, диапазон нот широкий
+        Simulation run;
+        run.setSystem (start);
+        fitOctaveFields (run.system());
+        MidiVoices mv;
+        mv.reset();
+        MidiVoiceParams p;
+        p.octave = true;
+        p.mode = MidiOutMode::Mpe;
+        p.outside = OutsideMode::NoteOff;
+        VirtualSynth synth;
+        MidiEventList ev;
+        double lo = 1e9, hi = -1e9, outside = 0, ticks = 0, starUsed[kMaxBodies] {};
+        const auto pinnedAt = start[0].position;
+        for (int t = 0; t < (int) (120 * SimConstants::stepsPerSecond); ++t)
+        {
+            run.step (SimConstants::dt);
+            ev.clear();
+            mv.update (run.system(), p, 1.0 / SimConstants::stepsPerSecond, ev);
+            synth.play (ev);
+            // каждая звезда играет: какой-то извлекатель бывает в её поле
+            for (int c = 0; c < run.system().count; ++c)
+                if (run.system()[c].role == Role::Carrier)
+                    for (int i = 0; i < run.system().count; ++i)
+                        if (run.system()[i].role == Role::Extractor
+                            && (run.system()[i].position - run.system()[c].position).length() < octaveFieldRadius (run.system()[c]))
+                        { ++starUsed[c]; break; }
+            for (int i = 0; i < run.system().count; ++i)
+            {
+                if (run.system()[i].role != Role::Extractor) continue;
+                ++ticks;
+                const auto& in = mv.info (i);
+                if (! in.sounding) { ++outside; continue; }
+                for (int k = 0; k < in.noteCount; ++k)
+                { lo = std::min (lo, (double) in.pitches[k]); hi = std::max (hi, (double) in.pitches[k]); }
+            }
+        }
+        const bool between = sc >= kFirstBetween, chaos = sc == (int) Scenario::BtwBinaryWanderer;
+        const double allowed = between ? 0.12 : 0.01; // между звёздами тело иногда выходит за все поля — тогда тишина
+        if (! chaos)
+            CHECK (outside / ticks < allowed, "%s: extractors outside fields %.1f%%", scenarioLabel ((Scenario) sc), 100 * outside / ticks);
+        if (between)
+        {
+            const double steps = 120 * SimConstants::stepsPerSecond;
+            for (int c = 0; c < run.system().count; ++c)
+                if (run.system()[c].role == Role::Carrier)
+                    CHECK (starUsed[c] / steps > 0.05, "%s: star %d never plays (%.1f%%)", scenarioLabel ((Scenario) sc), c, 100 * starUsed[c] / steps);
+            if (! chaos)
+                CHECK ((run.system()[0].position - pinnedAt).length() < 1e-12, "%s: pinned star moved", scenarioLabel ((Scenario) sc));
+        }
+        CHECK (hi - lo >= 7, "%s: narrow range %.0f..%.0f", scenarioLabel ((Scenario) sc), lo, hi);
+        CHECK (lo >= p.root && hi <= p.root + 12, "%s: out of the octave", scenarioLabel ((Scenario) sc));
+        ev.clear();
+        mv.allNotesOff (ev);
+        synth.play (ev);
+        CHECK (synth.held() == 0 && synth.noteOns == synth.noteOffs && synth.dupOns == 0,
+               "%s: notes unbalanced", scenarioLabel ((Scenario) sc));
+    }
+    std::printf ("presets ok\n");
+}
+
+
+// Ручки орбиты: ручки по умолчанию ничего не трогают; поворот — тело выходит на новую
+// орбиту (у эллипсов — по a и e), на краях шкалы никто не улетает.
+static void testOrbitKnobs()
+{
+    auto run = [] (Scenario sc, double shape, double size, double seconds, Simulation& sim, OrbitControl& oc, bool knobs)
+    {
+        sim.setSystem (buildScenario (sc));
+        fitOctaveFields (sim.system());
+        oc.reset (sim.system());
+        auto& sys = sim.system();
+        double maxR = 0, extent = 0;
+        for (int i = 0; i < sys.count; ++i)
+            extent = std::max (extent, sys[i].position.length() + octaveFieldRadius (sys[i]));
+        const int steps = (int) (seconds * SimConstants::stepsPerSecond);
+        for (int t = 0; t < steps; ++t)
+        {
+            if (knobs && t == 360)
+                for (int i = 0; i < sys.count; ++i)
+                    if (oc.controllable (i)) oc.setKnobs (sys, i, shape < 0 ? oc.nominalOrbit (i).e : shape, size);
+            sim.step (SimConstants::dt);
+            oc.update (sys, SimConstants::dt * sys.timeScale);
+            // никто не улетел: удаление от центра масс в долях охвата системы на старте
+            for (int i = 0; i < sys.count; ++i) maxR = std::max (maxR, sys[i].position.length() / extent);
+        }
+        return maxR;
+    };
+
+    // по умолчанию — ровно как без ручек
+    {
+        Simulation a, b; OrbitControl oa, ob;
+        run (Scenario::MusCanon, -1, 1.0, 20, a, oa, true);
+        run (Scenario::MusCanon, -1, 1.0, 20, b, ob, false);
+        double d = 0;
+        for (int i = 0; i < a.system().count; ++i) d = std::max (d, (a.system()[i].position - b.system()[i].position).length());
+        CHECK (d == 0, "default knobs must not touch the orbit (diff %.3g)", d);
+    }
+
+    // Комета: форма и размер выходят на цель (в пределах поля)
+    {
+        Simulation sim; OrbitControl oc;
+        run (Scenario::MusComet, 0.3, 0.7, 60, sim, oc, true);
+        const auto o = measureOrbit (sim.system(), 1);
+        const double a0 = oc.nominalOrbit (1).a;
+        CHECK (o.valid && std::abs (o.e - 0.3) < 0.05 && std::abs (o.a / (a0 * 0.7) - 1) < 0.05,
+               "comet → e 0.3, a %.1f: got e %.2f a %.2f", a0 * 0.7, o.e, o.a);
+        run (Scenario::MusComet, 0.0, 1.0, 60, sim, oc, true);
+        const auto c = measureOrbit (sim.system(), 1);
+        CHECK (c.valid && c.e < 0.06, "comet → circle: e %.2f", c.e);
+    }
+
+    // края шкалы: никто не улетает (дальше полей)
+    const Scenario list[] { Scenario::MusResonance21, Scenario::MusMoon, Scenario::MusTwoKeys, Scenario::MusChords,
+                            Scenario::MusBreathing, Scenario::MusEnsemble, Scenario::BtwTwoStar8, Scenario::BtwTriangle,
+                            Scenario::StarPlanets, Scenario::SolarSystem };
+    for (auto sc : list)
+        for (double shape : { 0.0, 0.9 })
+            for (double size : { 0.5, 2.0 })
+            {
+                Simulation sim; OrbitControl oc;
+                const double maxR = run (sc, shape, size, 90, sim, oc, true);
+                // ручкой можно увести тело до 4 охватов полей (поле растёт за ним) — но не дальше
+                CHECK (maxR < 4.5, "%s shape %.1f size %.1f: body flew to %.2f × the system's size",
+                       scenarioLabel (sc), shape, size, maxR);
+            }
+
+    // ручки — у каждого незакреплённого тела; у закреплённых звёзд — нет
+    for (auto sc : { Scenario::FigFigure8, Scenario::StarPlanets, Scenario::MusMoon, Scenario::BtwTwoStar8 })
+    {
+        const auto s = buildScenario (sc);
+        OrbitControl oc; oc.reset (s);
+        for (int i = 0; i < s.count; ++i)
+            CHECK ((oc.controllable (i) || s[i].orbitRoot) == ! s[i].pinned, "%s body %d: knobs %d pinned %d",
+                   scenarioLabel (sc), i, oc.controllable (i), s[i].pinned);
+    }
+    std::printf ("orbit knobs ok\n");
+}
+
+// Кольца начинаются от края тела: внутри зазора — Root, первое кольцо — сразу за зазором.
+static void testRingGap()
+{
+    auto p = octaveParams();
+    const double R = 10.0;
+    for (double r : { 1.0, 2.0 })
+    {
+        const double inner = octaveInner (R, r), w = octaveRingWidth (R, inner, 4);
+        CHECK (std::abs (inner - std::min (2 * r, 0.4 * R)) < 1e-9, "gap = 2 radii (≤ 40 %% of the field)");
+        for (double d : { 0.3 * inner, inner + 0.5 * w, inner + 1.5 * w, R - 0.3 * w })
+        {
+            MidiVoices mv; mv.reset();
+            MidiEventList ev;
+            auto s = octaveBodies (d, R);
+            s[0].radius = (float) r;
+            mv.update (s, p, 0.01, ev);
+            const int want = ringToMidi ((int) std::max (0.0, (d - inner) / w), p.root, 4);
+            CHECK (mv.info (1).sounding && std::abs (mv.info (1).pitches[0] - want) < 1e-6,
+                   "radius %.0f, d %.2f: note %.0f, want %d", r, d, mv.info (1).pitches[0], want);
+        }
+    }
+    std::printf ("ring gap ok\n");
+}
+
+// Раскладка колец: октавы, сдвиг, наоборот, свой лад, кривая Spacing.
+static void testRingLayout()
+{
+    FieldNotes n;
+    auto L = makeRingLayout (n, 1, 10.0, 2.0, 48, 4); // Major, 1 октава, кольца 2…10
+    CHECK (L.last == 7 && L.note[0] == 48 && L.note[7] == 60 && L.note[2] == 52, "major octave: %d rings %d..%d", L.last + 1, L.note[0], L.note[7]);
+    CHECK (std::abs (L.edge[0] - 2) < 1e-9 && std::abs (L.edge[8] - 10) < 1e-9 && std::abs (L.edge[1] - 3) < 1e-6, "equal rings 2..10");
+    CHECK (std::abs (L.ringAt (1.0)) < 1e-9 && std::abs (L.ringAt (2.5) - 0.5) < 1e-6 && std::abs (L.ringAt (9.5) - 7.5) < 1e-6, "ringAt");
+    n.octaves = 3; n.shift = -1; n.root = 50;
+    L = makeRingLayout (n, 4, 10.0, 0.0, 48, 4); // Minor Pent, 3 октавы от D, на октаву ниже
+    CHECK (L.last == 15 && L.note[0] == 38 && L.note[15] == 74, "3 octaves: %d..%d (%d rings)", L.note[0], L.note[15], L.last + 1);
+    n.inverted = true;
+    L = makeRingLayout (n, 4, 10.0, 0.0, 48, 4);
+    CHECK (L.note[0] == 74 && L.note[15] == 38, "inverted: high at the carrier");
+    FieldNotes c; c.customMask = (1u << 0) | (1u << 7); // C и G
+    L = makeRingLayout (c, kCustomScale, 10.0, 0.0, 48, 4);
+    CHECK (L.last == 2 && L.note[0] == 48 && L.note[1] == 55 && L.note[2] == 60, "custom C+G: %d %d %d", L.note[0], L.note[1], L.note[2]);
+    FieldNotes k; k.curve[0] = 0.9f; k.curve[1] = 0.0f; k.curve[2] = 1.0f; k.curve[3] = 0.1f; // узко у носителя, широко у края
+    L = makeRingLayout (k, 1, 10.0, 0.0, 48, 4);
+    const double w0 = L.edge[1] - L.edge[0], w7 = L.edge[8] - L.edge[7];
+    CHECK (w0 < w7 && w0 >= 0.97 * 0.15 * 10.0 / 8, "curve: inner ring %.2f < outer %.2f, not below 15 %%", w0, w7);
+    double sum = 0; for (int r = 0; r <= L.last; ++r) sum += L.edge[r + 1] - L.edge[r];
+    CHECK (std::abs (sum - 10.0) < 1e-6, "rings fill the field");
+    std::printf ("ring layout ok\n");
+}
+
+// Поле центра масс: включено — извлекатель играет и его ноту.
+static void testCentreField()
+{
+    auto p = octaveParams();
+    auto s = octaveBodies (5.0, 10.0);
+    s[0].radius = 0;
+    fitCentreField (s);
+    CHECK (s.centre.octaveField > 5.0, "centre field covers the system (%.1f)", s.centre.octaveField);
+    MidiVoices mv; mv.reset(); MidiEventList ev;
+    mv.update (s, p, 0.01, ev);
+    CHECK (mv.info (1).noteCount == 1, "centre off: one note");
+    s.centreOn = true;
+    MidiVoices mv2; mv2.reset(); ev.clear();
+    mv2.update (s, p, 0.01, ev);
+    CHECK (mv2.info (1).noteCount == 2, "centre on: two notes (got %d)", mv2.info (1).noteCount);
+    std::printf ("centre field ok\n");
+}
+
 int main()
 {
     testPitchMath();
-    testChannels();
+    testRingNotes();
+    testRingGap();
+    testRingLayout();
+    testCentreField();
+    testNoFlutter();
+    testChord();
     testOutside();
-    testCarrierSwitch();
     testMpe();
     testScenarioSoak();
     testOctave();
+    testPresets();
+    testOrbitKnobs();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

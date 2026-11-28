@@ -39,7 +39,8 @@ add_library(threebody_core STATIC
     src/core/ModuleChain.cpp
     src/core/ShiftModule.cpp
     src/core/BendModule.cpp
-    src/core/MidiVoices.cpp)
+    src/core/MidiVoices.cpp
+    src/core/OrbitControl.cpp)
 target_include_directories(threebody_core PUBLIC src/core)
 set_target_properties(threebody_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -50,9 +51,12 @@ add_executable(midi_tests tests/midi_tests.cpp)
 target_link_libraries(midi_tests PRIVATE threebody_core)
 
 # ── плагин ───────────────────────────────────────────────────────────────────
+# Производитель — Nexora Music: имя в DAW, bundle ID com.nexoramusic.*, код Nxmu.
+# Bundle ID / CLAP ID / коды — это то, по чему DAW узнаёт плагин: не менять после релиза.
 juce_add_plugin(ThreeBodyPad
-    COMPANY_NAME "ThreeBody"
-    PLUGIN_MANUFACTURER_CODE Tbdy
+    COMPANY_NAME "Nexora Music"
+    BUNDLE_ID com.nexoramusic.threebody.pad
+    PLUGIN_MANUFACTURER_CODE Nxmu
     PLUGIN_CODE Tb3p
     FORMATS VST3 Standalone
     PRODUCT_NAME "3Body Pad"
@@ -111,62 +115,73 @@ target_compile_definitions(processor_tests PRIVATE
     $<TARGET_PROPERTY:ThreeBodyPad,COMPILE_DEFINITIONS>)
 target_link_libraries(processor_tests PRIVATE ThreeBodyPad)
 
-# ── 3Body MIDI: тела ведут ноты pitch bend'ом; аудио не выдаёт ─────────────────
-juce_add_plugin(ThreeBodyMidi
-    COMPANY_NAME "ThreeBody"
-    PLUGIN_MANUFACTURER_CODE Tbdy
-    PLUGIN_CODE Tb3m
-    FORMATS VST3 Standalone
-    PRODUCT_NAME "3Body MIDI"
+# ── 3Body MIDI: кольца полей = ноты, подтяжка бендом ±1; аудио не выдаёт ──────
+# Две сборки с разными именами, чтобы в Bitwig были видны обе (одинаковое имя
+# Bitwig схлопывает и показывает только CLAP):
+#   ThreeBodyMidi     — «3Body MIDI», VST3: обычный MIDI (ноты + pitch bend)
+#   ThreeBodyMidiClap — «3Body MIDI CLAP», CLAP: подтяжка — note expression Tuning
+function(threebody_midi_target TARGET NAME CODE BUNDLE)
+  juce_add_plugin(${TARGET}
+      COMPANY_NAME "Nexora Music"
+      BUNDLE_ID ${BUNDLE}
+      PLUGIN_MANUFACTURER_CODE Nxmu
+      PLUGIN_CODE ${CODE}
+      FORMATS ${ARGN}
+      PRODUCT_NAME "${NAME}"
 
-    IS_SYNTH TRUE
-    IS_MIDI_EFFECT FALSE
-    NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT TRUE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    VST3_CATEGORIES Instrument Generator
+      IS_SYNTH TRUE
+      IS_MIDI_EFFECT FALSE
+      NEEDS_MIDI_INPUT TRUE
+      NEEDS_MIDI_OUTPUT TRUE
+      EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+      VST3_CATEGORIES Instrument Generator
 
-    COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
+      COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
 
-juce_generate_juce_header(ThreeBodyMidi)
+  juce_generate_juce_header(${TARGET})
+
+  target_sources(${TARGET}
+      PRIVATE
+          src/midi/MidiProcessor.cpp
+          src/midi/MidiEditor.cpp
+          src/midi/MidiPanel.cpp
+          src/ui/SceneView.cpp)
+
+  target_include_directories(${TARGET} PRIVATE src)
+
+  if(THREEBODY_DEV_HOOKS)
+    set_source_files_properties(src/midi/MidiEditor.cpp
+        PROPERTIES COMPILE_DEFINITIONS THREEBODY_DEV_HOOKS=1)
+  endif()
+
+  target_compile_definitions(${TARGET}
+      PUBLIC
+          JUCE_WEB_BROWSER=0
+          JUCE_USE_CURL=0
+          JUCE_VST3_CAN_REPLACE_VST2=0
+          JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+  target_link_libraries(${TARGET}
+      PRIVATE
+          threebody_core
+          juce::juce_audio_utils
+          juce::juce_opengl
+      PUBLIC
+          juce::juce_recommended_config_flags
+          juce::juce_recommended_warning_flags)
+endfunction()
+
+threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
 
 if(THREEBODY_CLAP)
-  clap_juce_extensions_plugin(TARGET ThreeBodyMidi
-      CLAP_ID "com.threebody.midi"
+  # Standalone — только как носитель общего кода для CLAP; ставится один .clap
+  threebody_midi_target(ThreeBodyMidiClap "3Body MIDI CLAP" Tb3c com.nexoramusic.threebody.midi-clap Standalone)
+  clap_juce_extensions_plugin(TARGET ThreeBodyMidiClap
+      CLAP_ID "com.nexoramusic.threebody.midi-clap"
       CLAP_FEATURES instrument note-effect)
-  target_link_libraries(ThreeBodyMidi PRIVATE clap_juce_extensions)
-  target_compile_definitions(ThreeBodyMidi PUBLIC THREEBODY_CLAP=1)
+  target_link_libraries(ThreeBodyMidiClap PRIVATE clap_juce_extensions)
+  target_compile_definitions(ThreeBodyMidiClap PUBLIC THREEBODY_CLAP=1)
 endif()
-
-target_sources(ThreeBodyMidi
-    PRIVATE
-        src/midi/MidiProcessor.cpp
-        src/midi/MidiEditor.cpp
-        src/midi/MidiPanel.cpp
-        src/ui/SceneView.cpp)
-
-target_include_directories(ThreeBodyMidi PRIVATE src)
-
-if(THREEBODY_DEV_HOOKS)
-  set_source_files_properties(src/midi/MidiEditor.cpp
-      PROPERTIES COMPILE_DEFINITIONS THREEBODY_DEV_HOOKS=1)
-endif()
-
-target_compile_definitions(ThreeBodyMidi
-    PUBLIC
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
-
-target_link_libraries(ThreeBodyMidi
-    PRIVATE
-        threebody_core
-        juce::juce_audio_utils
-        juce::juce_opengl
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_warning_flags)
 
 add_executable(midi_processor_tests tests/midi_processor_tests.cpp)
 target_include_directories(midi_processor_tests PRIVATE src

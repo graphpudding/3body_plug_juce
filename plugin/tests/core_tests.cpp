@@ -36,7 +36,7 @@ static int dump()
     std::uint32_t seed = 1;
     std::printf ("[");
     bool first = true;
-    for (int sc = 0; sc < kNumScenarios; ++sc)
+    for (int sc = 0; sc < kNumPadScenarios; ++sc)
         for (int r = 0; r < 2; ++r)
         {
             const bool randomize = r == 1;

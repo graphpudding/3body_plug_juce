@@ -1,7 +1,8 @@
 #pragma once
 
-// 3Body MIDI: тела летают, каждый извлекатель держит одну ноту и плавно ведёт
-// её pitch bend'ом. Аудио не выдаёт (выход тихий), только MIDI.
+// 3Body MIDI: тела летают, кольца полей носителей — ноты. Извлекатель жмёт ноту
+// кольца, в котором он сейчас, и подтягивает её бендом ±1; в пересечении полей —
+// созвучие. Аудио не выдаёт (выход тихий), только MIDI.
 
 #include <JuceHeader.h>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include "core/Scenarios.h"
 #include "core/Simulation.h"
 #include "core/MidiVoices.h"
+#include "core/OrbitControl.h"
 #include "ui/SceneSource.h"
 
 #if THREEBODY_CLAP
@@ -27,6 +29,9 @@ struct MidiSystemConfig
         bool hasRole = false;  tb::Role role = tb::Role::Carrier;
         bool hasScale = false; int scale = tb::kDefaultScale;
         bool hasVoid = false;  int voidNote = -1;   // −1 — общая нота космоса
+        bool hasField = false; double fieldScale = 1; // носитель: размер поля × авто
+        bool hasOrbit = false; double orbitShape = 0, orbitSize = 1; // ручки орбиты: e и × полуоси
+        bool hasNotes = false; tb::FieldNotes notes;     // носитель: тоника, октавы, сдвиг, направление, свой лад, кривая колец
         bool mute = false;                          // тело летает, но нот не шлёт
     };
 
@@ -35,6 +40,8 @@ struct MidiSystemConfig
     std::uint32_t seed = 1;
     std::uint32_t rebuildId = 0;     // растёт на каждый Reset — аудио пересобирает систему
     std::array<BodyEdit, tb::kMaxBodies> edits {};
+    bool centreOn = false;           // поле центра масс
+    BodyEdit centre;                 // его лад / ноты / размер
 };
 
 class ThreeBodyMidiProcessor : public juce::AudioProcessor,
@@ -46,7 +53,7 @@ class ThreeBodyMidiProcessor : public juce::AudioProcessor,
 {
 public:
 #if THREEBODY_CLAP
-    // CLAP: ноты с note expression «Tuning» вместо pitch bend — без диапазона бенда.
+    // CLAP: подтяжка — note expression «Tuning» вместо pitch bend, без диапазона бенда.
     bool supportsOutboundEvents() override { return true; }
     bool supportsNoteDialectClap (bool) override { return true; }
     bool prefersNoteDialectClap (bool isInput) override { return ! isInput; }
@@ -54,7 +61,7 @@ public:
     { clapNotes.translate (out, midi, offset, kBendRange); }
 #endif
 
-    static constexpr int kBendRange = 48; // ±48 — стандарт MPE; синт должен стоять так же
+    static constexpr int kBendRange = 1; // ±1: подтяжка внутри кольца; плагин сам шлёт синту RPN 0
 
     ThreeBodyMidiProcessor();
     ~ThreeBodyMidiProcessor() override = default;
@@ -98,6 +105,25 @@ public:
     void setBodyScale (int i, int scale);
     void setBodyVoidNote (int i, int note);  // −1 — общая
     void setBodyMute (int i, bool mute);
+    void setBodyFieldScale (int i, double scale);   // носитель: размер поля × авто-размер
+
+    static constexpr double kFieldScaleMin = 0.25, kFieldScaleMax = 4.0;
+
+    // Поле центра масс — «тело» с номером kCentre для setBodyScale / setBodyNotes / setBodyFieldScale.
+    static constexpr int kCentre = tb::kMaxBodies;
+    void setBodyNotes (int i, const tb::FieldNotes& n);
+    void setCentreOn (bool on);
+    bool centreOn() const { return config.centreOn; }
+
+    // Ручки орбиты тела: shape — эксцентриситет, size — × номинальной полуоси.
+    void setBodyOrbit (int i, double shape, double size);
+    // Номинальная орбита тела (как задал сценарий); valid = false — у тела ручек нет.
+    tb::OrbitShape nominalOrbit (int i) const;
+    bool hasOrbitKnobs() const;
+
+    // Выделенное тело (вид "selected"; −1 — самое тяжёлое): им управляет блок слева.
+    int selectedBody();
+    void selectBody (int i);
 
     // ── SceneSource ──
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
@@ -105,6 +131,9 @@ public:
     const tb::BodySystem& getBaseSystem() const override { return baseSystem; }
     SceneFieldParams getFieldParams() const override;
     bool showNoteLabels() const override { return true; }
+    // хвост — часть витка, по времени симуляции: у пресета — свой, у классических — 20 единиц
+    double trailSimTime() const override { return baseSystem.trailTime > 0 ? baseSystem.trailTime : 20.0; }
+    bool cameraControls() const override { return true; }
 
     tb::MidiOutMode outputMode() const { return (tb::MidiOutMode) juce::jlimit (0, 1, (int) pOutMode->load()); }
 
@@ -116,6 +145,10 @@ private:
     tb::MidiVoiceParams readParams() const;
     void flush (juce::MidiBuffer& midi, int sampleOffset);
     void publishSnapshot (int numSamples);
+    void applyOrbitKnobs (const MidiSystemConfig& c);
+    void applyCentre (const MidiSystemConfig& c);
+    static void saveNotes (juce::ValueTree& t, const tb::FieldNotes& n);
+    static void loadNotes (const juce::ValueTree& t, MidiSystemConfig::BodyEdit& e);
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -137,6 +170,13 @@ private:
     // ── аудиопоток ──
     tb::Simulation sim;
     tb::MidiVoices voices;
+    tb::OrbitControl orbits;
+    // поворот каждого тела для длины хвоста — считается в аудиопотоке каждый control-тик,
+    // чтобы на ×20 быстрый пролёт перицентра не терялся между кадрами UI
+    std::array<double, tb::kMaxBodies> turnSum {};
+    std::array<double, tb::kMaxBodies> turnLast {};
+    std::array<bool, tb::kMaxBodies> turnHas {};
+    void trackTurns();
     tb::MidiEventList events;
     MidiSystemConfig applied;
     std::uint32_t appliedVersion = 0;

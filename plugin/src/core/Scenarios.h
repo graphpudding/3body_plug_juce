@@ -16,10 +16,54 @@ enum class Scenario : int
     StarPlanets,
     SolarSystem,
     Swarm,
+
+    // ── 3Body MIDI: фигуры 3 тел (равные массы, точная гравитация, петля по периоду) ──
+    FigFigure8,
+    FigLagrange,
+    FigEuler,
+    FigButterfly1,
+    FigButterfly2,
+    FigButterfly3,
+    FigMoth1,
+    FigMoth2,
+    FigMoth3,
+    FigBumblebee,
+    FigDragonfly,
+    FigGoggles,
+    FigYinYang1,
+    FigYinYang2,
+    FigYarn,
+
+    // ── 3Body MIDI: музыкальные системы (вытянутые орбиты под ноты) ──
+    MusComet,
+    MusResonance21,
+    MusResonance32,
+    MusCanon,
+    MusMoon,
+    MusTwoKeys,
+    MusChords,
+    MusPendulum,
+    MusBreathing,
+    MusEnsemble,
+
+    // ── 3Body MIDI: тело между звёздами (звёзды закреплены — тело вечно петляет между ними) ──
+    BtwTwoStar8,
+    BtwWeave,
+    BtwSwing,
+    BtwTriangle,
+    BtwLine,
+    BtwThreeKeys,
+    BtwTwoBodies,
+    BtwBinaryWanderer,
+
     NumScenarios
 };
 
 constexpr int kNumScenarios = (int) Scenario::NumScenarios;
+constexpr int kNumPadScenarios = (int) Scenario::Swarm + 1; // 3Body Pad видит только классические
+constexpr int kFirstFigure = (int) Scenario::FigFigure8;
+constexpr int kFirstMusic = (int) Scenario::MusComet;
+constexpr int kFirstBetween = (int) Scenario::BtwTwoStar8;
 
 const char* scenarioLabel (Scenario s);
 

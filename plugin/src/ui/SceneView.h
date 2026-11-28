@@ -44,6 +44,7 @@ private:
     bool projectSegment (V3 a, V3 b, juce::Point<float>& pa, juce::Point<float>& pb) const;
     void drawGrid (const raster::Canvas&);
     void drawFieldEdges (const raster::Canvas&);
+    void drawOrbits (const raster::Canvas&);
     void drawTrails (juce::Graphics&, float widthScale, float alphaScale);
     void drawBodies (juce::Graphics&, bool glowOnly);
     void drawBloom();
@@ -60,7 +61,24 @@ private:
     std::vector<std::vector<V3>> trails;
     std::vector<int> trailHead;
     std::vector<int> trailSize;
+    std::vector<std::vector<double>> trailTimes; // время симуляции каждой точки (режим по времени)
+    std::vector<std::vector<double>> trailTurns; // накопленный поворот тела (рад) в каждой точке — от процессора
     int trailLength = 260;
+    double lastTrailTime = -1e300;              // время симуляции последней точки хвоста (режим по времени)
+    static constexpr int kTimedTrailPoints = 900;  // точек на trailSimTime
+    static constexpr int kTimedTrailBuffer = 3600; // буфер — 4 × trailSimTime (хвост по оборотам бывает длиннее)
+    double trailScale = 1.0;                    // длина хвоста × (ползунок Trail)
+
+    // камера следит за телом: −2 — центр, −1 — самое тяжёлое, ≥ 0 — номер тела
+    int follow = -2;
+    int followIndex() const;
+    V3 camTarget;
+    juce::Point<float> downMouse;
+    // призрак орбиты: показывается, пока идёт переход, и ещё пару секунд после поворота ручки
+    double orbitShowUntil[tb::kMaxBodies] {};
+    float lastTargetA[tb::kMaxBodies] {}, lastTargetE[tb::kMaxBodies] {};
+    float bodyRadius (int i) const;
+    int selectedIndex() const;  // 3Body MIDI: выделенное тело (вид "selected", −1 — самое тяжёлое)
     bool showTrails = true, showGrid = true, topView = false;
 
     // камера

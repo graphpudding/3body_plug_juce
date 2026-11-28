@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace tb {
 
@@ -28,6 +29,21 @@ double snappedPitch (double ringCoord, int root, int scaleIdx, double snap)
     return a + s * (b - a);
 }
 
+double snappedPitch (double ringCoord, const RingLayout& rings, double snap)
+{
+    const double u = std::min (ringCoord, rings.last + 0.5) - 0.5;
+    if (u <= 0)
+        return rings.noteAt (0);
+    const int j = (int) std::floor (u);
+    const double g = u - j;
+    snap = std::clamp (snap, 0.0, 1.0);
+    const double width = 1.0 - 0.92 * snap;
+    double s = std::clamp ((g - 0.5) / width + 0.5, 0.0, 1.0);
+    s += snap * (s * s * (3.0 - 2.0 * s) - s);
+    const int a = rings.noteAt (j), b = rings.noteAt (j + 1);
+    return a + s * (b - a);
+}
+
 int bendValue (double semitones, int range)
 {
     const double r = std::max (1, range);
@@ -40,22 +56,28 @@ void MidiVoices::reset()
     for (auto& i : infos) i = {};
     for (auto& s : speedPeak) s = 0;
     for (auto& c : channelRange) c = 0;
+    for (auto& c : channelBend) c = 0;
     for (auto& c : channelReleasedAt) c = 0;
+    std::memset (noteRefs, 0, sizeof (noteRefs));
     clock = 0;
     configured = false;
 }
 
 void MidiVoices::allNotesOff (MidiEventList& out)
 {
-    for (auto& v : voices)
+    for (int ch = 1; ch <= 16; ++ch)
     {
-        if (! v.used) continue;
-        if (v.note >= 0)
-            out.push (MidiEvent::NoteOff, v.channel, v.note, 0);
-        out.push (MidiEvent::PitchBend, v.channel, 8192);
-        channelReleasedAt[v.channel] = clock;
-        v = {};
+        for (int n = 0; n < 128; ++n)
+            if (noteRefs[ch][n] > 0)
+                out.push (MidiEvent::NoteOff, ch, n, 0);
+        if (channelBend[ch] != 0 && channelBend[ch] != 8192)
+            out.push (MidiEvent::PitchBend, ch, 8192);
+        channelBend[ch] = 8192;
     }
+    for (auto& v : voices)
+        if (v.used) channelReleasedAt[v.channel] = clock;
+    for (auto& v : voices) v = {};
+    std::memset (noteRefs, 0, sizeof (noteRefs));
     for (auto& i : infos) i = {};
 }
 
@@ -79,78 +101,84 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
         const Body& b = sys[i];
         if (b.role != Role::Extractor || (p.muteMask >> i) & 1u) continue;
         const double speed = b.velocity.length();
+        const int first = n;
+        int best = -1;
 
-        int nearest = -1;
-        Target best;
-        double bestWeight = -1, wSum = 0, wPitch = 0, wProx = 0;
-        int inFields = 0;
-
-        for (int c = 0; c < sys.count; ++c)
+        for (int c = 0; c < sys.count && n < kMaxVoices; ++c)
         {
             const Body& carrier = sys[c];
             if (c == i || carrier.role != Role::Carrier) continue;
             const int scale = resolveScale (carrier, mp);
             const double d = (b.position - carrier.position).length();
-            const bool octave = p.octave && carrier.octaveField > 0;
-            const double eff = octave ? carrier.octaveField
-                                      : effectiveFieldRadius (carrier.mass, p.bandScale, field, p.root, scale);
+            const double octR = octaveFieldRadius (carrier);
+            const bool octave = p.octave && octR > 0;
+            const double eff = octave ? octR : effectiveFieldRadius (carrier.mass, p.bandScale, field, p.root, scale);
             if (d > eff) continue;
 
             Target t;
+            t.key = voiceKey (i, c);
             t.body = i;
             t.carrier = c;
+            t.root = p.root;
+            t.scale = scale;
             if (octave)
             {
-                // N ступеней лада + октава: центр кольца 0 — Root у носителя, кольцо N — Root+12 у края
-                const int len = scaleLength (scale);
-                t.pitch = snappedPitch (std::min (d / eff * (len + 1), len + 0.5), p.root, scale, p.snap);
+                t.layout = c;
+                t.ring = layouts[c].ringAt (d);
+                t.lastRing = layouts[c].last;
             }
             else
-                t.pitch = snappedPitch (d / bandWidth (carrier.mass, p.bandScale), p.root, scale, p.snap);
+            {
+                t.ring = d / bandWidth (carrier.mass, p.bandScale);
+                t.lastRing = maxRingIndex (p.root, scale);
+            }
             t.proximity = eff > 0 ? 1.0 - d / eff : 0.0;
             t.speed = speed;
-            ++inFields;
-
-            if (p.mode == MidiOutMode::Mpe)
-            {
-                t.key = voiceKey (i, c);
-                if (n < kMaxVoices) out[n++] = t;
-            }
-            else
-            {
-                // смешивание носителей: вес резко растёт к ближнему ((1/d)^6), у края поля плавно
-                // гаснет — на стыке полей высота перетягивается от одного носителя к другому
-                const double w = std::pow (1.0 / std::max (d, 1e-3), 6.0) * std::min (1.0, t.proximity / 0.15);
-                wSum += w;
-                wPitch += w * t.pitch;
-                wProx += w * t.proximity;
-                if (w > bestWeight) { bestWeight = w; best = t; nearest = c; }
-            }
+            if (best < 0 || t.proximity > out[best].proximity) best = n;
+            out[n++] = t;
         }
 
-        if (p.mode == MidiOutMode::Channels && nearest >= 0)
+        // поле центра масс: самое большое — тело играет и его ноту
+        if (p.octave && sys.centreOn && n < kMaxVoices && layouts[kCentreLayout].valid())
         {
-            best.key = (std::uint32_t) i;
-            if (wSum > 0)
+            const auto& L = layouts[kCentreLayout];
+            const double d = (b.position - centrePos).length();
+            if (d <= L.edge[L.last + 1])
             {
-                best.pitch = wPitch / wSum;
-                best.proximity = wProx / wSum;
+                Target t;
+                t.key = voiceKey (i, kCentreSource);
+                t.body = i;
+                t.layout = kCentreLayout;
+                t.ring = L.ringAt (d);
+                t.lastRing = L.last;
+                t.proximity = 0.5 * (1.0 - d / L.edge[L.last + 1]); // ведёт канал только без носителей
+                t.speed = speed;
+                if (best < 0 || t.proximity > out[best].proximity) best = n;
+                out[n++] = t;
             }
-            out[n++] = best;
         }
-        else if (inFields == 0 && p.outside == OutsideMode::VoidNote
+
+        if (best >= 0)
+            out[best].primary = true;
+        else if (n == first && p.outside == OutsideMode::VoidNote
                  && (b.voidNote >= 0 || p.voidNote >= 0)) // ни своей, ни общей ноты — гаснет
         {
             Target t;
-            t.key = p.mode == MidiOutMode::Mpe ? voiceKey (i, kVoidSource) : (std::uint32_t) i;
+            t.key = voiceKey (i, kVoidSource);
             t.body = i;
             t.pitch = b.voidNote >= 0 ? b.voidNote : p.voidNote;
             t.speed = speed;
             t.isVoid = true;
+            t.primary = true;
             out[n++] = t;
         }
     }
     return n;
+}
+
+int MidiVoices::noteOf (const Target& t, int ring) const
+{
+    return t.layout >= 0 ? layouts[t.layout].noteAt (ring) : ringToMidi (ring, t.root, t.scale);
 }
 
 MidiVoices::Voice* MidiVoices::findVoice (std::uint32_t key)
@@ -198,37 +226,53 @@ void MidiVoices::ensureConfig (const MidiVoiceParams& p, MidiEventList& out)
         {
             sendRpn (v.channel, 0, p.bendRange, out);
             channelRange[v.channel] = p.bendRange;
-            v.lastBend = -1;
+            channelBend[v.channel] = 0;
         }
 }
 
-void MidiVoices::sendBend (Voice& v, const MidiVoiceParams& p, MidiEventList& out)
+void MidiVoices::sendChannelBend (int channel, int value, MidiEventList& out)
 {
-    const int b = bendValue (v.pitch - v.note, p.bendRange);
-    if (b != v.lastBend)
+    if (channelBend[channel] != value)
     {
-        out.push (MidiEvent::PitchBend, v.channel, b);
-        v.lastBend = b;
+        out.push (MidiEvent::PitchBend, channel, value);
+        channelBend[channel] = value;
     }
 }
 
-void MidiVoices::startNote (Voice& v, const MidiVoiceParams& p, MidiEventList& out)
+// Бенд внутри кольца: непрерывная высота минус нажатая нота, не дальше ±bendRange.
+void MidiVoices::sendBend (const Voice& v, const MidiVoiceParams& p, MidiEventList& out)
+{
+    // Channels: ноты созвучия на одном канале — бенд ведёт ближний носитель; MPE — у каждой свой
+    if (v.note < 0 || (! v.primary && p.mode != MidiOutMode::Mpe)) return;
+    const double r = std::max (1, p.bendRange);
+    const double semis = v.isVoid ? 0.0 : std::clamp (v.pitch - v.note, -r, r);
+    sendChannelBend (v.channel, bendValue (semis, p.bendRange), out);
+}
+
+void MidiVoices::startNote (Voice& v, int note, const MidiVoiceParams& p, MidiEventList& out)
 {
     if (channelRange[v.channel] != p.bendRange)
     {
         sendRpn (v.channel, 0, p.bendRange, out); // синт, понимающий RPN 0, сам выставит диапазон
         channelRange[v.channel] = p.bendRange;
+        channelBend[v.channel] = 0;
     }
-    v.note = std::clamp ((int) std::lround (v.pitch), 0, 127);
-    v.lastBend = -1;
+    v.note = std::clamp (note, 0, 127);
     sendBend (v, p, out); // бенд — до ноты, чтобы она сразу зазвучала на нужной высоте
-    out.push (MidiEvent::NoteOn, v.channel, v.note, std::clamp (p.velocity, 1, 127));
+    auto& refs = noteRefs[v.channel][v.note];
+    if (refs == 0)
+        out.push (MidiEvent::NoteOn, v.channel, v.note, std::clamp (p.velocity, 1, 127));
+    if (refs < 255) ++refs;
 }
 
 void MidiVoices::stopNote (Voice& v, MidiEventList& out)
 {
     if (v.note >= 0)
-        out.push (MidiEvent::NoteOff, v.channel, v.note, 0);
+    {
+        auto& refs = noteRefs[v.channel][v.note];
+        if (refs > 0 && --refs == 0)
+            out.push (MidiEvent::NoteOff, v.channel, v.note, 0);
+    }
     v.note = -1;
 }
 
@@ -248,6 +292,22 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
     for (int i = 0; i < sys.count; ++i)
         speedPeak[i] = std::max (sys[i].velocity.length(), speedPeak[i] * peakDecay);
 
+    // раскладки полей на этот тик (носители и центр масс)
+    if (p.octave)
+    {
+        for (int c = 0; c < sys.count; ++c)
+            if (sys[c].role == Role::Carrier && octaveFieldRadius (sys[c]) > 0)
+                layouts[c] = makeRingLayout (sys[c], p.root, p.defaultScale);
+        if (sys.centreOn)
+        {
+            double m = 0; Vec3 c;
+            for (int j = 0; j < sys.count; ++j) { m += sys[j].mass; c += sys[j].position * sys[j].mass; }
+            centrePos = m > 0 ? c * (1.0 / m) : Vec3 {};
+            const double r = octaveFieldRadius (sys.centre);
+            layouts[kCentreLayout] = makeRingLayout (sys.centre.notes, sys.centre.scale, r, 0.0, p.root, p.defaultScale);
+        }
+    }
+
     Target targets[kMaxVoices];
     const int n = collectTargets (sys, p, targets);
 
@@ -255,11 +315,31 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
 
     const double glideCoef = p.glideSeconds > 1e-4 ? 1.0 - std::exp (-dt / p.glideSeconds) : 1.0;
 
+    // ушедшие голоса — сначала, чтобы новые ноты на том же канале встали уже после note off
+    for (auto& v : voices)
+        if (v.used)
+        {
+            bool alive = false;
+            for (int k = 0; k < n && ! alive; ++k) alive = targets[k].key == v.key;
+            if (! alive)
+            {
+                stopNote (v, out);
+                channelReleasedAt[v.channel] = clock;
+                v = {};
+            }
+        }
+
     for (int k = 0; k < n; ++k)
     {
         const Target& t = targets[k];
         Voice* v = findVoice (t.key);
         bool fresh = false;
+
+        // кольцо — с гистерезисом: смена ноты, только когда тело заметно зашло в соседнее кольцо
+        auto ringOf = [&] (double x) { return std::clamp ((int) std::floor (x), 0, t.lastRing); };
+        const double contPitch = t.isVoid ? t.pitch
+                               : t.layout >= 0 ? snappedPitch (t.ring, layouts[t.layout], p.snap)
+                               : snappedPitch (std::min (t.ring, t.lastRing + 0.5), t.root, t.scale, p.snap);
 
         if (v == nullptr)
         {
@@ -272,18 +352,19 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             v->used = true;
             v->key = t.key;
             v->channel = ch;
-            v->pitch = t.pitch;
+            v->pitch = contPitch;
             fresh = true;
         }
         else
         {
-            v->pitch += (t.pitch - v->pitch) * glideCoef;
+            v->pitch += (contPitch - v->pitch) * glideCoef;
         }
 
         v->seen = true;
         v->body = t.body;
         v->carrier = t.carrier;
         v->isVoid = t.isVoid;
+        v->primary = t.primary;
         v->sinceSend += dt;
 
         const int ccProx = ccFrom01 (t.proximity);
@@ -302,37 +383,40 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             }
         };
 
-        if (fresh)
-        {
-            sendControls (true);
-            startNote (*v, p, out);
-            v->sinceSend = 0;
-            continue;
-        }
+        int ring = v->ring;
+        if (t.isVoid)
+            ring = -1;
+        else if (fresh || ring < 0 || t.ring < ring - kHysteresis || t.ring >= ring + 1 + kHysteresis)
+            ring = ringOf (t.ring);
+        const int note = t.isVoid ? (int) std::lround (t.pitch) : noteOf (t, ring);
 
-        // ушли дальше диапазона бенда: Restrike — перезапуск ноты, иначе струна упирается в край
-        if (v->note < 0 || (p.restrike && std::abs (v->pitch - v->note) > p.bendRange))
+        if (fresh || v->note < 0 || note != v->note)
         {
+            if (fresh) sendControls (true);
             stopNote (*v, out);
-            startNote (*v, p, out);
+            v->ring = ring;
+            startNote (*v, note, p, out);
             v->sinceSend = 0;
         }
-        else if (v->sinceSend >= kMinSendInterval)
+        else
         {
-            sendBend (*v, p, out);
-            sendControls (false);
-            v->sinceSend = 0;
+            v->ring = ring;
+            if (v->sinceSend >= kMinSendInterval)
+            {
+                sendBend (*v, p, out);
+                sendControls (false);
+                v->sinceSend = 0;
+            }
         }
     }
 
-    for (auto& v : voices)
-        if (v.used && ! v.seen)
-        {
-            stopNote (v, out);
-            out.push (MidiEvent::PitchBend, v.channel, 8192);
-            channelReleasedAt[v.channel] = clock;
-            v = {};
-        }
+    // канал без голосов — бенд в центр
+    bool busy[17] {};
+    for (const auto& v : voices)
+        if (v.used) busy[v.channel] = true;
+    for (int ch = 1; ch <= 16; ++ch)
+        if (! busy[ch] && channelBend[ch] != 0 && channelBend[ch] != 8192)
+            sendChannelBend (ch, 8192, out);
 
     // что играет каждое тело: все его ноты, от ближнего носителя (наибольшая близость) к дальнему
     for (auto& i : infos) i = {};
@@ -341,7 +425,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
     {
         const Target& t = targets[k];
         const Voice* v = findVoice (t.key);
-        if (v == nullptr) continue;
+        if (v == nullptr || v->note < 0) continue;
         auto& info = infos[(size_t) t.body];
         auto* px = prox[t.body];
         int pos = info.noteCount;
@@ -349,14 +433,14 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         if (pos >= BodyVoiceInfo::kMaxNotes) continue;
         const int last = std::min (info.noteCount, BodyVoiceInfo::kMaxNotes - 1);
         for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; px[j] = px[j - 1]; }
-        info.pitches[pos] = (float) v->pitch;
+        info.pitches[pos] = (float) v->note;
         px[pos] = t.proximity;
         info.noteCount = std::min (info.noteCount + 1, BodyVoiceInfo::kMaxNotes);
         if (pos == 0)
         {
             info.sounding = true;
             info.isVoid = t.isVoid;
-            info.pitch = (float) v->pitch;
+            info.pitch = (float) v->note;
             info.channel = v->channel;
             info.carrier = t.carrier;
         }

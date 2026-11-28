@@ -5,6 +5,7 @@
 
 #include <JuceHeader.h>
 #include "core/Body.h"
+#include "core/Music.h"
 
 // Снимок состояния для UI. Аудиопоток пишет его под try-lock (никогда не ждёт),
 // UI копирует под обычным lock раз в кадр.
@@ -23,8 +24,25 @@ struct SceneSnapshot
         float pitch = 0;             // MIDI, дробная
         int channel = 0;
         float fieldRadius = 0;       // радиус поля носителя; 0 — по массе (как в Pad)
+        float fieldInner = 0;        // 3Body MIDI: кольца начинаются отсюда (край тела)
+        tb::RingLayout rings;        // 3Body MIDI: раскладка колец поля носителя (ноты, границы)
         int noteCount = 0;           // MPE: ноты тела в нескольких полях, от ближнего носителя
         float pitches[4] {};
+
+        // 3Body MIDI: орбита тела (ручки Shape / Size)
+        std::uint32_t orbitAround = 0; // центр орбиты (маска тел) — хвост меряется оборотами вокруг него
+        float orbitE = -1, orbitA = -1; // текущая орбита; −1 — ручек нет / не связана
+        bool orbitMoving = false;       // идёт переход к новой форме
+        bool orbitLoose = false;        // между звёздами: эллипса нет, призрак не рисуем
+        bool orbitRoot = false;         // центральное тело: его ручки — для орбит вокруг него
+        float ocx = 0, ocy = 0, ocz = 0;   // центр орбиты (фокус)
+        float onx = 0, ony = 1, onz = 0;   // ось плоскости орбиты
+        float opx = 1, opy = 0, opz = 0;   // направление на перицентр
+        float targetA = -1, targetE = 0;   // орбита, к которой ведут ручки
+        int orbitLimit = 0;                // ручку упёрли: 1 — дальняя точка (край полей / устойчивость), 2 — ближняя
+        int ringCarrier = -1;              // носитель, по кольцам которого считаются ноты орбиты
+        bool hasTurns = false;          // хвост — по оборотам (turns), иначе по времени
+        double turns = 0;               // накопленный поворот, рад: вокруг центра орбиты или направления скорости
     };
 
     std::uint32_t generation = 0;    // меняется при пересборке системы
@@ -35,6 +53,11 @@ struct SceneSnapshot
     int voices = 0;
     double cpu = 0;                  // загрузка аудиоблока, 0…1
     int root = 48;                   // для подписи интервала
+
+    // 3Body MIDI: поле центра масс
+    bool centreOn = false;
+    float centreX = 0, centreY = 0, centreZ = 0;
+    tb::RingLayout centreRings;
 };
 
 // Параметры поля носителя, нужные сцене для границ.
@@ -57,4 +80,8 @@ public:
     virtual SceneFieldParams getFieldParams() const = 0;
     // Рисовать ли у звучащих тел подпись «нота + интервал».
     virtual bool showNoteLabels() const { return false; }
+    // Длина хвоста во времени симуляции; 0 — по кадрам (trailLength из вида, как в Pad).
+    virtual double trailSimTime() const { return 0; }
+    // Камера следит за телом (вид "follow"), клик по телу — следить за ним; хвост — "trailScale".
+    virtual bool cameraControls() const { return false; }
 };

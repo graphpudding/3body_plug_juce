@@ -1,10 +1,12 @@
 #include "MidiPanel.h"
 #include "ui/Theme.h"
+#include "FieldWidgets.h"
 
 namespace {
 constexpr int kPad = 14;
 constexpr int kLabelH = 15;
 constexpr int kCtrlH = 22;
+constexpr int kLabelW = 46; // подписи строк карточки — словами (Shape, Size, Rings…)
 
 void styleSlider (juce::Slider& s)
 {
@@ -18,15 +20,16 @@ void styleSlider (juce::Slider& s)
 class MidiPanel::BodyCard : public juce::Component
 {
 public:
-    BodyCard (ThreeBodyMidiProcessor& p, int index, const tb::Body& pristine)
+    BodyCard (ThreeBodyMidiProcessor& p, int index, const tb::Body& pristine, bool advanced)
         : processor (p), idx (index)
     {
-        const auto& cfg = p.getConfig().edits[(size_t) index];
-        const auto& base = p.getBaseSystem()[index];
-        name = base.name;
-        colour = juce::Colour::fromFloatRGBA (base.color[0], base.color[1], base.color[2], 1.0f);
-        carrier = base.role == tb::Role::Carrier;
-        extractor = base.role == tb::Role::Extractor;
+        isCentre = index == ThreeBodyMidiProcessor::kCentre;
+        const auto& cfg = isCentre ? p.getConfig().centre : p.getConfig().edits[(size_t) index];
+        const auto& base = isCentre ? p.getBaseSystem().centre : p.getBaseSystem()[index];
+        name = isCentre ? "Centre of mass" : base.name;
+        colour = isCentre ? juce::Colour (0xffd8d8e6) : juce::Colour::fromFloatRGBA (base.color[0], base.color[1], base.color[2], 1.0f);
+        carrier = ! isCentre && base.role == tb::Role::Carrier;
+        extractor = ! isCentre && base.role == tb::Role::Extractor;
 
         const double mass0 = pristine.mass;
         const double speed0 = pristine.velocity.length();
@@ -52,23 +55,74 @@ public:
             processor.setBodyRole (idx, (tb::Role) (role.getSelectedId() - 1));
             if (onStructureChanged) onStructureChanged();
         };
-        rows.push_back ({ "M", &mass });
-        rows.push_back ({ "V", &speed });
-        rows.push_back ({ "R", &role });
-
-        if (carrier)
+        // форма орбиты — первой строкой: дальше физику считает движок
+        nominal = isCentre ? tb::OrbitShape {} : p.nominalOrbit (index);
+        isRoot = base.orbitRoot;
+        pinned = base.pinned;
+        if (nominal.valid || isRoot)
         {
-            scale.addItem ("Default", 1);
-            for (int i = 0; i < tb::kNumScales; ++i)
-                scale.addItem (tb::scaleName (i), i + 2);
-            scale.setSelectedId (base.scale >= 0 ? base.scale + 2 : 1, juce::dontSendNotification);
-            scale.onChange = [this]
+            orbits = true;
+            styleSlider (shape);
+            styleSlider (size);
+            if (isRoot)
             {
-                const int id = scale.getSelectedId();
-                processor.setBodyScale (idx, id <= 1 ? tb::kDefaultScale : id - 2);
-            };
-            rows.push_back ({ juce::String (juce::CharPointer_UTF8 ("\xe2\x99\xaa")), &scale });
+                // у центрального тела своей орбиты нет: ручки сдвигают орбиты вокруг него
+                shape.setRange (-0.5, 0.5, 0.01);
+                shape.setValue (cfg.hasOrbit ? cfg.orbitShape : 0.0, juce::dontSendNotification);
+                shape.setDoubleClickReturnValue (true, 0.0);
+                shape.textFromValueFunction = [] (double v) { return (v > 0.004 ? "+" : "") + juce::String (v, 2); };
+                shape.setTooltip ("Shape of every orbit around this body: left = rounder, right = longer. Double-click: 0");
+                size.setTooltip ("Size of every orbit around this body. Double-click: 100 %");
+            }
+            else
+            {
+                const double shape0 = juce::jlimit (0.0, tb::kOrbitShapeMax, nominal.e);
+                shape.setRange (0.0, tb::kOrbitShapeMax, 0.01);
+                shape.setValue (cfg.hasOrbit ? cfg.orbitShape : shape0, juce::dontSendNotification);
+                shape.setDoubleClickReturnValue (true, shape0);
+                shape.setNumDecimalPlacesToDisplay (2);
+                shape.setTooltip ("Orbit shape: 0 = circle (1-2 rings, one note), right = long ellipse (the whole octave). "
+                                  "The dashed line on the scene shows the new orbit. Double-click: as in the scenario");
+                size.setTooltip ("Orbit size: smaller = closer to its centre, lower rings. Limited by the field edge (F) "
+                                 "and by stability. Double-click: 100 %");
+            }
+            shape.updateText();
+            size.setRange (tb::kOrbitSizeMin, tb::kOrbitSizeMax, 0.01);
+            size.setSkewFactorFromMidPoint (1.0);
+            size.setValue (cfg.hasOrbit ? cfg.orbitSize : 1.0, juce::dontSendNotification);
+            size.setDoubleClickReturnValue (true, 1.0);
+            size.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+            size.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
+            size.updateText();
+            shape.onValueChange = size.onValueChange = [this] { processor.setBodyOrbit (idx, shape.getValue(), size.getValue()); };
+            rows.push_back ({ "Shape", &shape });
+            rows.push_back ({ "Size", &size });
         }
+
+        // масса и скорость ломают орбиты — только в режиме «Mass & speed (risky)»
+        if (advanced && ! isCentre)
+        {
+            mass.setTooltip ("Mass. Risky: can throw bodies out of the system");
+            speed.setTooltip ("Speed. Risky: can throw bodies out of the system");
+            rows.push_back ({ "Mass", &mass });
+            rows.push_back ({ "Speed", &speed });
+        }
+        if (! isCentre) rows.push_back ({ "Role", &role });
+
+        if (isCentre)
+        {
+            // поле центра масс: включается кнопкой в шапке карточки
+            onButton.setClickingTogglesState (true);
+            onButton.setToggleState (p.centreOn(), juce::dontSendNotification);
+            onButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff4a8a5a));
+            onButton.setTooltip ("Centre-of-mass field: the biggest field around the centre of the whole system. "
+                                 "On: every extractor also plays its note");
+            onButton.onClick = [this] { processor.setCentreOn (onButton.getToggleState()); };
+            addAndMakeVisible (onButton);
+        }
+
+        if (carrier || isCentre)
+            addNotesRows (base, cfg);
 
         if (extractor)
         {
@@ -86,7 +140,7 @@ public:
                 processor.setBodyVoidNote (idx, v <= kSpaceDefault ? -1 : v);
             };
             space.setTooltip ("Space note: where this body slides outside every field. Off: the note stops");
-            rows.push_back ({ "Sp", &space });
+            rows.push_back ({ "Space", &space });
 
             muteButton.setClickingTogglesState (true);
             muteButton.setToggleState (cfg.mute, juce::dontSendNotification);
@@ -102,7 +156,44 @@ public:
 
     // строка извлекателя: канал и что играет сейчас
     int liveHeight() const { return extractor ? 26 : 0; }
-    int getIdealHeight() const { return 26 + (kCtrlH + 4) * (int) rows.size() + liveHeight() + 4; }
+    int orbitHeight() const { return orbits ? 18 : 0; }
+    int rowsHeight() const { int h = 0; for (const auto& r : rows) h += r.h + 4; return h; }
+    int getIdealHeight() const { return 26 + rowsHeight() + orbitHeight() + liveHeight() + 4; }
+
+    // что даёт орбита: ноты колец от ближней до дальней точки, или почему ручка упёрлась
+    void setOrbitLive (const SceneSnapshot& snap)
+    {
+        if (! orbits || idx >= snap.count) return;
+        const auto& b = snap.bodies[idx];
+        juce::String text;
+        bool warn = false;
+        if (isRoot) text = "Shape / Size: every orbit around this body";
+        else if (b.orbitLoose) text = "Shape: swirl (0) or dive (right) between stars";
+        else if (b.targetA > 0 && b.ringCarrier >= 0 && b.ringCarrier < snap.count)
+        {
+            const auto& c = snap.bodies[b.ringCarrier];
+            const auto& L = c.rings;
+            const int last = L.last;
+            const double peri = b.targetA * (1 - b.targetE), apo = b.targetA * (1 + b.targetE);
+            const int lo = juce::jlimit (0, last, (int) L.ringAt (peri));
+            const int hi = (int) L.ringAt (apo);
+            const int n0 = L.noteAt (lo), n1 = L.noteAt (juce::jmin (hi, last));
+            text << "plays " << mid::noteName (n0);
+            if (n1 != n0) text << " .. " << mid::noteName (n1);
+            text << "  (" << (juce::jmin (hi, last) - lo + 1) << (juce::jmin (hi, last) - lo == 0 ? " ring)" : " rings)");
+            if (hi > last) { text << "  + outside"; warn = true; }
+        }
+        else if (b.targetA > 0) text = "e " + juce::String (b.targetE, 2) + "  a " + juce::String (b.targetA, 1);
+        if (b.orbitLimit == 1) { text << "  | limit: " << (b.ringCarrier >= 0 ? "stability" : "stability"); warn = true; }
+        if (b.orbitLimit == 2) { text << "  | limit: too close"; warn = true; }
+        if (b.orbitMoving) text = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + text;
+        if (text != orbitText || warn != orbitWarn)
+        {
+            orbitText = text;
+            orbitWarn = warn;
+            repaint();
+        }
+    }
 
     void setLive (const SceneSnapshot::BodyState& b, int root, bool mpe)
     {
@@ -150,12 +241,29 @@ public:
 
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
-        for (size_t i = 0; i < rows.size(); ++i)
-            g.drawText (rows[i].label, 8, 26 + (int) i * (kCtrlH + 4), 24, kCtrlH, juce::Justification::centredLeft);
+        int ly = 26;
+        for (const auto& row : rows)
+        {
+            g.drawText (row.label, 8, ly, kLabelW - 4, kCtrlH, juce::Justification::centredLeft);
+            ly += row.h + 4;
+        }
 
+        if (orbits)
+        {
+            const int y = 26 + rowsHeight();
+            g.setColour (orbitWarn ? juce::Colour (0xffe0a050) : theme::dim);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawFittedText (orbitText, 8, y, getWidth() - 16, 16, juce::Justification::centredLeft, 1, 0.7f);
+        }
+        if (pinned)
+        {
+            g.setColour (theme::dim);
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("pinned", getWidth() - 60, 4, 52, 18, juce::Justification::centredRight);
+        }
         if (extractor)
         {
-            const int y = 26 + (kCtrlH + 4) * (int) rows.size();
+            const int y = 26 + rowsHeight() + orbitHeight();
             g.setColour (theme::dim);
             g.setFont (juce::FontOptions (12.0f));
             g.drawText (channelText, 8, y, 90, 22, juce::Justification::centredLeft);
@@ -168,10 +276,12 @@ public:
     void resized() override
     {
         muteButton.setBounds (getWidth() - 60, 4, 52, 18);
-        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26).withTrimmedLeft (26);
+        onButton.setBounds (getWidth() - 52, 4, 44, 18);
+        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26);
         for (auto& row : rows)
         {
-            row.comp->setBounds (r.removeFromTop (kCtrlH));
+            auto line = r.removeFromTop (row.h);
+            row.comp->setBounds (row.wide ? line : line.withTrimmedLeft (kLabelW));
             r.removeFromTop (4);
         }
     }
@@ -180,15 +290,141 @@ public:
     int bodyIndex() const { return idx; }
 
 private:
-    struct Row { juce::String label; juce::Component* comp; };
+    struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; };
+
+    // ── ноты поля: лад, свой лад, тоника, октавы, сдвиг, направление, размер, кривая ──
+    void addNotesRows (const tb::Body& base, const MidiSystemConfig::BodyEdit& cfg)
+    {
+        notes = cfg.hasNotes ? cfg.notes : base.notes;
+        scaleValue = base.scale;
+
+        scale.addItem ("Default", 1);
+        for (int i = 0; i < tb::kNumScales; ++i)
+            scale.addItem (tb::scaleName (i), i + 2);
+        scale.addItem ("Custom", kCustomId);
+        scale.setSelectedId (scaleValue == tb::kCustomScale ? kCustomId : scaleValue >= 0 ? scaleValue + 2 : 1, juce::dontSendNotification);
+        scale.onChange = [this]
+        {
+            const int id = scale.getSelectedId();
+            if (id == kCustomId)
+            {
+                notes.customMask = shownMask(); // свой лад начинается с того, что было
+                processor.setBodyNotes (idx, notes);
+                scaleValue = tb::kCustomScale;
+            }
+            else scaleValue = id <= 1 ? tb::kDefaultScale : id - 2;
+            processor.setBodyScale (idx, scaleValue);
+            refreshNotes();
+        };
+        rows.push_back ({ "Scale", &scale });
+
+        keys.onChange = [this] (std::uint16_t m)
+        {
+            notes.customMask = m;
+            scaleValue = tb::kCustomScale;
+            scale.setSelectedId (kCustomId, juce::dontSendNotification);
+            processor.setBodyNotes (idx, notes);
+            processor.setBodyScale (idx, scaleValue);
+            refreshNotes();
+        };
+        keys.setTooltip ("Notes of the scale from the tonic. Click a key: a custom scale");
+        rows.push_back ({ "Keys", &keys, 20 });
+
+        rootBox.addItem ("Default", 1);
+        for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
+        rootBox.setSelectedId (notes.root >= 0 ? notes.root + 2 : 1, juce::dontSendNotification);
+        rootBox.onChange = [this] { const int id = rootBox.getSelectedId(); notes.root = id <= 1 ? -1 : id - 2; pushNotes(); };
+        rootBox.setTooltip ("Tonic of this field. Default: Root of the plugin");
+        rows.push_back ({ "Root", &rootBox });
+
+        for (int o = 1; o <= 4; ++o) octavesBox.addItem (juce::String (o) + (o == 1 ? " octave" : " octaves"), o);
+        octavesBox.setSelectedId (notes.octaves, juce::dontSendNotification);
+        octavesBox.onChange = [this] { notes.octaves = octavesBox.getSelectedId(); pushNotes(); };
+        octavesBox.setTooltip ("How many octaves from the body to the field edge");
+        rows.push_back ({ "Octaves", &octavesBox });
+
+        for (int k = -2; k <= 2; ++k) shiftBox.addItem ((k > 0 ? "+" : "") + juce::String (k) + " oct", k + 3);
+        shiftBox.setSelectedId (notes.shift + 3, juce::dontSendNotification);
+        shiftBox.onChange = [this] { notes.shift = shiftBox.getSelectedId() - 3; pushNotes(); };
+        shiftBox.setTooltip ("Shift the whole field by octaves");
+        rows.push_back ({ "Shift", &shiftBox });
+
+        directionBox.addItem ("Low at the body", 1);
+        directionBox.addItem ("High at the body", 2);
+        directionBox.setSelectedId (notes.inverted ? 2 : 1, juce::dontSendNotification);
+        directionBox.onChange = [this] { notes.inverted = directionBox.getSelectedId() == 2; pushNotes(); };
+        rows.push_back ({ "Order", &directionBox });
+
+        // размер поля: 100 % — авто под конструкцию (Scenario / Reset), дальше — вручную
+        styleSlider (field);
+        field.setRange (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, 0.01);
+        field.setSkewFactorFromMidPoint (1.0);
+        field.setValue (base.fieldScale, juce::dontSendNotification);
+        field.setDoubleClickReturnValue (true, 1.0);
+        field.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+        field.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
+        field.updateText();
+        field.onValueChange = [this] { processor.setBodyFieldScale (idx, field.getValue()); };
+        field.setTooltip ("Rings: size of this note field (all its rings). 100 %: fitted to the construction (Scenario / Reset). "
+                          "Double-click: back to 100 %");
+        rows.push_back ({ "Rings", &field });
+
+        curveEditor.onChange = [this] (const float* c) { for (int k = 0; k < 4; ++k) notes.curve[k] = c[k]; pushNotes(); };
+        curveEditor.setTooltip ("Spacing of the rings: drag the two handles. Straight line: equal rings. "
+                                "Double-click: straight");
+        rows.push_back ({ "Spacing", &curveEditor, 96 });
+        refreshNotes();
+    }
+
+    void pushNotes()
+    {
+        processor.setBodyNotes (idx, notes);
+        refreshNotes();
+    }
+
+    // что показывают клавиши: свой лад — маска, лад — его ноты
+    std::uint16_t shownMask() const
+    {
+        if (scaleValue == tb::kCustomScale) return notes.customMask;
+        int steps[12];
+        const int n = tb::fieldScaleSteps (scaleValue, 0, defaultScale(), steps);
+        std::uint16_t m = 0;
+        for (int k = 0; k < n; ++k) m |= (std::uint16_t) (1u << steps[k]);
+        return m;
+    }
+
+    int defaultScale() const { return juce::jlimit (0, tb::kNumScales - 1, (int) processor.getAPVTS().getRawParameterValue (mid::scale)->load()); }
+    int globalRoot() const { return (int) processor.getAPVTS().getRawParameterValue (mid::root)->load(); }
+
+public:
+    void refreshNotes()
+    {
+        if (! (carrier || isCentre)) return;
+        const int root = notes.root >= 0 ? notes.root : globalRoot();
+        keys.set (shownMask(), root, colour);
+        const auto layout = tb::makeRingLayout (notes, scaleValue, 1.0, 0.0, globalRoot(), defaultScale());
+        curveEditor.set (notes.curve, layout, colour);
+    }
+private:
+    static constexpr int kCustomId = 1000;
+    tb::FieldNotes notes;
+    int scaleValue = tb::kDefaultScale;
+    KeysRow keys;
+    CurveEditor curveEditor;
+    juce::ComboBox rootBox, octavesBox, shiftBox, directionBox;
+    juce::TextButton onButton { "On" };
+    bool isCentre = false;
 
     ThreeBodyMidiProcessor& processor;
     int idx;
     juce::String name, channelText, noteText { "-" };
     juce::Colour colour;
-    bool carrier = false, extractor = false;
+    bool carrier = false, extractor = false, orbits = false, isRoot = false, pinned = false;
+    tb::OrbitShape nominal;
+    juce::String orbitText;
+    bool orbitWarn = false;
     static constexpr int kSpaceDefault = 20;
-    juce::Slider mass, speed, space;
+    juce::Slider mass, speed, space, field, shape, size;
     juce::ComboBox role, scale;
     juce::TextButton muteButton { "Mute" };
     std::vector<Row> rows;
@@ -205,7 +441,13 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     // ── система ──
     header ("3-Body MIDI");
     for (int i = 0; i < tb::kNumScenarios; ++i)
+    {
+        if (i == 0)                scenarioBox.addSectionHeading ("Classic");
+        if (i == tb::kFirstFigure) scenarioBox.addSectionHeading ("Three-body figures");
+        if (i == tb::kFirstMusic)  scenarioBox.addSectionHeading ("Music systems");
+        if (i == tb::kFirstBetween) scenarioBox.addSectionHeading ("Between stars");
         scenarioBox.addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
+    }
     scenarioBox.onChange = [this]
     {
         const int id = scenarioBox.getSelectedId();
@@ -224,13 +466,38 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     rows.push_back ({ Row::Pair, {}, &playButton, &resetButton, 28 });
 
     makeSlider (mid::timeSpeed, "Time speed");
+
+    // ── вид ──
+    header ("View");
+    cameraBox.onChange = [this]
+    {
+        const int id = cameraBox.getSelectedId();
+        if (id <= 0) return;
+        processor.getViewState().setProperty ("follow", id == 3 ? -3 : id - 3, nullptr); // −2 центр, −1 самое тяжёлое, −3 выделенное
+        if (onViewChanged) onViewChanged();
+    };
+    cameraBox.setTooltip ("Camera: the centre of mass, the heaviest body, or the selected body");
+    addAndMakeVisible (cameraBox);
+    rows.push_back ({ Row::Labelled, "Camera", &cameraBox });
+
+
     // ── ноты ──
     header ("Notes");
     makeCombo (mid::scale, "Scale");
     makeSlider (mid::root, "Root");
     makeCombo (mid::outMode, "Output");
 
-    header ("Bodies");
+    header ("Selected body");
+    advancedButton.setToggleState ((bool) processor.getViewState().getProperty ("advanced", false), juce::dontSendNotification);
+    advancedButton.setTooltip ("Show mass and speed of every body. Risky: these can throw bodies out of the system");
+    advancedButton.onClick = [this]
+    {
+        processor.getViewState().setProperty ("advanced", advancedButton.getToggleState(), nullptr);
+        juce::Component::SafePointer<MidiPanel> self (this);
+        juce::MessageManager::callAsync ([self] { if (self != nullptr) self->rebuildBodies(); });
+    };
+    addAndMakeVisible (advancedButton);
+    rows.push_back ({ Row::Single, {}, &advancedButton });
 
     processor.addChangeListener (this);
     refreshSystemControls();
@@ -294,10 +561,21 @@ void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*)
 void MidiPanel::timerCallback()
 {
     processor.copySnapshot (snap);
+    // клик по телу на сцене выделяет его — показать его карточку
+    if (processor.selectedBody() != shownBody)
+    {
+        juce::Component::SafePointer<MidiPanel> self (this);
+        juce::MessageManager::callAsync ([self] { if (self != nullptr) self->rebuildBodies(); });
+        shownBody = processor.selectedBody();
+    }
     const bool mpe = processor.outputMode() == tb::MidiOutMode::Mpe;
     for (auto& c : cards)
         if (c->bodyIndex() < snap.count)
+        {
             c->setLive (snap.bodies[c->bodyIndex()], snap.root, mpe);
+            c->setOrbitLive (snap);
+        }
+    for (auto& c : cards) c->refreshNotes(); // Root / Scale сверху меняют клавиши и кривую
 }
 
 // Вид зафиксирован: следы и сетка всегда, без GPU — и в старых проектах тоже.
@@ -309,6 +587,7 @@ void MidiPanel::fixViewState()
     view.setProperty ("topView", false, nullptr);
     view.setProperty ("trailLength", 260, nullptr);
     view.setProperty ("gpu", false, nullptr);
+    view.setProperty ("trailScale", 1.0, nullptr); // хвост — не настройка: короткий, по скорости тела
 }
 
 void MidiPanel::refreshSystemControls()
@@ -320,23 +599,32 @@ void MidiPanel::refreshSystemControls()
     if (onViewChanged) onViewChanged();
 }
 
+void MidiPanel::refreshCameraBox()
+{
+    cameraBox.clear (juce::dontSendNotification);
+    cameraBox.addItem ("Centre", 1);
+    cameraBox.addItem ("Heaviest body", 2);
+    cameraBox.addItem ("Selected body", 3);
+    const int follow = processor.getViewState().getProperty ("follow", -1);
+    cameraBox.setSelectedId (follow == -3 ? 3 : follow == -2 ? 1 : 2, juce::dontSendNotification);
+}
+
 void MidiPanel::rebuildBodies()
 {
+    refreshCameraBox();
     cards.clear();
     const auto& cfg = processor.getConfig();
     const auto pristine = tb::buildScenario (cfg.scenario, cfg.randomize, cfg.seed);
     const auto& base = processor.getBaseSystem();
 
-    // носители и mute, затем извлекатели — по номеру тела (= номеру канала)
+    // одна карточка — выделенного тела (выбор — полоса тел сверху или клик по сцене)
     std::vector<int> order;
-    for (int i = 0; i < base.count; ++i)
-        if (base[i].role != tb::Role::Extractor) order.push_back (i);
-    for (int i = 0; i < base.count; ++i)
-        if (base[i].role == tb::Role::Extractor) order.push_back (i);
+    shownBody = processor.selectedBody();
+    if ((shownBody >= 0 && shownBody < base.count) || shownBody == ThreeBodyMidiProcessor::kCentre) order.push_back (shownBody);
 
     for (int i : order)
     {
-        auto card = std::make_unique<BodyCard> (processor, i, pristine[i]);
+        auto card = std::make_unique<BodyCard> (processor, i, i < pristine.count ? pristine[i] : pristine.centre, advancedButton.getToggleState());
         card->onStructureChanged = [this]
         {
             juce::Component::SafePointer<MidiPanel> self (this);
@@ -351,10 +639,11 @@ void MidiPanel::rebuildBodies()
 void MidiPanel::layoutRows()
 {
     const int w = getWidth() > 0 ? getWidth() : 260;
+    const int inner = w - 2 * kPad;
     int y = kPad - 6;
-    for (auto& r : rows)
+    auto place = [&] (Row& r)
     {
-        const int inner = w - 2 * kPad;
+        r.y = y;
         switch (r.kind)
         {
             case Row::Header:
@@ -377,25 +666,31 @@ void MidiPanel::layoutRows()
                 break;
             }
         }
-    }
+    };
+    const int tail = tailFrom < 0 ? (int) rows.size() : tailFrom;
+    for (int i = 0; i < tail; ++i) place (rows[(size_t) i]);
     for (auto& c : cards)
     {
         const int h = c->getIdealHeight();
         c->setBounds (kPad, y, w - 2 * kPad, h);
         y += h + 8;
     }
+    for (int i = tail; i < (int) rows.size(); ++i) place (rows[(size_t) i]);
     idealHeight = y + kPad;
-    if (getHeight() != idealHeight)
-        setSize (w, idealHeight);
+    // фон панели — до низа рамки, даже если содержимого меньше
+    int h = idealHeight;
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>()) h = juce::jmax (h, vp->getHeight());
+    if (getHeight() != h)
+        setSize (w, h);
     repaint();
 }
 
 void MidiPanel::paint (juce::Graphics& g)
 {
     g.fillAll (theme::panelSolid);
-    int y = kPad - 6;
     for (const auto& r : rows)
     {
+        const int y = r.y;
         switch (r.kind)
         {
             case Row::Header:
@@ -410,17 +705,14 @@ void MidiPanel::paint (juce::Graphics& g)
                     g.setColour (theme::line);
                     g.drawHorizontalLine (y + 8, (float) kPad, (float) (getWidth() - kPad));
                 }
-                y += r.height;
                 break;
             }
             case Row::Labelled:
                 g.setColour (theme::dim);
                 g.setFont (juce::FontOptions (12.0f));
                 g.drawText (r.text, kPad, y, getWidth() - 2 * kPad, kLabelH, juce::Justification::centredLeft);
-                y += kLabelH + kCtrlH + 6;
                 break;
-            case Row::Single: y += kCtrlH + 4; break;
-            case Row::Pair:   y += r.height + 8; break;
+            case Row::Single: case Row::Pair: break;
         }
     }
 }

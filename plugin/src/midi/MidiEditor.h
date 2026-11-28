@@ -2,6 +2,7 @@
 
 #include "MidiProcessor.h"
 #include "MidiPanel.h"
+#include "BodyStrip.h"
 #include "ui/Theme.h"
 #include "ui/SceneView.h"
 
@@ -22,6 +23,7 @@ private:
     ThemeLookAndFeel lnf;
     SceneView scene;
     MidiPanel panel;
+    BodyStrip strip;
     juce::Viewport viewport;
     juce::OpenGLContext glContext;
 

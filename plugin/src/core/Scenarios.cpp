@@ -1,4 +1,8 @@
 #include "Scenarios.h"
+#include "OrbitControl.h"
+#include "Simulation.h"
+
+#include <algorithm>
 
 #include <cstdio>
 #include <cstring>
@@ -226,6 +230,462 @@ void swarm (BodySystem& s)
     }
 }
 
+// ── 3Body MIDI: фигуры 3 тел ────────────────────────────────────────────────
+//
+// Равные массы, G = m = 1, без смягчения, точный интегратор. Начальные данные —
+// каталог Шуваков–Дмитрашинович (PRL 110, 114301, 2013): x₁ = (−1, 0), x₂ = (1, 0),
+// x₃ = 0, v₁ = v₂ = (p₁, p₂), v₃ = −2(p₁, p₂). T — период, измеренный тем же
+// интегратором (минимум ошибки возврата, ~1e−3 при 6 знаках данных). Плоскость
+// фигуры — XZ, масштаб ×6; время сжато так, чтобы период длился `seconds` на ×1.
+// Фигуры неустойчивы — каждый период система возвращается в начало (петля).
+// maxDist — самое большое расстояние носитель–извлекатель за период (натуральные
+// единицы): поле = 1.04 × maxDist — извлекатели проходят всю октаву.
+
+constexpr double kFigScale = 10; // фигура крупнее, тела мельче — сближения видны, тела не сливаются
+constexpr double kSimPerSecond = SimConstants::dt * SimConstants::stepsPerSecond; // время симуляции за секунду на ×1
+
+const float kFigCol[3][3] { { 1.0f, 0.75f, 0.35f }, { 0.45f, 0.85f, 1.0f }, { 1.0f, 0.45f, 0.6f } };
+
+void figureSetup (BodySystem& s, double periodNat, double seconds)
+{
+    const double periodSim = periodNat * std::pow (kFigScale, 1.5);
+    s.softening = 0;
+    s.precise = true;
+    s.timeScale = periodSim / (kSimPerSecond * seconds);
+    s.loopPeriod = periodSim;
+    s.trailTime = 0.4 * periodSim; // хвост — часть фигуры, иначе на ускорении всё в хвостах
+    s.presetFields = true;
+}
+
+// Три тела в натуральных единицах (позиции, скорости в плоскости), carriers — маска носителей.
+void figureBodies (BodySystem& s, const double (&x)[3][2], const double (&v)[3][2], unsigned carriers, double maxDist)
+{
+    static const char* names[3] { "Alpha", "Beta", "Gamma" };
+    const double vs = 1 / std::sqrt (kFigScale);
+    for (int i = 0; i < 3; ++i)
+    {
+        const bool carrier = (carriers >> i) & 1u;
+        Body b = makeBody (names[i], 1, 0.3f, kFigCol[i][0], kFigCol[i][1], kFigCol[i][2],
+                           carrier ? Role::Carrier : Role::Extractor);
+        b.position = { x[i][0] * kFigScale, 0, x[i][1] * kFigScale };
+        b.velocity = { v[i][0] * vs, 0, v[i][1] * vs };
+        if (carrier) b.octaveField = 1.04 * maxDist * kFigScale;
+        add (s, b);
+    }
+}
+
+// Фигура из каталога Шуваков–Дмитрашинович.
+void suvakov (BodySystem& s, double p1, double p2, double periodNat, double seconds, int carrier, double maxDist)
+{
+    const double x[3][2] { { -1, 0 }, { 1, 0 }, { 0, 0 } };
+    const double v[3][2] { { p1, p2 }, { p1, p2 }, { -2 * p1, -2 * p2 } };
+    figureBodies (s, x, v, 1u << carrier, maxDist);
+    figureSetup (s, periodNat, seconds);
+}
+
+// Лагранж: равносторонний треугольник «дышит» (скорость 0.6 круговой). Носители — двое,
+// извлекатель всегда на равном расстоянии от обоих: созвучие двух ладов.
+void figLagrange (BodySystem& s)
+{
+    const double r = 2 / std::sqrt (3.0), v = 0.6 * std::sqrt ((1 / std::sqrt (3.0)) / r);
+    double x[3][2], u[3][2];
+    for (int i = 0; i < 3; ++i)
+    {
+        const double a = 2 * 3.14159265358979323846 * i / 3 + 3.14159265358979323846 / 2;
+        x[i][0] = r * std::cos (a); x[i][1] = r * std::sin (a);
+        u[i][0] = -v * std::sin (a); u[i][1] = v * std::cos (a);
+    }
+    figureBodies (s, x, u, 0b011u, 2.0);
+    s[0].scale = 1; s[1].scale = 4; // Major и Minor Pentatonic
+    figureSetup (s, 4.88515, 8);
+}
+
+// Эйлер: три тела на вращающейся прямой, крайние «дышат». Извлекатель — средний,
+// носители — крайние: созвучие двух ладов.
+void figEuler (BodySystem& s)
+{
+    const double v = 0.6 * std::sqrt (1.25);
+    const double x[3][2] { { -1, 0 }, { 1, 0 }, { 0, 0 } };
+    const double u[3][2] { { 0, -v }, { 0, v }, { 0, 0 } };
+    figureBodies (s, x, u, 0b011u, 1.0);
+    s[0].scale = 9; s[1].scale = 5; // Dorian и Major Pentatonic
+    figureSetup (s, 2.67537, 6);
+}
+
+// ── 3Body MIDI: музыкальные системы ─────────────────────────────────────────
+//
+// Отправная точка — как извлекатели играют ноты. Вытянутый эллипс за виток
+// проходит от носителя к краю поля и обратно: гамма вверх-вниз, у носителя
+// быстро, у края медленно. Период ∝ a^1.5, поэтому кратные периоды — полиритм.
+// Извлекатели лёгкие (не сбивают орбиты), поле носителя — чуть дальше афелия.
+
+constexpr double kStar = 1000;
+const float kMusCol[6][3] { { 0.45f, 0.85f, 1.0f }, { 1.0f, 0.45f, 0.6f }, { 0.6f, 1.0f, 0.7f },
+                            { 1.0f, 0.8f, 0.4f }, { 0.75f, 0.6f, 1.0f }, { 0.5f, 1.0f, 0.95f } };
+
+void musicSetup (BodySystem& s, double period)
+{
+    s.softening = 0.3;
+    s.precise = true;
+    s.presetFields = true;
+    s.trailTime = 0.5 * period; // полвитка
+}
+
+double keplerPeriod (double mu, double a) { return 2 * 3.14159265358979323846 * std::sqrt (a * a * a / mu); }
+
+// Тело на эллипсе (a, e) вокруг центра (позиция c, скорость cv, гравитац. параметр mu):
+// средняя аномалия, аргумент перицентра — в градусах, наклон — вокруг оси X.
+Body kepler (const char* name, double mass, const float* col, Role role, double mu, double a, double e,
+             double meanDeg, double periDeg, double inclDeg = 0, Vec3 c = {}, Vec3 cv = {})
+{
+    const double M = meanDeg * kDeg;
+    double E = M;
+    for (int k = 0; k < 40; ++k)
+        E -= (E - e * std::sin (E) - M) / (1 - e * std::cos (E));
+    const double cE = std::cos (E), sE = std::sin (E), q = std::sqrt (1 - e * e);
+    const double n = std::sqrt (mu / (a * a * a));
+    const double x = a * (cE - e), y = a * q * sE;
+    const double vx = -a * n * sE / (1 - e * cE), vy = a * n * q * cE / (1 - e * cE);
+    const double w = periDeg * kDeg, cw = std::cos (w), sw = std::sin (w);
+    Body b = makeBody (name, mass, role == Role::Extractor ? 0.6f : 1.0f, col[0], col[1], col[2], role);
+    b.position = rotX ({ x * cw - y * sw, 0, x * sw + y * cw }, inclDeg * kDeg) + c;
+    b.velocity = rotX ({ vx * cw - vy * sw, 0, vx * sw + vy * cw }, inclDeg * kDeg) + cv;
+    return b;
+}
+
+Body star (const char* name, double mass, int scale, float r, float g, float b)
+{
+    Body c = makeBody (name, mass, 2.0f, r, g, b, Role::Carrier);
+    c.scale = scale;
+    return c;
+}
+
+constexpr double kLight = 0.05; // масса извлекателя
+
+// Центр орбиты тела для ручек Shape / Size (маска тел) и пределы устойчивости.
+Body around (Body b, std::uint32_t centre, double periMin = 0, double apoMax = 0)
+{
+    b.orbitAround = centre;
+    b.orbitPeriMin = periMin;
+    b.orbitApoMax = apoMax;
+    return b;
+}
+
+// Одна комета: гамма вверх-вниз за виток.
+void musComet (BodySystem& s)
+{
+    Body c = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    const double a = 13, e = 0.85;
+    c.octaveField = 1.04 * a * (1 + e);
+    add (s, c);
+    add (s, around (kepler ("Comet", kLight, kMusCol[0], Role::Extractor, kStar, a, e, 180, 0), 1u));
+    musicSetup (s, keplerPeriod (kStar, a));
+}
+
+// Две кометы, периоды 2:1 (a ∝ P^⅔) — полиритм.
+void musResonance (BodySystem& s, double ratio)
+{
+    Body c = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    const double a1 = 10, e1 = 0.8, a2 = a1 * std::pow (ratio, 2.0 / 3.0), e2 = 0.6;
+    c.octaveField = 1.04 * std::max (a1 * (1 + e1), a2 * (1 + e2));
+    add (s, c);
+    add (s, around (kepler ("Fast", kLight, kMusCol[0], Role::Extractor, kStar, a1, e1, 180, 0), 1u));
+    add (s, around (kepler ("Slow", kLight, kMusCol[1], Role::Extractor, kStar, a2, e2, 90, 150, 6), 1u));
+    musicSetup (s, keplerPeriod (kStar, a2));
+}
+
+// Канон: три кометы на одной орбите, каждая на треть витка позади — одна мелодия со сдвигом.
+void musCanon (BodySystem& s)
+{
+    Body c = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    const double a = 13, e = 0.8;
+    c.octaveField = 1.04 * a * (1 + e);
+    add (s, c);
+    add (s, around (kepler ("Voice 1", kLight, kMusCol[0], Role::Extractor, kStar, a, e, 180, 0), 1u));
+    add (s, around (kepler ("Voice 2", kLight, kMusCol[1], Role::Extractor, kStar, a, e, 60, 0), 1u));
+    add (s, around (kepler ("Voice 3", kLight, kMusCol[2], Role::Extractor, kStar, a, e, -60, 0), 1u));
+    musicSetup (s, keplerPeriod (kStar, a));
+}
+
+// Луна у планеты-носителя, планета — на почти круговой орбите вокруг Солнца-носителя:
+// быстрая мелодия в поле планеты и медленная — в поле Солнца, созвучием.
+// Планета тяжёлая, чтобы её зона (радиус Хилла ≈ 10) была большой: луна летает далеко от
+// планеты и на схеме видна отдельно, а не сидит в планете.
+void musMoon (BodySystem& s)
+{
+    Body sun = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    const double aP = 28, eP = 0.25, mP = 350;
+    Body planet = kepler ("Planet", mP, kMusCol[3], Role::Carrier, kStar + mP, aP, eP, 180, 0);
+    planet.radius = 1.0f;
+    planet.scale = 1; // Major
+    const double aM = 2.8, eM = 0.5; // апоцентр ≈ 0.4 радиуса Хилла планеты в её перицентре — луна не улетает
+    Body moon = kepler ("Moon", kLight, kMusCol[0], Role::Extractor, mP, aM, eM, 0, 0, 0, planet.position, planet.velocity);
+    sun.octaveField = 1.04 * (aP * (1 + eP) + aM * (1 + eM));
+    planet.octaveField = 1.04 * aM * (1 + eM);
+    // луна — вокруг планеты; апоцентр не дальше ~0.45 радиуса Хилла
+    add (s, sun); add (s, planet); add (s, around (moon, 1u << 1, 0.8, 4.6));
+    musicSetup (s, keplerPeriod (kStar, aP));
+    s.softening = 0.05;
+}
+
+// Две тональности: широкая пара носителей (Major / Natural Minor), у каждого — своя
+// комета, периоды 3:2. Две мелодии в двух ладах; пара медленно кружит.
+void musTwoKeys (BodySystem& s)
+{
+    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Minor", 500, 2, 0.45f, 0.65f, 1.0f);
+    binaryPair (a, b, 36, 0);
+    // апоцентры ≤ ¼ расстояния пары — кометы не перетягивает к соседу
+    const double a1 = 4, e1 = 0.7, a2 = a1 * std::pow (1.5, 2.0 / 3.0), e2 = 0.6;
+    a.octaveField = 1.1 * a1 * (1 + e1); // сосед слегка раскачивает орбиты — запас
+    b.octaveField = 1.1 * a2 * (1 + e2);
+    Body ca = kepler ("Comet A", kLight, kMusCol[0], Role::Extractor, 500, a1, e1, 180, 0, 0, a.position, a.velocity);
+    Body cb = kepler ("Comet B", kLight, kMusCol[1], Role::Extractor, 500, a2, e2, 180, 120, 8, b.position, b.velocity);
+    // у каждой кометы — своя звезда; апоцентр ≤ ¼ расстояния пары
+    add (s, a); add (s, b); add (s, around (ca, 1u, 0, 9)); add (s, around (cb, 1u << 1, 0, 9));
+    musicSetup (s, keplerPeriod (500, a2) * 2);
+}
+
+// Созвучия: тесная пара носителей, комета вокруг обоих всегда в двух полях —
+// две ноты сразу, каждая по своему ладу.
+void musChords (BodySystem& s)
+{
+    Body a = star ("Dorian", 520, 9, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Lydian", 480, 11, 0.45f, 0.65f, 1.0f);
+    binaryPair (a, b, 2, 0);
+    const double ae = 16, ee = 0.4; // перицентр ≈ 5 × размера пары — орбита устойчива
+    a.octaveField = b.octaveField = 1.04 * (ae * (1 + ee) + 1.2);
+    add (s, a); add (s, b);
+    // вокруг пары; перицентр ≥ 4 размеров пары
+    add (s, around (kepler ("Comet", kLight, kMusCol[1], Role::Extractor, 1000, ae, ee, 180, 0, 5), 0b11u, 8));
+    musicSetup (s, keplerPeriod (1000, ae));
+}
+
+// Маятник (задача Ситникова): пара носителей кружит в плоскости, извлекатель качается
+// вдоль оси сквозь их центр — вверх-вниз по нотам, как маятник.
+void musPendulum (BodySystem& s)
+{
+    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Minor Pent", 500, 4, 0.45f, 0.65f, 1.0f);
+    binaryPair (a, b, 10, 0);
+    // старт в центре: ½v² − 2·500/5 = −1000/r_max → r_max ≈ 9.8 (подъём ≈ 8.4)
+    Body e = makeBody ("Pendulum", kLight, 0.6f, kMusCol[2][0], kMusCol[2][1], kMusCol[2][2], Role::Extractor);
+    e.velocity = { 0, 14, 0 };
+    a.octaveField = b.octaveField = 10.5;
+    add (s, a); add (s, b); add (s, e);
+    musicSetup (s, 8); // хвост — пара качаний
+}
+
+// Дыхание: извлекатель у Солнца, а тяжёлый носитель-странник на длинной вытянутой
+// орбите раз за свой виток подходит близко — его ноты то появляются, то исчезают.
+void musBreathing (BodySystem& s)
+{
+    Body sun = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    const double aW = 50, eW = 0.5, mW = 200;
+    Body w = kepler ("Wanderer", mW, kMusCol[4], Role::Carrier, kStar + mW, aW, eW, 180, 0, 10);
+    w.radius = 1.4f;
+    w.scale = 8; // Blues
+    const double a = 9, e = 0.6;
+    sun.octaveField = 1.1 * a * (1 + e);   // странник раскачивает орбиту — запас
+    w.octaveField = 40;                    // у перицентра странника планета заходит в его поле
+    add (s, sun); add (s, w);
+    add (s, around (kepler ("Planet", kLight, kMusCol[0], Role::Extractor, kStar, a, e, 180, 0), 1u, 0, 14.5)); // дальше — странник захватывает
+    musicSetup (s, keplerPeriod (kStar + mW, aW));
+}
+
+// Ансамбль: тесная пара носителей и четыре кометы с периодами 1 : 3/2 : 2 : 3.
+void musEnsemble (BodySystem& s)
+{
+    Body a = star ("Major", 600, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Minor Pent", 400, 4, 0.45f, 0.65f, 1.0f);
+    binaryPair (a, b, 1.5, 0);
+    // перицентры ≥ 4 размеров пары — кометы не выбрасывает
+    const double ratio[4] { 1, 1.5, 2, 3 }, ecc[4] { 0.4, 0.5, 0.55, 0.6 }, peri[4] { 0, 90, 200, 300 },
+                 mean[4] { 180, 40, 250, 120 }, incl[4] { 0, 8, -6, 12 };
+    static const char* names[4] { "Voice 1", "Voice 2", "Voice 3", "Voice 4" };
+    double reach = 0;
+    add (s, a); add (s, b);
+    for (int i = 0; i < 4; ++i)
+    {
+        const double ai = 10 * std::pow (ratio[i], 2.0 / 3.0);
+        reach = std::max (reach, ai * (1 + ecc[i]));
+        add (s, around (kepler (names[i], kLight, kMusCol[i], Role::Extractor, 1000, ai, ecc[i], mean[i], peri[i], incl[i]), 0b11u, 8));
+    }
+    s[0].octaveField = s[1].octaveField = 1.04 * (reach + 0.8);
+    musicSetup (s, keplerPeriod (1000, 10 * std::pow (3.0, 2.0 / 3.0)));
+}
+
+// ── 3Body MIDI: тело между звёздами ────────────────────────────────────────
+//
+// У каждой звезды — свои кольца нот и свой лад: тело пересекает кольцо любой
+// звезды — бьётся её нота, в пересечении полей — созвучие. Звёзды закреплены
+// (pinned): энергия тела сохраняется, улететь ему некуда — петляет вечно.
+// С двумя звёздами орбиты правильные (задача двух неподвижных центров),
+// с тремя — хаотичные, но в пределах системы.
+
+Body fixedStar (const char* name, double mass, int scale, Vec3 pos, double field, float r, float g, float b)
+{
+    Body c = makeBody (name, mass, (float) (1.0 + 0.0012 * mass), r, g, b, Role::Carrier);
+    c.scale = scale;
+    c.position = pos;
+    c.pinned = true;
+    c.octaveField = field;
+    return c;
+}
+
+Body wanderer (const char* name, int colour, Vec3 pos, Vec3 vel)
+{
+    Body b = makeBody (name, kLight, 0.6f, kMusCol[colour][0], kMusCol[colour][1], kMusCol[colour][2], Role::Extractor);
+    b.position = pos;
+    b.velocity = vel;
+    return b;
+}
+
+void betweenSetup (BodySystem& s, double trailTime)
+{
+    s.softening = 0.6;
+    s.precise = true;
+    s.presetFields = true;
+    s.trailTime = 0.6 * trailTime;
+
+    // ручки орбиты: центр — все звёзды; перицентра «у центра» нет — тело ныряет между звёздами
+    std::uint32_t stars = 0;
+    for (int i = 0; i < s.count; ++i)
+        if (s[i].role == Role::Carrier) stars |= 1u << i;
+    for (int i = 0; i < s.count; ++i)
+        if (s[i].role == Role::Extractor) { s[i].orbitAround = stars; s[i].orbitPeriMin = 1e-3; s[i].orbitLoose = true; }
+}
+
+// Восьмёрка вокруг двух равных звёзд: мелодия A, переход, мелодия B.
+void btwTwoStar8 (BodySystem& s)
+{
+    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Dorian", 500, 9, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
+    add (s, wanderer ("Wanderer", 2, { 0, 0, 0.5 }, { 8.5, 0, 8.5 }));
+    betweenSetup (s, 8);
+}
+
+// Тяжёлая и лёгкая звезда: розетка вокруг тяжёлой с заходами к лёгкой.
+void btwWeave (BodySystem& s)
+{
+    add (s, fixedStar ("Minor Pent", 800, 4, { -4, 0, 0 }, 15, 1.0f, 0.62f, 0.3f));
+    add (s, fixedStar ("Major Pent", 200, 5, { 10, 0, 0 }, 9, 0.6f, 0.9f, 1.0f));
+    add (s, wanderer ("Weaver", 0, { -4, 0, 8 }, { 10.2, 0, 0 }));
+    betweenSetup (s, 8);
+}
+
+// Качели: тело падает к середине между звёздами, проходит её и уходит на другую сторону.
+void btwSwing (BodySystem& s)
+{
+    add (s, fixedStar ("Mixolydian", 500, 12, { -7, 0, 0 }, 14, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Major", 500, 1, { 7, 0, 0 }, 14, 0.45f, 0.65f, 1.0f));
+    add (s, wanderer ("Swing", 1, { 0, 0, 9 }, { 2.0, 0, 0 }));
+    betweenSetup (s, 8);
+}
+
+// Три звезды треугольником: хаотичное петляние, три лада по очереди и созвучиями.
+void btwTriangle (BodySystem& s)
+{
+    const double R = 8;
+    for (int k = 0; k < 3; ++k)
+    {
+        static const char* names[3] { "Major", "Dorian", "Mixolydian" };
+        static const int scales[3] { 1, 9, 12 };
+        const double a = k * 120 * kDeg + 90 * kDeg;
+        add (s, fixedStar (names[k], 400, scales[k], { R * std::cos (a), 0, R * std::sin (a) }, 12,
+                           kMusCol[k + 3][0], kMusCol[k + 3][1], kMusCol[k + 3][2]));
+    }
+    add (s, wanderer ("Wanderer", 0, { 0, 0, -1 }, { 10, 0, 3 }));
+    betweenSetup (s, 8);
+}
+
+// Три звезды в ряд: тело ходит вдоль ряда — лады сменяются по цепочке.
+void btwLine (BodySystem& s)
+{
+    add (s, fixedStar ("Lydian", 300, 11, { -12, 0, 0 }, 11, 0.75f, 0.6f, 1.0f));
+    add (s, fixedStar ("Major", 400, 1, { 0, 0, 0 }, 11, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Mixolydian", 300, 12, { 12, 0, 0 }, 11, 0.5f, 1.0f, 0.95f));
+    add (s, wanderer ("Wanderer", 1, { -6, 0, 4 }, { 9, 0, 2 }));
+    betweenSetup (s, 8);
+}
+
+// Три неравные звезды: главная тональность и две редкие.
+void btwThreeKeys (BodySystem& s)
+{
+    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 17, 1.0f, 0.62f, 0.3f));
+    add (s, fixedStar ("Dorian", 250, 9, { 14, 0, 6 }, 8, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Minor Pent", 150, 4, { -9, 0, 13 }, 7, 0.6f, 1.0f, 0.7f));
+    add (s, wanderer ("Wanderer", 3, { 0, 0, -9 }, { 9.2, 0, 0 }));
+    betweenSetup (s, 8);
+}
+
+// Два тела, две звезды: восьмёрка вокруг обеих и тесная вытянутая орбита у одной.
+void btwTwoBodies (BodySystem& s)
+{
+    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Natural Minor", 500, 2, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
+    add (s, wanderer ("Eight", 2, { 0, 0, 0.5 }, { 8.5, 0, 8.5 }));
+    add (s, wanderer ("Close", 1, { 6, 0, 7 }, { -5, 0, 0 }));
+    betweenSetup (s, 8);
+}
+
+// Звёзды кружат парой (не закреплены), тело петляет между ними — хаос: через
+// много минут тело может вылететь, тогда Reset.
+void btwBinaryWanderer (BodySystem& s)
+{
+    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Dorian", 500, 9, 0.45f, 0.65f, 1.0f);
+    binaryPair (a, b, 12, 0);
+    a.octaveField = b.octaveField = 13;
+    add (s, a); add (s, b);
+    // старт подобран перебором: в широкой области стартов (и при сдвигах ±0.005) тело
+    // живёт > 10 мин, ~7 переходов между звёздами в минуту, половину времени — в обоих полях
+    add (s, wanderer ("Wanderer", 2, { 0, 0, 2 }, { -4.5, 0, -3 }));
+    betweenSetup (s, 8);
+}
+
+// Подобие: всё ×k по расстоянию, скорости ×1/√k, время ×k^1.5 (а темп на ×1 — прежний
+// через timeScale), смягчение ×k. Динамика та же самая (устойчивость пресета сохраняется),
+// а тела — прежнего размера: на схеме между ними больше места.
+void spread (BodySystem& s, double k)
+{
+    const double t = std::pow (k, 1.5);
+    for (int i = 0; i < s.count; ++i)
+    {
+        auto& b = s[i];
+        b.position = b.position * k;
+        b.velocity = b.velocity * (1 / std::sqrt (k));
+        b.octaveField *= k;
+        b.orbitPeriMin *= k;
+        b.orbitApoMax *= k;
+    }
+    s.softening *= k;
+    s.timeScale *= t;
+    s.trailTime *= t;
+    s.loopPeriod *= t;
+}
+
+// Схема важнее масштаба: насколько развести пресет и каким сделать тела, чтобы спутник
+// не подходил к своему центру ближе ~3 его радиусов, а тесные пары не сливались.
+void layoutForScheme (BodySystem& s, Scenario sc)
+{
+    auto radius = [&] (int i, float r) { if (i < s.count) s[i].radius = r; };
+    switch (sc)
+    {
+        case Scenario::MusComet:       spread (s, 3); break;
+        case Scenario::MusResonance21: spread (s, 3); break;
+        case Scenario::MusResonance32: spread (s, 3); break;
+        case Scenario::MusCanon:       spread (s, 2.5); break;
+        case Scenario::MusMoon:        radius (1, 0.6f); spread (s, 1.5); break;
+        case Scenario::MusTwoKeys:     radius (0, 1.2f); radius (1, 1.2f); spread (s, 3); break;
+        case Scenario::MusChords:      radius (0, 1.2f); radius (1, 1.2f); spread (s, 3); break;
+        case Scenario::MusBreathing:   spread (s, 2); break;
+        case Scenario::MusEnsemble:    radius (0, 1.0f); radius (1, 1.0f); spread (s, 3); break;
+        case Scenario::BtwBinaryWanderer: radius (0, 1.2f); radius (1, 1.2f); spread (s, 2); break;
+        default: break;
+    }
+}
+
 } // namespace
 
 double Mulberry32::next()
@@ -247,6 +707,39 @@ const char* scenarioLabel (Scenario s)
         case Scenario::StarPlanets:  return "Star + planets (4)";
         case Scenario::SolarSystem:  return "Solar system (7)";
         case Scenario::Swarm:        return "Gravity swarm (10)";
+        case Scenario::FigFigure8:    return "Figure-8 (exact)";
+        case Scenario::FigLagrange:   return "Lagrange triangle";
+        case Scenario::FigEuler:      return "Euler line";
+        case Scenario::FigButterfly1: return "Butterfly I";
+        case Scenario::FigButterfly2: return "Butterfly II";
+        case Scenario::FigButterfly3: return "Butterfly III";
+        case Scenario::FigMoth1:      return "Moth I";
+        case Scenario::FigMoth2:      return "Moth II";
+        case Scenario::FigMoth3:      return "Moth III";
+        case Scenario::FigBumblebee:  return "Bumblebee";
+        case Scenario::FigDragonfly:  return "Dragonfly";
+        case Scenario::FigGoggles:    return "Goggles";
+        case Scenario::FigYinYang1:   return "Yin-Yang I";
+        case Scenario::FigYinYang2:   return "Yin-Yang II";
+        case Scenario::FigYarn:       return "Yarn";
+        case Scenario::MusComet:       return "Comet (2)";
+        case Scenario::MusResonance21: return "Resonance 2:1 (3)";
+        case Scenario::MusResonance32: return "Resonance 3:2 (3)";
+        case Scenario::MusCanon:       return "Canon (4)";
+        case Scenario::MusMoon:        return "Moon (3)";
+        case Scenario::MusTwoKeys:     return "Two keys (4)";
+        case Scenario::MusChords:      return "Chords (3)";
+        case Scenario::MusPendulum:    return "Pendulum (3)";
+        case Scenario::MusBreathing:   return "Breathing (3)";
+        case Scenario::MusEnsemble:    return "Ensemble (6)";
+        case Scenario::BtwTwoStar8:       return "Two-star 8";
+        case Scenario::BtwWeave:          return "Weave";
+        case Scenario::BtwSwing:          return "Swing";
+        case Scenario::BtwTriangle:       return "Triangle (3 stars)";
+        case Scenario::BtwLine:           return "Line (3 stars)";
+        case Scenario::BtwThreeKeys:      return "Three keys";
+        case Scenario::BtwTwoBodies:      return "Two bodies, two stars";
+        case Scenario::BtwBinaryWanderer: return "Binary + wanderer (chaos)";
         default:                     return "?";
     }
 }
@@ -261,13 +754,54 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed)
         case Scenario::StarPlanets:  starPlanets (s); break;
         case Scenario::SolarSystem:  solarSystem (s); break;
         case Scenario::Swarm:        swarm (s); break;
+        //                                                p1        p2        T (натур.)  сек  носитель  maxDist
+        case Scenario::FigFigure8:    suvakov (s, 0.347111, 0.532728,  6.32600, 10, 2, 2.00); break;
+        case Scenario::FigButterfly1: suvakov (s, 0.306893, 0.125507,  6.23418, 10, 2, 1.54); break;
+        case Scenario::FigButterfly2: suvakov (s, 0.392955, 0.097579,  7.00380, 11, 2, 1.62); break;
+        case Scenario::FigButterfly3: suvakov (s, 0.405916, 0.230163, 13.86669, 15, 2, 1.71); break;
+        case Scenario::FigMoth1:      suvakov (s, 0.464445, 0.396060, 14.89387, 16, 2, 2.16); break;
+        case Scenario::FigMoth2:      suvakov (s, 0.439166, 0.452968, 28.66967, 24, 2, 2.26); break;
+        case Scenario::FigMoth3:      suvakov (s, 0.383444, 0.377364, 25.83941, 22, 2, 1.80); break;
+        case Scenario::FigBumblebee:  suvakov (s, 0.184279, 0.587188, 63.53441, 40, 0, 2.17); break;
+        case Scenario::FigDragonfly:  suvakov (s, 0.080584, 0.588836, 21.27197, 20, 0, 2.03); break;
+        case Scenario::FigGoggles:    suvakov (s, 0.083300, 0.127889, 10.46492, 13, 2, 1.52); break;
+        case Scenario::FigYinYang1:   suvakov (s, 0.513938, 0.304736, 17.32918, 18, 2, 2.16); break;
+        case Scenario::FigYinYang2:   suvakov (s, 0.282699, 0.327209, 10.96361, 13, 2, 1.59); break;
+        case Scenario::FigYarn:       suvakov (s, 0.559064, 0.349192, 55.50254, 35, 2, 2.58); break;
+        case Scenario::FigLagrange:   figLagrange (s); break;
+        case Scenario::FigEuler:      figEuler (s); break;
+        case Scenario::MusComet:       musComet (s); break;
+        case Scenario::MusResonance21: musResonance (s, 2.0); break;
+        case Scenario::MusResonance32: musResonance (s, 1.5); break;
+        case Scenario::MusCanon:       musCanon (s); break;
+        case Scenario::MusMoon:        musMoon (s); break;
+        case Scenario::MusTwoKeys:     musTwoKeys (s); break;
+        case Scenario::MusChords:      musChords (s); break;
+        case Scenario::MusPendulum:    musPendulum (s); break;
+        case Scenario::MusBreathing:   musBreathing (s); break;
+        case Scenario::MusEnsemble:    musEnsemble (s); break;
+        case Scenario::BtwTwoStar8:       btwTwoStar8 (s); break;
+        case Scenario::BtwWeave:          btwWeave (s); break;
+        case Scenario::BtwSwing:          btwSwing (s); break;
+        case Scenario::BtwTriangle:       btwTriangle (s); break;
+        case Scenario::BtwLine:           btwLine (s); break;
+        case Scenario::BtwThreeKeys:      btwThreeKeys (s); break;
+        case Scenario::BtwTwoBodies:      btwTwoBodies (s); break;
+        case Scenario::BtwBinaryWanderer: btwBinaryWanderer (s); break;
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
+    layoutForScheme (s, sc);
     if (randomize)
         randomizeSystem (s, seed);
-    recenterCOM (s);
-    zeroMomentum (s);
+    bool pinned = false;
+    for (int i = 0; i < s.count; ++i) pinned = pinned || s[i].pinned;
+    if (! pinned) // закреплённые звёзды — импульс не сохраняется, центровать нечего
+    {
+        recenterCOM (s);
+        zeroMomentum (s);
+    }
+    assignOrbitCentres (s); // ручки орбиты — у каждого незакреплённого тела
     return s;
 }
 

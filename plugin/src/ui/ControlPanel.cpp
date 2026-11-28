@@ -248,7 +248,7 @@ ControlPanel::ControlPanel (ThreeBodyPadProcessor& p, std::function<void()> view
 
     // ── система ──
     header ("3-Body Pad");
-    for (int i = 0; i < tb::kNumScenarios; ++i)
+    for (int i = 0; i < tb::kNumPadScenarios; ++i)
         scenarioBox.addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
     scenarioBox.onChange = [this]
     {

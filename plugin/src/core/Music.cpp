@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 
 namespace tb {
 
@@ -97,11 +98,114 @@ void fitOctaveFields (BodySystem& sys)
     for (int c = 0; c < sys.count; ++c)
     {
         if (sys[c].role != Role::Carrier) continue;
+        if (sys.presetFields && sys[c].octaveField > 0) continue; // поле задал сценарий (вся орбита, не стартовая точка)
         if (far[c] <= 0) // извлекателей рядом нет — по самому дальнему телу
             for (int j = 0; j < sys.count; ++j)
                 if (j != c) far[c] = std::max (far[c], (sys[j].position - sys[c].position).length());
         sys[c].octaveField = far[c] > 0 ? 1.25 * far[c] : 0.0;
     }
+}
+
+double RingLayout::ringAt (double d) const
+{
+    if (d <= edge[0]) return 0.0;
+    for (int k = 0; k <= last; ++k)
+        if (d < edge[k + 1])
+            return k + (d - edge[k]) / std::max (1e-12, edge[k + 1] - edge[k]);
+    return last + 1.0;
+}
+
+int fieldScaleSteps (int scale, std::uint16_t customMask, int defaultScale, int steps[12])
+{
+    int n = 0;
+    if (scale == kCustomScale)
+    {
+        for (int b = 0; b < 12; ++b)
+            if (customMask & (1u << b)) steps[n++] = b;
+        if (n == 0) steps[n++] = 0; // пустой лад — одна тоника
+        return n;
+    }
+    const ScaleDef& s = kScales[(scale >= 0 && scale < kNumScales) ? scale
+                              : (defaultScale >= 0 && defaultScale < kNumScales ? defaultScale : 4)];
+    for (int i = 0; i < s.len; ++i) steps[n++] = s.steps[i];
+    return n;
+}
+
+RingLayout makeRingLayout (const FieldNotes& n, int scale, double radius, double inner, int globalRoot, int defaultScale)
+{
+    RingLayout L;
+    int steps[12];
+    const int len = fieldScaleSteps (scale, n.customMask, defaultScale, steps);
+    const int octaves = std::clamp (n.octaves, 1, 4);
+    L.last = std::min (len * octaves, kMaxRings - 1);
+    const int root = (n.root >= 0 ? n.root : globalRoot) + 12 * std::clamp (n.shift, -2, 2);
+    for (int k = 0; k <= L.last; ++k)
+    {
+        const int kk = n.inverted ? L.last - k : k;
+        const int note = root + 12 * (kk / len) + steps[kk % len];
+        L.note[k] = std::clamp (note, kMinMidi, kMaxMidi);
+    }
+
+    // границы: y(x) по кривой Безье (0,0)–(x1,y1)–(x2,y2)–(1,1), x = номер границы / число колец
+    constexpr int kSamples = 96;
+    double cx[kSamples + 1], cy[kSamples + 1];
+    for (int i = 0; i <= kSamples; ++i)
+    {
+        const double t = (double) i / kSamples, u = 1 - t;
+        const double b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
+        cx[i] = b1 * n.curve[0] + b2 * n.curve[2] + b3;
+        cy[i] = b1 * n.curve[1] + b2 * n.curve[3] + b3;
+        if (i > 0) { cx[i] = std::max (cx[i], cx[i - 1]); cy[i] = std::max (cy[i], cy[i - 1]); } // загиб назад — выпрямить
+    }
+    cx[kSamples] = cy[kSamples] = 1;
+    auto yAt = [&] (double x)
+    {
+        int i = 1;
+        while (i < kSamples && cx[i] < x) ++i;
+        const double dx = cx[i] - cx[i - 1];
+        return dx > 1e-12 ? cy[i - 1] + (cy[i] - cy[i - 1]) * (x - cx[i - 1]) / dx : cy[i];
+    };
+    const int rings = L.last + 1;
+    double w[kMaxRings], sum = 0;
+    double prev = 0;
+    for (int k = 0; k < rings; ++k)
+    {
+        const double y = yAt ((double) (k + 1) / rings);
+        w[k] = std::max (y - prev, 0.15 / rings); // самое узкое — не меньше 15 % средней
+        prev = y;
+        sum += w[k];
+    }
+    // минимум держится и после нормировки: лишнее снимается с широких колец
+    for (int it = 0; it < 12; ++it)
+    {
+        double total = 0;
+        for (int k = 0; k < rings; ++k) total += w[k];
+        for (int k = 0; k < rings; ++k) w[k] = std::max (w[k] / total, 0.15 / rings);
+    }
+    sum = 0;
+    for (int k = 0; k < rings; ++k) sum += w[k];
+    const double span = std::max (0.0, radius - inner);
+    L.edge[0] = inner;
+    for (int k = 0; k < rings; ++k)
+        L.edge[k + 1] = L.edge[k] + span * w[k] / sum;
+    L.edge[rings] = std::max (radius, inner);
+    return L;
+}
+
+void fitCentreField (BodySystem& sys)
+{
+    double m = 0;
+    Vec3 c;
+    for (int i = 0; i < sys.count; ++i) { m += sys[i].mass; c += sys[i].position * sys[i].mass; }
+    if (m > 0) c = c * (1.0 / m);
+    double far = 0;
+    for (int i = 0; i < sys.count; ++i)
+        far = std::max (far, (sys[i].position - c).length() + (sys[i].role == Role::Carrier ? octaveFieldRadius (sys[i]) : 0.0));
+    sys.centre.octaveField = far > 0 ? 1.15 * far : 0.0;
+    sys.centre.role = Role::Carrier;
+    sys.centre.radius = 0; // кольца — от самого центра
+    std::snprintf (sys.centre.name, sizeof (sys.centre.name), "Centre");
+    sys.centre.color[0] = sys.centre.color[1] = 0.85f; sys.centre.color[2] = 0.9f;
 }
 
 void midiToColor (int midi, float rgb[3])

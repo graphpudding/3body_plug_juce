@@ -4,7 +4,8 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     : AudioProcessorEditor (&p),
       processorRef (p),
       scene (p),
-      panel (p, [this] { scene.syncFromViewState(); })
+      panel (p, [this] { scene.syncFromViewState(); }),
+      strip (p)
 {
     setLookAndFeel (&lnf);
 
@@ -13,6 +14,8 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (8);
     addAndMakeVisible (viewport);
+    strip.onSelect = [this] { panel.selectionChanged(); };
+    addAndMakeVisible (strip);
 
     setResizable (true, true);
     setResizeLimits (820, 560, 2560, 1600);
@@ -78,6 +81,7 @@ void ThreeBodyMidiEditor::resized()
     scene.setBounds (getLocalBounds());
     auto panelArea = getLocalBounds().reduced (14).removeFromLeft (kPanelWidth);
     viewport.setBounds (panelArea);
-    panel.setSize (kPanelWidth - viewport.getScrollBarThickness(), panel.getIdealHeight());
+    strip.setBounds (panelArea.getRight() + 12, 14, getWidth() - panelArea.getRight() - 26, 34);
+    panel.setSize (kPanelWidth - viewport.getScrollBarThickness(), juce::jmax (panel.getIdealHeight(), panelArea.getHeight()));
     scene.setPanelBounds (panelArea);
 }

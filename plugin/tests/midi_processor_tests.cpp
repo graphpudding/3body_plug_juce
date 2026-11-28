@@ -202,6 +202,7 @@ static void testState()
     a->setBodyMass (0, 3.5);
     a->setBodyVoidNote (2, 43);
     a->setBodyMute (3, true);
+    a->setBodyFieldScale (0, 2.0);
     setParam (*a, mid::snap, 0.25f);
     setParam (*a, mid::bendRange, 12.0f);
     juce::MemoryBlock mb;
@@ -214,6 +215,7 @@ static void testState()
     CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "state: body edits");
     CHECK (c.edits[2].hasVoid && c.edits[2].voidNote == 43 && b->getBaseSystem()[2].voidNote == 43, "state: space note");
     CHECK (c.edits[3].mute && ! c.edits[2].mute, "state: mute");
+    CHECK (c.edits[0].hasField && std::abs (b->getBaseSystem()[0].fieldScale - 2.0) < 1e-9, "state: field size");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
     CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::snap)->load() - 0.25f) < 1e-3, "state: snap");
     CHECK ((int) b->getAPVTS().getRawParameterValue (mid::bendRange)->load() == 12, "state: bend range");
@@ -221,6 +223,93 @@ static void testState()
     run (*b, l, 0.5, 256);
     CHECK (l.badOff == 0, "restored: events ok");
     std::printf ("state ok\n");
+}
+
+// Размер поля: авто под конструкцию, ползунок Field — множитель к нему.
+static void testFieldSize()
+{
+    auto p = makeProcessor (48000, 256);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    setParam (*p, mid::run, 0.0f);
+    run (*p, l, 0.05, 256);
+    SceneSnapshot s1, s2;
+    p->copySnapshot (s1);
+    p->setBodyFieldScale (0, 1.5);
+    run (*p, l, 0.05, 256);
+    p->copySnapshot (s2);
+    CHECK (s1.bodies[0].role == tb::Role::Carrier && s1.bodies[0].fieldRadius > 0, "auto field fitted");
+    CHECK (std::abs (s2.bodies[0].fieldRadius / s1.bodies[0].fieldRadius - 1.5) < 1e-3,
+           "field 150%%: radius %.2f → %.2f", s1.bodies[0].fieldRadius, s2.bodies[0].fieldRadius);
+    p->resetSystem(); // Reset сбрасывает правки — снова авто
+    run (*p, l, 0.05, 256);
+    p->copySnapshot (s2);
+    CHECK (std::abs (s2.bodies[0].fieldRadius - s1.bodies[0].fieldRadius) < 1e-3, "reset → auto field");
+    std::printf ("field size ok\n");
+}
+
+
+// Ручки орбиты: правка тела и макро сохраняются в проекте; Reset — к сценарию.
+static void testOrbitState()
+{
+    auto a = makeProcessor (48000, 256);
+    a->loadScenario (tb::Scenario::MusComet, false);
+    CHECK (a->hasOrbitKnobs() && a->nominalOrbit (1).valid && a->getBaseSystem()[0].orbitRoot,
+           "comet: own knobs on the comet, the sun's knobs drive orbits around it");
+    a->setBodyOrbit (1, 0.3, 0.8);
+    Listener l;
+    run (*a, l, 1.0, 256);
+    juce::MemoryBlock mb;
+    a->getStateInformation (mb);
+    auto b = makeProcessor (48000, 256);
+    b->setStateInformation (mb.getData(), (int) mb.getSize());
+    const auto& e = b->getConfig().edits[1];
+    CHECK (e.hasOrbit && std::abs (e.orbitShape - 0.3) < 1e-9 && std::abs (e.orbitSize - 0.8) < 1e-9, "state: orbit knobs");
+    run (*b, l, 0.5, 256);
+    CHECK (l.badOff == 0, "orbit: events ok");
+    a->loadScenario (tb::Scenario::BtwTwoStar8, false);
+    CHECK (a->hasOrbitKnobs() && ! a->nominalOrbit (0).valid && ! a->getBaseSystem()[0].orbitRoot, "pinned star: no knobs");
+    // ручки центрального тела ведут орбиты вокруг него
+    auto c = makeProcessor (48000, 256);
+    c->loadScenario (tb::Scenario::MusComet, false);
+    run (*c, l, 0.2, 256);
+    SceneSnapshot s0, s1;
+    c->copySnapshot (s0);
+    c->setBodyOrbit (0, -0.4, 1.0);
+    run (*c, l, 0.2, 256);
+    c->copySnapshot (s1);
+    CHECK (s0.bodies[1].targetE > 0.8f && std::abs (s1.bodies[1].targetE - (s0.bodies[1].targetE - 0.4f)) < 0.02f,
+           "sun Sh -0.4 → comet target e %.2f → %.2f", s0.bodies[1].targetE, s1.bodies[1].targetE);
+    std::printf ("orbit state ok\n");
+}
+
+// Ноты поля носителя и поле центра масс сохраняются в проекте и доходят до снимка.
+static void testFieldNotes()
+{
+    auto a = makeProcessor (48000, 256);
+    a->loadScenario (tb::Scenario::MusComet, false);
+    tb::FieldNotes n;
+    n.octaves = 2; n.shift = -1; n.root = 50; n.inverted = true; n.customMask = 0x0091; n.curve[1] = 0.1f;
+    a->setBodyNotes (0, n);
+    a->setBodyScale (0, tb::kCustomScale);
+    a->setCentreOn (true);
+    a->setBodyScale (ThreeBodyMidiProcessor::kCentre, 2);
+    Listener l;
+    run (*a, l, 0.3, 256);
+    SceneSnapshot s;
+    a->copySnapshot (s);
+    CHECK (s.bodies[0].rings.last == 6, "custom 3 notes × 2 octaves → 7 rings (got %d)", s.bodies[0].rings.last + 1);
+    CHECK (s.bodies[0].rings.note[0] == 50 - 12 + 24, "inverted, shifted: top note at the carrier (%d)", s.bodies[0].rings.note[0]);
+    CHECK (s.centreOn && s.centreRings.last == 7 && s.centreRings.edge[8] > 30, "centre field on, natural minor");
+    juce::MemoryBlock mb;
+    a->getStateInformation (mb);
+    auto b = makeProcessor (48000, 256);
+    b->setStateInformation (mb.getData(), (int) mb.getSize());
+    const auto& e = b->getConfig().edits[0];
+    CHECK (e.hasNotes && e.notes.octaves == 2 && e.notes.shift == -1 && e.notes.root == 50 && e.notes.inverted
+           && e.notes.customMask == 0x0091 && std::abs (e.notes.curve[1] - 0.1f) < 1e-4, "state: field notes");
+    CHECK (b->getConfig().centreOn && b->getConfig().centre.scale == 2, "state: centre field");
+    std::printf ("field notes ok\n");
 }
 
 int main()
@@ -232,6 +321,9 @@ int main()
     testFixedValues();
     testMpe();
     testState();
+    testFieldSize();
+    testOrbitState();
+    testFieldNotes();
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

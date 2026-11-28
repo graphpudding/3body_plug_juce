@@ -30,7 +30,7 @@ ThreeBodyPadEditor::ThreeBodyPadEditor (ThreeBodyPadProcessor& p)
     //   THREEBODY_SCENARIO=n — сценарий при открытии; THREEBODY_GPU=1 — включить GPU;
     //   THREEBODY_SNAPSHOT=/path/shot.png — через THREEBODY_SNAPSHOT_MS (4000) снимок окна и панели.
     if (const auto sc = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SCENARIO", {}); sc.isNotEmpty())
-        processorRef.loadScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, sc.getIntValue()), false);
+        processorRef.loadScenario ((tb::Scenario) juce::jlimit (0, tb::kNumPadScenarios - 1, sc.getIntValue()), false);
     if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_GPU", {}) == "1")
         setGpu (true);
     if (const auto ed = juce::SystemStats::getEnvironmentVariable ("THREEBODY_EDIT", {}); ed.isNotEmpty())

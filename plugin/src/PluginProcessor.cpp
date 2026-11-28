@@ -262,7 +262,7 @@ void ThreeBodyPadProcessor::applyCommand (const Command& c)
     switch (c.type)
     {
         case Command::Rebuild:
-            sim.setSystem (tb::buildScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, c.ivalue), c.flag, c.seed));
+            sim.setSystem (tb::buildScenario ((tb::Scenario) juce::jlimit (0, tb::kNumPadScenarios - 1, c.ivalue), c.flag, c.seed));
             chain.releaseAll();
             stepAccumulator = 0;
             ++generation;
@@ -556,7 +556,7 @@ void ThreeBodyPadProcessor::setStateInformation (const void* data, int sizeInByt
     config = {};
     if (sys.isValid())
     {
-        config.scenario = (tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, (int) sys.getProperty ("scenario", 0));
+        config.scenario = (tb::Scenario) juce::jlimit (0, tb::kNumPadScenarios - 1, (int) sys.getProperty ("scenario", 0));
         config.randomize = (bool) sys.getProperty ("randomize", false);
         config.seed = (std::uint32_t) (juce::int64) sys.getProperty ("seed", 1);
         for (const auto& b : sys)
