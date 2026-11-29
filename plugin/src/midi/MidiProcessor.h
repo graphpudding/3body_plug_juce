@@ -28,11 +28,11 @@ struct MidiSystemConfig
         bool hasSpeed = false; double speed = 0;
         bool hasRole = false;  tb::Role role = tb::Role::Carrier;
         bool hasScale = false; int scale = tb::kDefaultScale;
-        bool hasVoid = false;  int voidNote = -1;   // −1 — общая нота космоса
         bool hasField = false; double fieldScale = 1; // носитель: размер поля × авто
         bool hasOrbit = false; double orbitShape = 0, orbitSize = 1; // ручки орбиты: e и × полуоси
         bool hasNotes = false; tb::FieldNotes notes;     // носитель: тоника, октавы, сдвиг, направление, свой лад, кривая колец
         bool mute = false;                          // тело летает, но нот не шлёт
+        bool split = false;                         // извлекатель: свой MIDI-канал на каждое поле и на Space
     };
 
     tb::Scenario scenario = tb::Scenario::Figure8;
@@ -40,8 +40,9 @@ struct MidiSystemConfig
     std::uint32_t seed = 1;
     std::uint32_t rebuildId = 0;     // растёт на каждый Reset — аудио пересобирает систему
     std::array<BodyEdit, tb::kMaxBodies> edits {};
-    bool centreOn = false;           // поле центра масс
-    BodyEdit centre;                 // его лад / ноты / размер
+    tb::SpaceMode spaceMode = tb::SpaceMode::Off; // Space: Off / Fill / Sequence, с центром в центре сцены
+    bool spaceOver = false;          // Space звучит и поверх полей носителей
+    BodyEdit space;                  // его лад / ноты / аккорд / размер колец
 };
 
 class ThreeBodyMidiProcessor : public juce::AudioProcessor,
@@ -103,17 +104,24 @@ public:
     void setBodySpeed (int i, double v);
     void setBodyRole (int i, tb::Role r);
     void setBodyScale (int i, int scale);
-    void setBodyVoidNote (int i, int note);  // −1 — общая
     void setBodyMute (int i, bool mute);
     void setBodyFieldScale (int i, double scale);   // носитель: размер поля × авто-размер
 
     static constexpr double kFieldScaleMin = 0.25, kFieldScaleMax = 4.0;
 
-    // Поле центра масс — «тело» с номером kCentre для setBodyScale / setBodyNotes / setBodyFieldScale.
-    static constexpr int kCentre = tb::kMaxBodies;
+    // Space — «тело» с номером kSpace для setBodyScale / setBodyNotes / setBodyFieldScale.
+    static constexpr int kSpace = tb::kMaxBodies;
     void setBodyNotes (int i, const tb::FieldNotes& n);
-    void setCentreOn (bool on);
-    bool centreOn() const { return config.centreOn; }
+    void setSpaceMode (tb::SpaceMode m);
+    tb::SpaceMode spaceMode() const { return config.spaceMode; }
+    void setSpaceOver (bool over);
+    bool spaceOver() const { return config.spaceOver; }
+
+    // Каналы (режим Channels): Split — свой канал извлекателю на каждое поле и на Space.
+    void setBodySplit (int i, bool split);
+    tb::ChannelMap channelMap() const { return tb::makeChannelMap (baseSystem); }
+    bool canSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true) <= 16; }
+    int channelsIfSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true); }
 
     // Ручки орбиты тела: shape — эксцентриситет, size — × номинальной полуоси.
     void setBodyOrbit (int i, double shape, double size);
@@ -146,7 +154,7 @@ private:
     void flush (juce::MidiBuffer& midi, int sampleOffset);
     void publishSnapshot (int numSamples);
     void applyOrbitKnobs (const MidiSystemConfig& c);
-    void applyCentre (const MidiSystemConfig& c);
+    void applySpace (const MidiSystemConfig& c);
     static void saveNotes (juce::ValueTree& t, const tb::FieldNotes& n);
     static void loadNotes (const juce::ValueTree& t, MidiSystemConfig::BodyEdit& e);
 

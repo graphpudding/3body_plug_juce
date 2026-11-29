@@ -45,8 +45,9 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         const int k = juce::jlimit (0, 11, (int) (e.position.x / ((float) getWidth() / 12.0f)));
-        if (k == 0) return; // тоника — всегда в ладу
-        mask ^= (std::uint16_t) (1u << k);
+        const auto next = (std::uint16_t) (mask ^ (1u << k));
+        if (next == 0) return; // последнюю ноту лада не выключить — пустого лада нет
+        mask = next;
         repaint();
         if (onChange) onChange (mask);
     }
@@ -65,7 +66,7 @@ public:
     void set (const float* c, const tb::RingLayout& layout, juce::Colour col)
     {
         bool same = true;
-        for (int k = 0; k < 4; ++k) same = same && c[k] == curve[k];
+        for (int k = 0; k < 4; ++k) same = same && std::abs (c[k] - curve[k]) < 1e-6f;
         if (same && ! dragging && layout.last == rings.last && layout.note[0] == rings.note[0] && layout.note[layout.last] == rings.note[rings.last]
             && col == colour)
             return;

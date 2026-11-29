@@ -28,6 +28,8 @@ struct SceneSnapshot
         tb::RingLayout rings;        // 3Body MIDI: раскладка колец поля носителя (ноты, границы)
         int noteCount = 0;           // MPE: ноты тела в нескольких полях, от ближнего носителя
         float pitches[4] {};
+        std::uint32_t channelMask = 0; // 3Body MIDI: каналы, на которых сейчас звучат ноты тела (бит ch, 1…16)
+        std::uint32_t sourceMask = 0;  // 3Body MIDI: откуда ноты — бит носителя, бит 31 — Space
 
         // 3Body MIDI: орбита тела (ручки Shape / Size)
         std::uint32_t orbitAround = 0; // центр орбиты (маска тел) — хвост меряется оборотами вокруг него
@@ -54,10 +56,10 @@ struct SceneSnapshot
     double cpu = 0;                  // загрузка аудиоблока, 0…1
     int root = 48;                   // для подписи интервала
 
-    // 3Body MIDI: поле центра масс
-    bool centreOn = false;
-    float centreX = 0, centreY = 0, centreZ = 0;
-    tb::RingLayout centreRings;
+    // 3Body MIDI: Space — с центром в центре сцены; кольца — в режиме Sequence
+    tb::SpaceMode spaceMode = tb::SpaceMode::Off;
+    tb::RingLayout spaceRings;
+    bool mpe = false;                // выход MPE: каналы раздаются на лету, подписи каналов не нужны
 };
 
 // Параметры поля носителя, нужные сцене для границ.

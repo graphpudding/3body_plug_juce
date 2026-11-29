@@ -192,20 +192,16 @@ RingLayout makeRingLayout (const FieldNotes& n, int scale, double radius, double
     return L;
 }
 
-void fitCentreField (BodySystem& sys)
+void fitSpaceField (BodySystem& sys)
 {
-    double m = 0;
-    Vec3 c;
-    for (int i = 0; i < sys.count; ++i) { m += sys[i].mass; c += sys[i].position * sys[i].mass; }
-    if (m > 0) c = c * (1.0 / m);
     double far = 0;
     for (int i = 0; i < sys.count; ++i)
-        far = std::max (far, (sys[i].position - c).length() + (sys[i].role == Role::Carrier ? octaveFieldRadius (sys[i]) : 0.0));
-    sys.centre.octaveField = far > 0 ? 1.15 * far : 0.0;
-    sys.centre.role = Role::Carrier;
-    sys.centre.radius = 0; // кольца — от самого центра
-    std::snprintf (sys.centre.name, sizeof (sys.centre.name), "Centre");
-    sys.centre.color[0] = sys.centre.color[1] = 0.85f; sys.centre.color[2] = 0.9f;
+        far = std::max (far, sys[i].position.length() + (sys[i].role == Role::Carrier ? octaveFieldRadius (sys[i]) : 0.0));
+    sys.space.octaveField = far > 0 ? 1.15 * far : 0.0;
+    sys.space.role = Role::Carrier;
+    sys.space.radius = 0; // кольца — от самого центра
+    std::snprintf (sys.space.name, sizeof (sys.space.name), "Space");
+    sys.space.color[0] = sys.space.color[1] = 0.85f; sys.space.color[2] = 0.9f;
 }
 
 void midiToColor (int midi, float rgb[3])

@@ -41,7 +41,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         AudioParameterIntAttributes().withStringFromValueFunction (note)));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { scale, 1 }, "Scale", scales, 4));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
-        StringArray { "Channel per body", "MPE (one synth)" }, 1));
+        StringArray { "Channels", "MPE (one synth)" }, 1));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
 
     return layout;

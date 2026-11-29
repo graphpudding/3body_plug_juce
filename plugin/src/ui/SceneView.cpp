@@ -334,7 +334,7 @@ void SceneView::paint (juce::Graphics& g)
     drawBloom();
     lap (4);
 
-    if (pxScale == 1.0f)
+    if (frame.getWidth() == getWidth()) // масштаб 1 — без пересчёта
         g.drawImageAt (frame, 0, 0);
     else
         g.drawImageTransformed (frame, juce::AffineTransform::scale (1.0f / pxScale));
@@ -399,7 +399,6 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
     const float field = fp.fieldRadius;
     const int root = fp.root;
     const auto col = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.3f));
-    const auto ringCol = raster::rgba (juce::Colour::fromFloatRGBA (0.5f, 0.52f, 0.6f, 0.13f));
     const bool rings = processor.showNoteLabels();
 
     // width — толщина в логических пикселях: толстая линия = несколько сдвинутых тонких
@@ -451,15 +450,15 @@ void SceneView::drawFieldEdges (const raster::Canvas& cv)
         circle (c, r, raster::rgba (tint.withAlpha (0.7f)), 2.4f);
     }
 
-    // поле центра масс — нейтральным цветом, край — пунктиром не нужен: чуть ярче колец
-    if (rings && snap.centreOn && snap.centreRings.valid())
+    // Space (Sequence) — кольца от центра сцены нейтральным цветом, край чуть ярче колец
+    if (rings && snap.spaceMode == tb::SpaceMode::Sequence && snap.spaceRings.valid())
     {
-        const V3 c { snap.centreX, snap.centreY, snap.centreZ };
+        const V3 c {};
         const auto edge = raster::rgba (juce::Colour::fromFloatRGBA (0.88f, 0.88f, 0.96f, 0.6f));
         const auto ring = raster::rgba (juce::Colour::fromFloatRGBA (0.88f, 0.88f, 0.96f, 0.3f));
-        for (int k = 1; k <= snap.centreRings.last; ++k)
-            circle (c, (float) snap.centreRings.edge[k], ring, 1.6f);
-        circle (c, (float) snap.centreRings.edge[snap.centreRings.last + 1], edge, 2.4f);
+        for (int k = 1; k <= snap.spaceRings.last; ++k)
+            circle (c, (float) snap.spaceRings.edge[k], ring, 1.6f);
+        circle (c, (float) snap.spaceRings.edge[snap.spaceRings.last + 1], edge, 2.4f);
     }
 }
 
@@ -482,9 +481,9 @@ void SceneView::drawOrbits (const raster::Canvas& cv)
         const auto col = juce::Colour::fromFloatRGBA (base[i].color[0], base[i].color[1], base[i].color[2], 1.0f)
                              .interpolatedWith (juce::Colours::white, 0.35f);
 
-        auto ellipse = [&] (float a, float e, float alpha, bool dashed)
+        auto ellipse = [&] (float a, float e, float opacity, bool dashed)
         {
-            const auto rgba = raster::rgba (col.withAlpha (alpha * fade));
+            const auto rgba = raster::rgba (col.withAlpha (opacity * fade));
             const float bAxis = a * std::sqrt (juce::jmax (0.0f, 1.0f - e * e));
             const int seg = 160;
             juce::Point<float> pa, pb;
@@ -732,8 +731,8 @@ void SceneView::drawLabels (juce::Graphics& g)
         ringLabels ({ b.x, b.y, b.z }, b.rings, -0.6f + 1.9f * (float) carrierNo++, bodyRadius (i),
                     bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.6f).withAlpha (0.7f));
     }
-    if (snap.centreOn)
-        ringLabels ({ snap.centreX, snap.centreY, snap.centreZ }, snap.centreRings, 2.5f, 0.0f,
+    if (snap.spaceMode == tb::SpaceMode::Sequence)
+        ringLabels ({}, snap.spaceRings, 2.5f, 0.0f,
                     juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.55f));
 
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
@@ -747,10 +746,10 @@ void SceneView::drawLabels (juce::Graphics& g)
 
         juce::String text;
         if (! b.sounding) text = "-";
-        else if (b.isVoid) text = "space";
         else
         {
-            // в пересечении полей — все ноты тела (созвучие), ближний носитель первым
+            // в пересечении полей — все ноты тела (созвучие), ближний носитель первым; вне полей — Space
+            if (b.isVoid) text << "space ";
             const int count = juce::jmax (1, b.noteCount);
             for (int k = 0; k < count; ++k)
             {
@@ -758,6 +757,14 @@ void SceneView::drawLabels (juce::Graphics& g)
                 const int iv = note - snap.root;
                 if (k > 0) text << "  ";
                 text << names[((note % 12) + 12) % 12] << " " << (iv > 0 ? "+" : "") << iv;
+            }
+            // режим Channels: на каких каналах сейчас ноты тела
+            if (! snap.mpe && b.channelMask != 0)
+            {
+                text << "  " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << " Ch ";
+                bool first = true;
+                for (int ch = 1; ch <= 16; ++ch)
+                    if ((b.channelMask >> ch) & 1u) { text << (first ? "" : "+") << ch; first = false; }
             }
         }
 

@@ -50,6 +50,72 @@ int bendValue (double semitones, int range)
     return std::clamp ((int) std::lround (8192.0 + semitones / r * 8192.0), 0, 16383);
 }
 
+namespace {
+// Раскладка каналов с заданными флагами Split (без проверки на 16).
+int layoutChannels (const BodySystem& sys, const bool* split, ChannelMap* out)
+{
+    int carriers[kMaxBodies], nc = 0;
+    for (int c = 0; c < sys.count; ++c)
+        if (sys[c].role == Role::Carrier) carriers[nc++] = c;
+    int ch = 1;
+    for (int i = 0; i < sys.count; ++i)
+    {
+        if (sys[i].role != Role::Extractor) continue;
+        if (split[i])
+        {
+            for (int k = 0; k < nc; ++k)
+            {
+                if (out != nullptr) out->field[i][carriers[k]] = ch;
+                ++ch;
+            }
+            if (out != nullptr) { out->space[i] = ch; out->split[i] = true; }
+            ++ch;
+        }
+        else
+        {
+            if (out != nullptr) out->single[i] = ch;
+            ++ch;
+        }
+    }
+    return ch - 1;
+}
+} // namespace
+
+bool ChannelMap::operator== (const ChannelMap& o) const
+{
+    return used == o.used && std::equal (std::begin (single), std::end (single), std::begin (o.single))
+        && std::equal (std::begin (space), std::end (space), std::begin (o.space))
+        && std::equal (std::begin (split), std::end (split), std::begin (o.split))
+        && std::equal (&field[0][0], &field[0][0] + kMaxBodies * kMaxBodies, &o.field[0][0]);
+}
+
+ChannelMap makeChannelMap (const BodySystem& sys)
+{
+    bool split[kMaxBodies] {};
+    for (int i = 0; i < sys.count; ++i)
+        split[i] = sys[i].role == Role::Extractor && sys[i].splitChannels;
+    // не влезает в 16 — снять Split с последних (роли сменились, а флаги остались)
+    for (int i = sys.count - 1; i >= 0 && layoutChannels (sys, split, nullptr) > 16; --i)
+        split[i] = false;
+    ChannelMap m;
+    m.used = layoutChannels (sys, split, &m);
+    if (m.used > 16) // извлекателей больше 16 — лишние без канала
+    {
+        for (int i = 0; i < sys.count; ++i)
+            if (m.single[i] > 16) m.single[i] = 0;
+        m.used = 16;
+    }
+    return m;
+}
+
+int channelsNeeded (const BodySystem& sys, int body, bool split)
+{
+    bool flags[kMaxBodies] {};
+    for (int i = 0; i < sys.count; ++i)
+        flags[i] = sys[i].role == Role::Extractor && (i == body ? split : sys[i].splitChannels);
+    return layoutChannels (sys, flags, nullptr);
+}
+
 void MidiVoices::reset()
 {
     for (auto& v : voices) v = {};
@@ -61,6 +127,7 @@ void MidiVoices::reset()
     std::memset (noteRefs, 0, sizeof (noteRefs));
     clock = 0;
     configured = false;
+    haveMap = false;
 }
 
 void MidiVoices::allNotesOff (MidiEventList& out)
@@ -102,7 +169,6 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
         if (b.role != Role::Extractor || (p.muteMask >> i) & 1u) continue;
         const double speed = b.velocity.length();
         const int first = n;
-        int best = -1;
 
         for (int c = 0; c < sys.count && n < kMaxVoices; ++c)
         {
@@ -119,6 +185,7 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             t.key = voiceKey (i, c);
             t.body = i;
             t.carrier = c;
+            t.source = c;
             t.root = p.root;
             t.scale = scale;
             if (octave)
@@ -134,42 +201,62 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             }
             t.proximity = eff > 0 ? 1.0 - d / eff : 0.0;
             t.speed = speed;
-            if (best < 0 || t.proximity > out[best].proximity) best = n;
             out[n++] = t;
         }
 
-        // поле центра масс: самое большое — тело играет и его ноту
-        if (p.octave && sys.centreOn && n < kMaxVoices && layouts[kCentreLayout].valid())
+        // Space: вне полей носителей (или поверх них — Over)
+        const bool inField = n > first;
+        if (p.octave && sys.spaceMode != SpaceMode::Off && (sys.spaceOver || ! inField))
         {
-            const auto& L = layouts[kCentreLayout];
-            const double d = (b.position - centrePos).length();
-            if (d <= L.edge[L.last + 1])
+            if (sys.spaceMode == SpaceMode::Sequence && layouts[kSpaceLayout].valid() && n < kMaxVoices)
             {
-                Target t;
-                t.key = voiceKey (i, kCentreSource);
-                t.body = i;
-                t.layout = kCentreLayout;
-                t.ring = L.ringAt (d);
-                t.lastRing = L.last;
-                t.proximity = 0.5 * (1.0 - d / L.edge[L.last + 1]); // ведёт канал только без носителей
-                t.speed = speed;
-                if (best < 0 || t.proximity > out[best].proximity) best = n;
-                out[n++] = t;
+                const auto& L = layouts[kSpaceLayout];
+                const double d = b.position.length();
+                if (d <= L.edge[L.last + 1])
+                {
+                    Target t;
+                    t.key = voiceKey (i, kSpaceSource);
+                    t.body = i;
+                    t.source = kSpaceSource;
+                    t.layout = kSpaceLayout;
+                    t.ring = L.ringAt (d);
+                    t.lastRing = L.last;
+                    t.proximity = 0.5 * (1.0 - d / L.edge[L.last + 1]); // канал ведёт, только если нет носителя
+                    t.speed = speed;
+                    out[n++] = t;
+                }
+            }
+            else if (sys.spaceMode == SpaceMode::Fill)
+            {
+                const auto& sn = sys.space.notes;
+                const int root = (sn.root >= 0 ? sn.root : p.root) + 12 * std::clamp (sn.shift, -2, 2);
+                for (int k = 0; k < 12 && n < kMaxVoices; ++k)
+                    if ((sn.chordMask >> k) & 1u)
+                    {
+                        Target t;
+                        t.key = voiceKey (i, kSpaceChordSource + k);
+                        t.body = i;
+                        t.source = kSpaceChordSource + k;
+                        t.pitch = std::clamp (root + k, 0, 127);
+                        t.isVoid = true;
+                        t.chord = true;
+                        t.proximity = -1.0; // бенд канала ведёт поле, а не аккорд
+                        t.speed = speed;
+                        out[n++] = t;
+                    }
             }
         }
 
-        if (best >= 0)
-            out[best].primary = true;
-        else if (n == first && p.outside == OutsideMode::VoidNote
-                 && (b.voidNote >= 0 || p.voidNote >= 0)) // ни своей, ни общей ноты — гаснет
+        if (n == first && p.outside == OutsideMode::VoidNote
+            && (b.voidNote >= 0 || p.voidNote >= 0)) // ни своей, ни общей ноты — гаснет
         {
             Target t;
             t.key = voiceKey (i, kVoidSource);
             t.body = i;
+            t.source = kVoidSource;
             t.pitch = b.voidNote >= 0 ? b.voidNote : p.voidNote;
             t.speed = speed;
             t.isVoid = true;
-            t.primary = true;
             out[n++] = t;
         }
     }
@@ -188,10 +275,10 @@ MidiVoices::Voice* MidiVoices::findVoice (std::uint32_t key)
     return nullptr;
 }
 
-int MidiVoices::allocateChannel (const MidiVoiceParams& p, int body) const
+int MidiVoices::allocateChannel (const MidiVoiceParams& p, const Target& t) const
 {
     if (p.mode == MidiOutMode::Channels)
-        return std::clamp (body + 1, 1, 16);
+        return t.channel >= 1 && t.channel <= 16 ? t.channel : -1;
 
     bool busy[17] {};
     for (const auto& v : voices)
@@ -292,24 +379,42 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
     for (int i = 0; i < sys.count; ++i)
         speedPeak[i] = std::max (sys[i].velocity.length(), speedPeak[i] * peakDecay);
 
-    // раскладки полей на этот тик (носители и центр масс)
+    // раскладки полей на этот тик (носители и Space)
     if (p.octave)
     {
         for (int c = 0; c < sys.count; ++c)
             if (sys[c].role == Role::Carrier && octaveFieldRadius (sys[c]) > 0)
                 layouts[c] = makeRingLayout (sys[c], p.root, p.defaultScale);
-        if (sys.centreOn)
-        {
-            double m = 0; Vec3 c;
-            for (int j = 0; j < sys.count; ++j) { m += sys[j].mass; c += sys[j].position * sys[j].mass; }
-            centrePos = m > 0 ? c * (1.0 / m) : Vec3 {};
-            const double r = octaveFieldRadius (sys.centre);
-            layouts[kCentreLayout] = makeRingLayout (sys.centre.notes, sys.centre.scale, r, 0.0, p.root, p.defaultScale);
-        }
+        if (sys.spaceMode == SpaceMode::Sequence)
+            layouts[kSpaceLayout] = makeRingLayout (sys.space.notes, sys.space.scale, octaveFieldRadius (sys.space), 0.0,
+                                                    p.root, p.defaultScale);
+        else
+            layouts[kSpaceLayout] = {};
     }
+
+    // раскладка каналов сменилась (Split, роли, сценарий) — сначала погасить всё на старых каналах
+    const ChannelMap map = makeChannelMap (sys);
+    if (haveMap && p.mode == MidiOutMode::Channels && map != channelMap)
+        allNotesOff (out);
+    channelMap = map;
+    haveMap = true;
 
     Target targets[kMaxVoices];
     const int n = collectTargets (sys, p, targets);
+
+    // каналы и кто ведёт бенд канала: ближний к носителю голос на этом канале (аккорд Space — последним)
+    for (int k = 0; k < n; ++k)
+        targets[k].channel = p.mode == MidiOutMode::Channels ? channelMap.of (targets[k].body, targets[k].source) : 0;
+    for (int k = 0; k < n; ++k)
+    {
+        bool lead = true;
+        if (p.mode == MidiOutMode::Channels)
+            for (int j = 0; j < n && lead; ++j)
+                if (j != k && targets[j].channel == targets[k].channel
+                    && (targets[j].proximity > targets[k].proximity || (targets[j].proximity == targets[k].proximity && j < k)))
+                    lead = false;
+        targets[k].primary = lead;
+    }
 
     for (auto& v : voices) v.seen = false;
 
@@ -320,7 +425,8 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         if (v.used)
         {
             bool alive = false;
-            for (int k = 0; k < n && ! alive; ++k) alive = targets[k].key == v.key;
+            for (int k = 0; k < n && ! alive; ++k)
+                alive = targets[k].key == v.key && (p.mode != MidiOutMode::Channels || targets[k].channel == v.channel);
             if (! alive)
             {
                 stopNote (v, out);
@@ -343,7 +449,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
 
         if (v == nullptr)
         {
-            const int ch = allocateChannel (p, t.body);
+            const int ch = allocateChannel (p, t);
             if (ch < 0) continue; // MPE: все 15 каналов заняты
             for (auto& slot : voices)
                 if (! slot.used) { v = &slot; break; }
@@ -365,6 +471,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         v->carrier = t.carrier;
         v->isVoid = t.isVoid;
         v->primary = t.primary;
+        v->source = t.source;
         v->sinceSend += dt;
 
         const int ccProx = ccFrom01 (t.proximity);
@@ -436,6 +543,8 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         info.pitches[pos] = (float) v->note;
         px[pos] = t.proximity;
         info.noteCount = std::min (info.noteCount + 1, BodyVoiceInfo::kMaxNotes);
+        info.channelMask |= 1u << v->channel;
+        info.sourceMask |= t.source < kMaxBodies ? 1u << t.source : 1u << 31;
         if (pos == 0)
         {
             info.sounding = true;

@@ -20,25 +20,45 @@ public:
         const int sel = processor.selectedBody();
         chips.clear();
         ids.clear();
+        const auto map = processor.channelMap();
+        const bool mpe = processor.outputMode() == tb::MidiOutMode::Mpe;
         float x = 0;
         for (int i = 0; i <= base.count; ++i)
         {
-            const bool centre = i == base.count; // последняя плашка — поле центра масс
-            const int id = centre ? ThreeBodyMidiProcessor::kCentre : i;
-            const auto& b = centre ? base.centre : base[i];
+            const bool centre = i == base.count; // последняя плашка — Space
+            const int id = centre ? ThreeBodyMidiProcessor::kSpace : i;
+            const auto& b = centre ? base.space : base[i];
             const auto& live = snap.bodies[centre ? 0 : i];
             const bool extractor = ! centre && b.role == tb::Role::Extractor;
-            juce::String sub = centre ? juce::String (processor.centreOn() ? "field on" : "field off")
+            const auto mode = processor.spaceMode();
+            juce::String sub = centre ? juce::String (mode == tb::SpaceMode::Fill ? "fill" : mode == tb::SpaceMode::Sequence ? "rings" : "off")
                              : b.pinned ? "pinned star" : b.role == tb::Role::Carrier ? "carrier"
                              : b.role == tb::Role::Mute ? "mute" : "extractor";
-            if (! centre && extractor && i < snap.count && live.sounding && ! live.isVoid)
+            if (! centre && extractor && i < snap.count && live.sounding)
             {
                 sub.clear();
                 const int count = juce::jmax (1, live.noteCount);
                 for (int k = 0; k < count; ++k)
                     sub << (k ? " " : "") << mid::noteName (juce::roundToInt (live.noteCount > 0 ? live.pitches[k] : live.pitch));
             }
-            const juce::String name (centre ? "Centre" : b.name);
+            if (extractor && ! mpe) // каналы извлекателя: звучащие сейчас, а молчит — все его
+            {
+                std::uint32_t chans = i < snap.count && live.sounding ? live.channelMask : 0u;
+                if (chans == 0)
+                {
+                    if (map.split[i])
+                    {
+                        for (int c = 0; c < base.count; ++c) if (map.field[i][c] > 0) chans |= 1u << map.field[i][c];
+                        if (map.space[i] > 0) chans |= 1u << map.space[i];
+                    }
+                    else if (map.single[i] > 0) chans = 1u << map.single[i];
+                }
+                juce::String chText;
+                for (int c = 1; c <= 16; ++c)
+                    if ((chans >> c) & 1u) chText << (chText.isEmpty() ? "Ch " : "+") << c;
+                if (chText.isNotEmpty()) sub << "  " << chText;
+            }
+            const juce::String name (centre ? "Space" : b.name);
             const float w = 34.0f + juce::jmax (juce::GlyphArrangement::getStringWidth (juce::FontOptions (13.0f, juce::Font::bold), name),
                                                  juce::GlyphArrangement::getStringWidth (juce::FontOptions (11.0f), sub));
             const juce::Rectangle<float> r (x, 0, w, (float) getHeight());

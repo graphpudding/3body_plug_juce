@@ -12,7 +12,8 @@ namespace tb {
 constexpr int kNumScales = 13;
 constexpr int kMaxBands = 60;   // колец на носитель (как в веб-версии)
 constexpr int kVoidSource = 31; // «источник» голоса пустоты в ключе
-constexpr int kCentreSource = 30; // 3Body MIDI: «источник» — поле центра масс
+constexpr int kSpaceSource = 30; // 3Body MIDI: «источник» — кольца Space (Sequence)
+constexpr int kSpaceChordSource = 16; // 3Body MIDI: Space Fill — ноты аккорда, источники 16…27 (нота k от тоники)
 
 const char* scaleName (int idx);
 int scaleIndexByName (const char* name); // -1, если нет
@@ -40,8 +41,8 @@ int scaleLength (int scaleIdx);
 // (BodySystem::presetFields), не трогает — их подобрали по всей орбите.
 void fitOctaveFields (BodySystem& sys);
 
-// Поле центра масс: самое большое — 1.15 × самое дальнее от центра масс тело или край его поля.
-void fitCentreField (BodySystem& sys);
+// Space (Sequence): кольца от центра сцены до 1.15 × самого дальнего тела или края его поля.
+void fitSpaceField (BodySystem& sys);
 
 // Поле-октава носителя: радиус (авто × ручной множитель) и кольца. Кольца начинаются не
 // от центра, а от края тела (зазор = 2 радиуса тела, не больше 40 % поля): Root — первое

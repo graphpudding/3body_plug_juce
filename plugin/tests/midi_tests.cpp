@@ -174,11 +174,11 @@ static void testRingNotes()
             mv.update (sys, p, dt, ev);
             const int before = synth.noteOns;
             synth.play (ev);
-            if (synth.noteOns != before) struck.push_back (synth.ch[2].held.back());
-            CHECK (synth.ch[2].held.size() == 1, "scale %d: one note held (got %zu)", scale, synth.ch[2].held.size());
-            CHECK (synth.ch[2].range == 1, "RPN ±1 not sent (got %d)", synth.ch[2].range);
-            const double heard = synth.pitch (2);
-            const int note = synth.ch[2].held.front();
+            if (synth.noteOns != before) struck.push_back (synth.ch[1].held.back());
+            CHECK (synth.ch[1].held.size() == 1, "scale %d: one note held (got %zu)", scale, synth.ch[1].held.size());
+            CHECK (synth.ch[1].range == 1, "RPN ±1 not sent (got %d)", synth.ch[1].range);
+            const double heard = synth.pitch (1);
+            const int note = synth.ch[1].held.front();
             worstBend = std::max (worstBend, std::abs (heard - note));
             const double cont = snappedPitch (std::min (d / w, scaleLength (scale) + 0.5), p.root, scale, 0);
             worstPitch = std::max (worstPitch, std::abs (heard - std::clamp (cont, note - 1.0, note + 1.0)));
@@ -264,7 +264,7 @@ static void testChord()
         CHECK (std::abs (mv.info (2).pitches[0] - nA) < 1e-6 && std::abs (mv.info (2).pitches[1] - nB) < 1e-6,
                "mode %d: chord %.0f+%.0f, want %d+%d", mode, mv.info (2).pitches[0], mv.info (2).pitches[1], nA, nB);
         if (mode == 0)
-            CHECK (synth.ch[3].held.size() == 2, "channels: chord on the body's channel");
+            CHECK (synth.ch[1].held.size() == 2, "channels: chord on the body's channel (ch 1)");
 
         // ушли из второго поля — одна нота
         s = make (1.0);
@@ -296,11 +296,11 @@ static void testChord()
         auto s = make (0.0); // на равных расстояниях — одинаковая нота
         mv.update (s, p, 0.01, ev);
         synth.play (ev);
-        CHECK (synth.noteOns == 1 && synth.ch[3].held.size() == 1, "same note twice → one note on (%d)", synth.noteOns);
-        const int shared = synth.ch[3].held.front();
+        CHECK (synth.noteOns == 1 && synth.ch[1].held.size() == 1, "same note twice → one note on (%d)", synth.noteOns);
+        const int shared = synth.ch[1].held.front();
         s = make (2.9); // вплотную ко второму: его нота сменилась, первый держит прежнюю
         for (int k = 0; k < 3; ++k) { ev.clear(); mv.update (s, p, 0.01, ev); synth.play (ev); }
-        bool still = std::find (synth.ch[3].held.begin(), synth.ch[3].held.end(), shared) != synth.ch[3].held.end();
+        bool still = std::find (synth.ch[1].held.begin(), synth.ch[1].held.end(), shared) != synth.ch[1].held.end();
         const int want = ringToMidi ((int) (5.9 / octaveRingWidth (10, 0, 4)), p.root, 4);
         CHECK (still == (want == shared), "shared note cut by the other voice");
         CHECK (synth.dupOns == 0, "duplicate note on");
@@ -330,8 +330,8 @@ static void testOutside()
         if (mode == 0)
             CHECK (synth.held() == 0 && ! mv.info (1).sounding, "note off outside the field");
         else
-            CHECK (synth.held() == 1 && std::abs (synth.pitch (2) - p.voidNote) < 0.01 && mv.info (1).isVoid,
-                   "void note outside the field (%.2f)", synth.pitch (2));
+            CHECK (synth.held() == 1 && std::abs (synth.pitch (1) - p.voidNote) < 0.01 && mv.info (1).isVoid,
+                   "void note outside the field (%.2f)", synth.pitch (1));
 
         ev.clear();
         mv.allNotesOff (ev);
@@ -352,12 +352,12 @@ static void testOutside()
         sys[1].voidNote = 55;
         mv.update (sys, p, 0.01, ev);
         synth.play (ev);
-        CHECK (std::abs (synth.pitch (2) - 55) < 0.01, "per-body space note (%.2f)", synth.pitch (2));
+        CHECK (std::abs (synth.pitch (1) - 55) < 0.01, "per-body space note (%.2f)", synth.pitch (1));
         sys[1].voidNote = -1;
         ev.clear();
         for (int k = 0; k < 10; ++k) mv.update (sys, p, 0.01, ev);
         synth.play (ev);
-        CHECK (std::abs (synth.pitch (2) - p.voidNote) < 0.01, "default space note (%.2f)", synth.pitch (2));
+        CHECK (std::abs (synth.pitch (1) - p.voidNote) < 0.01, "default space note (%.2f)", synth.pitch (1));
 
         // как в плагине: общей ноты нет, Sp = Off — вне поля нота гаснет
         p.voidNote = -1;
@@ -417,7 +417,7 @@ static void testMpe()
     mv.update (s, p, 0.01, ev);
     synth.play (ev);
     // посередине между одинаковыми носителями обе ноты совпадают — на канале тела одна
-    CHECK (synth.held() == 1 && synth.ch[3].held.size() == 1, "channels mode after MPE: note on ch 3");
+    CHECK (synth.held() == 1 && synth.ch[1].held.size() == 1, "channels mode after MPE: note on ch 1 (first extractor)");
     std::printf ("mpe ok\n");
 }
 
@@ -723,22 +723,146 @@ static void testRingLayout()
     std::printf ("ring layout ok\n");
 }
 
-// Поле центра масс: включено — извлекатель играет и его ноту.
-static void testCentreField()
+static RingLayout ringLayoutOf (const BodySystem& s, int c, const MidiVoiceParams& p) { return makeRingLayout (s[c], p.root, p.defaultScale); }
+static double layoutRingAt (const BodySystem& s, int c, double d) { return makeRingLayout (s[c], 48, 4).ringAt (d); }
+
+// Space с центром в центре сцены: Sequence — кольца, Fill — нота или аккорд; Over — и поверх полей.
+static void testSpace()
 {
     auto p = octaveParams();
+    auto run = [&] (const BodySystem& s, VirtualSynth& synth)
+    {
+        MidiVoices mv; mv.reset(); MidiEventList ev;
+        mv.update (s, p, 0.01, ev);
+        synth.play (ev);
+        return mv.info (1);
+    };
+
     auto s = octaveBodies (5.0, 10.0);
-    s[0].radius = 0;
-    fitCentreField (s);
-    CHECK (s.centre.octaveField > 5.0, "centre field covers the system (%.1f)", s.centre.octaveField);
-    MidiVoices mv; mv.reset(); MidiEventList ev;
-    mv.update (s, p, 0.01, ev);
-    CHECK (mv.info (1).noteCount == 1, "centre off: one note");
-    s.centreOn = true;
-    MidiVoices mv2; mv2.reset(); ev.clear();
-    mv2.update (s, p, 0.01, ev);
-    CHECK (mv2.info (1).noteCount == 2, "centre on: two notes (got %d)", mv2.info (1).noteCount);
-    std::printf ("centre field ok\n");
+    fitSpaceField (s);
+    CHECK (s.space.octaveField > 5.0, "space rings cover the system (%.1f)", s.space.octaveField);
+
+    // Off: в поле — одна нота, вне поля — тишина
+    {
+        VirtualSynth synth;
+        CHECK (run (s, synth).noteCount == 1, "space off: one note in the field");
+        auto far = octaveBodies (15.0, 10.0);
+        VirtualSynth synth2;
+        CHECK (! run (far, synth2).sounding && synth2.held() == 0, "space off: silence outside");
+    }
+    // Sequence: в поле без Over — только поле, с Over — и Space; вне поля — кольцо Space
+    {
+        s.spaceMode = SpaceMode::Sequence;
+        VirtualSynth a;
+        CHECK (run (s, a).noteCount == 1, "sequence, not over: only the field");
+        s.spaceOver = true;
+        VirtualSynth b;
+        const auto info = run (s, b);
+        CHECK (info.noteCount == 2 && (info.sourceMask >> 31) == 1u, "sequence over the field: two notes (got %d)", info.noteCount);
+        s.spaceOver = false;
+
+        auto far = octaveBodies (12.0, 10.0);
+        far.spaceMode = SpaceMode::Sequence;
+        fitSpaceField (far);
+        VirtualSynth c;
+        const auto fi = run (far, c);
+        CHECK (fi.noteCount == 1 && fi.sourceMask == 1u << 31 && c.held() == 1, "sequence outside the field: space ring");
+    }
+    // Fill: вне поля — аккорд ровно на нотах (без бенда), в поле без Over — только поле
+    {
+        auto far = octaveBodies (40.0, 10.0);
+        far.spaceMode = SpaceMode::Fill;
+        far.space.notes.chordMask = 0x91; // тоника, терция, квинта
+        VirtualSynth synth;
+        const auto info = run (far, synth);
+        CHECK (synth.held() == 3 && info.isVoid, "fill: chord of three (got %d)", synth.held());
+        std::vector<int> want { p.root, p.root + 4, p.root + 7 }, got = synth.ch[1].held;
+        std::sort (got.begin(), got.end());
+        CHECK (got == want, "fill: chord notes from the tonic");
+        CHECK (synth.ch[1].bend == 8192, "fill: no bend");
+
+        auto in = octaveBodies (5.0, 10.0);
+        in.spaceMode = SpaceMode::Fill;
+        in.space.notes.chordMask = 0x91;
+        VirtualSynth synth2;
+        CHECK (run (in, synth2).noteCount == 1 && synth2.held() == 1, "fill, not over: only the field in the field");
+        in.spaceOver = true;
+        VirtualSynth synth3;
+        const auto both = run (in, synth3);
+        CHECK (both.noteCount == 4 && synth3.held() >= 3, "fill over the field: field note + chord (got %d)", both.noteCount);
+    }
+    std::printf ("space ok\n");
+}
+
+// Каналы: только извлекатели, подряд с 1; Split — свой канал на каждое поле и на Space.
+static void testChannelMap()
+{
+    BodySystem s;
+    s.count = 4;
+    s[0].mass = 8; s[0].role = Role::Carrier; s[0].octaveField = 10; s[0].position = { -3, 0, 0 };
+    s[1].mass = 8; s[1].role = Role::Carrier; s[1].octaveField = 10; s[1].position = { 3, 0, 0 };
+    s[0].radius = s[1].radius = 0;
+    s[2].mass = 0.01; s[2].role = Role::Extractor; s[2].position = { 0.5, 0, 0 };
+    s[3].mass = 0.01; s[3].role = Role::Extractor; s[3].position = { 40, 0, 0 };
+
+    auto m = makeChannelMap (s);
+    CHECK (m.single[2] == 1 && m.single[3] == 2 && m.used == 2 && m.single[0] == 0, "one channel per extractor, from 1");
+    CHECK (channelsNeeded (s, 2, true) == 4, "split needs carriers + space + others (%d)", channelsNeeded (s, 2, true));
+    s[2].splitChannels = true;
+    m = makeChannelMap (s);
+    CHECK (m.split[2] && m.field[2][0] == 1 && m.field[2][1] == 2 && m.space[2] == 3 && m.single[3] == 4 && m.used == 4,
+           "split: 1, 2, space 3, next body 4");
+    CHECK (m.of (2, 1) == 2 && m.of (2, kSpaceSource) == 3 && m.of (2, kSpaceChordSource + 4) == 3 && m.of (3, 0) == 4, "of()");
+
+    // в пересечении полей — две ноты на двух каналах, у каждой свой бенд
+    auto p = octaveParams();
+    MidiVoices mv; mv.reset();
+    VirtualSynth synth; MidiEventList ev;
+    for (int k = 0; k < 3; ++k) { ev.clear(); mv.update (s, p, 0.01, ev); synth.play (ev); }
+    CHECK (synth.ch[1].held.size() == 1 && synth.ch[2].held.size() == 1, "split: field notes on ch 1 and 2");
+    CHECK (mv.info (2).channelMask == ((1u << 1) | (1u << 2)), "info: channels 1+2");
+    const double want0 = snappedPitch (layoutRingAt (s, 0, 3.5), ringLayoutOf (s, 0, p), 0.0);
+    const double want1 = snappedPitch (layoutRingAt (s, 1, 2.5), ringLayoutOf (s, 1, p), 0.0);
+    CHECK (std::abs (synth.pitch (1) - want0) < 0.02 && std::abs (synth.pitch (2) - want1) < 0.02,
+           "split: each channel bends its own note (%.2f/%.2f, want %.2f/%.2f)", synth.pitch (1), synth.pitch (2), want0, want1);
+
+    // Split выключили — всё гаснет и звучит на одном канале
+    s[2].splitChannels = false;
+    for (int k = 0; k < 3; ++k) { ev.clear(); mv.update (s, p, 0.01, ev); synth.play (ev); }
+    CHECK (synth.ch[2].held.empty() && ! synth.ch[1].held.empty() && synth.noteOns - synth.noteOffs == (int) synth.ch[1].held.size(),
+           "split off: notes move to the body channel, none stuck");
+
+    // Space со Split — на своём канале
+    s[3].splitChannels = true;
+    s.spaceMode = SpaceMode::Fill;
+    VirtualSynth synth2; MidiVoices mv2; mv2.reset();
+    ev.clear(); mv2.update (s, p, 0.01, ev); synth2.play (ev);
+    m = makeChannelMap (s);
+    // Comet без Split — канал 1; Moon со Split — поля 2, 3, Space 4
+    CHECK (m.space[3] == 4 && synth2.ch[4].held.size() == 1, "split space: chord on the space channel");
+
+    // не влезает в 16 — Split снимается с последних
+    BodySystem big;
+    big.count = 10;
+    for (int i = 0; i < 10; ++i) { big[i].role = i < 6 ? Role::Carrier : Role::Extractor; big[i].splitChannels = true; }
+    const auto bm = makeChannelMap (big);
+    CHECK (bm.used <= 16 && bm.split[6] && bm.split[7] && ! bm.split[8] && ! bm.split[9], "overflow: split dropped from the last (%d)", bm.used);
+    CHECK (channelsNeeded (big, 9, true) > 16, "overflow: can't split");
+
+    // канал 16 доходит и до подписей (маска каналов шире 16 бит)
+    BodySystem full;
+    full.count = kMaxBodies;
+    full[0].mass = 8; full[0].role = Role::Carrier; full[0].octaveField = 5; full[0].radius = 0;
+    for (int i = 1; i < kMaxBodies; ++i) { full[i].mass = 0.01; full[i].role = Role::Extractor; full[i].position = { 2.0 + 0.1 * i, 0, 0 }; }
+    full[15].splitChannels = true;
+    full[15].position = { 50, 0, 0 };
+    full.spaceMode = SpaceMode::Fill;
+    const auto fm = makeChannelMap (full);
+    CHECK (fm.used == 16 && fm.space[15] == 16, "16 channels: last split space on ch 16 (%d)", fm.space[15]);
+    MidiVoices mv3; mv3.reset(); MidiEventList ev3; VirtualSynth synth3;
+    mv3.update (full, p, 0.01, ev3); synth3.play (ev3);
+    CHECK (synth3.ch[16].held.size() == 1 && (mv3.info (15).channelMask >> 16) == 1u, "ch 16 sounds and is reported");
+    std::printf ("channel map ok\n");
 }
 
 int main()
@@ -747,7 +871,8 @@ int main()
     testRingNotes();
     testRingGap();
     testRingLayout();
-    testCentreField();
+    testSpace();
+    testChannelMap();
     testNoFlutter();
     testChord();
     testOutside();

@@ -6,8 +6,9 @@
 // Каждая пара «извлекатель + носитель» — своя нота: в пересечении полей —
 // созвучие.
 //
-//   Channels — канал = номер тела (1…16). Ноты созвучия — на канале тела,
-//              бенд канала ведёт ближний носитель.
+//   Channels — каналы раздаются извлекателям подряд с 1 (makeChannelMap): по одному на
+//              извлекатель — ноты созвучия на его канале, бенд канала ведёт ближний
+//              носитель; со Split — свой канал на каждое поле и на Space.
 //   MPE      — нижняя зона: канал 1 — master, 2…16 — ноты, у каждой свой бенд.
 //
 // Без JUCE и без аллокаций: вызывается из аудиопотока.
@@ -61,6 +62,33 @@ struct MidiEventList
     }
 };
 
+// 3Body MIDI, режим Channels: какой извлекатель на какой канал. Каналы получают только
+// извлекатели, подряд с 1, по порядку тел: без Split — один канал на тело, со Split —
+// по каналу на каждого носителя (по порядку тел) и последний — на Space. Mute канал не
+// освобождает (разводка в DAW не едет). Не влезает в 16 — Split снимается с последних.
+struct ChannelMap
+{
+    int single[kMaxBodies] {};             // канал извлекателя без Split; 0 — не извлекатель
+    int field[kMaxBodies][kMaxBodies] {};  // Split: канал пары (извлекатель, носитель)
+    int space[kMaxBodies] {};              // Split: канал Space
+    bool split[kMaxBodies] {};             // Split действует
+    int used = 0;                          // сколько каналов занято
+
+    // канал голоса: source — индекс носителя или источник Space (kSpaceSource, аккорд, пустота)
+    int of (int body, int source) const
+    {
+        if (body < 0 || body >= kMaxBodies) return 0;
+        if (! split[body]) return single[body];
+        return source >= 0 && source < kMaxBodies ? field[body][source] : space[body];
+    }
+    bool operator== (const ChannelMap& o) const;
+    bool operator!= (const ChannelMap& o) const { return ! (*this == o); }
+};
+
+ChannelMap makeChannelMap (const BodySystem& sys);
+// Сколько каналов понадобится, если Split извлекателя body поставить в split.
+int channelsNeeded (const BodySystem& sys, int body, bool split);
+
 // Что сейчас играет тело (для UI и подписей на сцене).
 struct BodyVoiceInfo
 {
@@ -74,6 +102,9 @@ struct BodyVoiceInfo
     static constexpr int kMaxNotes = 4;
     int noteCount = 0;
     float pitches[kMaxNotes] {};
+
+    std::uint32_t channelMask = 0; // каналы, на которых сейчас звучат ноты тела (бит ch, 1…16)
+    std::uint32_t sourceMask = 0;  // откуда: бит носителя; бит 31 — Space
 };
 
 // Высота по «координате кольца» x = расстояние / ширина ступени.
@@ -100,7 +131,7 @@ public:
     const BodyVoiceInfo& info (int body) const { return infos[(size_t) body]; }
     int activeNotes() const;
 
-    static constexpr int kMaxVoices = 32;
+    static constexpr int kMaxVoices = 64;
     static constexpr double kMinSendInterval = 0.002; // бенд/CC не чаще раза в 2 мс
     static constexpr double kHysteresis = 0.2;        // доля кольца: насколько зайти в соседнее, чтобы сменить ноту
 
@@ -109,15 +140,18 @@ private:
     {
         std::uint32_t key = 0;
         int body = 0, carrier = -1;
+        int source = 0;         // носитель или источник Space — для канала
+        int channel = 0;        // Channels: канал по раскладке
         double ring = 0;        // координата кольца: кольцо k — [k, k+1)
         int lastRing = 0;       // последнее кольцо поля
         int root = 48, scale = 0;
-        int layout = -1;        // раскладка колец (3Body MIDI): номер носителя или kCentreLayout
+        int layout = -1;        // раскладка колец (3Body MIDI): номер носителя или kSpaceLayout
         double pitch = 0;       // пустота: нота космоса
         double proximity = 0;   // 0…1
         double speed = 0;
         bool isVoid = false;
-        bool primary = false;   // ближний носитель тела — его бенд ведёт канал (Channels)
+        bool primary = false;   // ведёт бенд своего канала (Channels): ближний носитель на канале
+        bool chord = false;     // нота аккорда Space Fill: ровно, бенд канала не ведёт
     };
 
     struct Voice
@@ -133,11 +167,12 @@ private:
         double sinceSend = 1e9;
         int lastCcProx = -1, lastCcSpeed = -1;
         bool isVoid = false, primary = false;
+        int source = 0;
     };
 
     int collectTargets (const BodySystem& sys, const MidiVoiceParams& p, Target* out) const;
     Voice* findVoice (std::uint32_t key);
-    int allocateChannel (const MidiVoiceParams& p, int body) const;
+    int allocateChannel (const MidiVoiceParams& p, const Target& t) const;
     void startNote (Voice& v, int note, const MidiVoiceParams& p, MidiEventList& out);
     void stopNote (Voice& v, MidiEventList& out);
     void sendBend (const Voice& v, const MidiVoiceParams& p, MidiEventList& out);
@@ -145,9 +180,10 @@ private:
     void ensureConfig (const MidiVoiceParams& p, MidiEventList& out);
     void sendRpn (int channel, int rpnLsb, int value, MidiEventList& out);
 
-    static constexpr int kCentreLayout = kMaxBodies; // поле центра масс
-    RingLayout layouts[kMaxBodies + 1];              // раскладки полей на этот тик
-    Vec3 centrePos;                                  // центр масс системы на этот тик
+    static constexpr int kSpaceLayout = kMaxBodies; // кольца Space
+    RingLayout layouts[kMaxBodies + 1];             // раскладки полей на этот тик
+    ChannelMap channelMap;                          // раскладка каналов на этот тик
+    bool haveMap = false;
     int noteOf (const Target& t, int ring) const;
 
     Voice voices[kMaxVoices];

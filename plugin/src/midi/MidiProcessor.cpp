@@ -67,22 +67,23 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         if (e.hasMass)  b.mass = e.mass;
         if (e.hasRole)  b.role = e.role;
         if (e.hasScale) b.scale = e.scale;
-        if (e.hasVoid)  b.voidNote = e.voidNote;
         if (e.hasField) b.fieldScale = e.fieldScale;
         if (e.hasNotes) b.notes = e.notes;
+        b.splitChannels = e.split;
     }
-    baseSystem.centreOn = config.centreOn;
-    if (config.centre.hasScale) baseSystem.centre.scale = config.centre.scale;
-    if (config.centre.hasField) baseSystem.centre.fieldScale = config.centre.fieldScale;
-    if (config.centre.hasNotes) baseSystem.centre.notes = config.centre.notes;
-    std::snprintf (baseSystem.centre.name, sizeof (baseSystem.centre.name), "Centre");
+    baseSystem.spaceMode = config.spaceMode;
+    baseSystem.spaceOver = config.spaceOver;
+    if (config.space.hasScale) baseSystem.space.scale = config.space.scale;
+    if (config.space.hasField) baseSystem.space.fieldScale = config.space.fieldScale;
+    if (config.space.hasNotes) baseSystem.space.notes = config.space.notes;
+    std::snprintf (baseSystem.space.name, sizeof (baseSystem.space.name), "Space");
 }
 
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
     if (s != config.scenario) // другие тела — Mute сбрасывается, камера — не за телом, которого нет
     {
-        for (auto& e : config.edits) e.mute = false;
+        for (auto& e : config.edits) { e.mute = false; e.split = false; }
         auto view = getViewState();
         if ((int) view.getProperty ("follow", -1) >= 0) view.setProperty ("follow", -1, nullptr); // снова за самым тяжёлым
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
@@ -103,11 +104,19 @@ void ThreeBodyMidiProcessor::resetSystem()
 {
     if (config.randomize)
         config.seed = config.seed * 1664525u + 1013904223u;
-    // Reset сбрасывает правки тел, но Mute сохраняет (как модули в Pad)
-    std::array<bool, tb::kMaxBodies> mutes {};
-    for (int i = 0; i < tb::kMaxBodies; ++i) mutes[(size_t) i] = config.edits[(size_t) i].mute;
+    // Reset сбрасывает правки тел, но Mute и Split сохраняет (как модули в Pad; разводка в DAW не едет)
+    std::array<bool, tb::kMaxBodies> mutes {}, splits {};
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        mutes[(size_t) i] = config.edits[(size_t) i].mute;
+        splits[(size_t) i] = config.edits[(size_t) i].split;
+    }
     config.edits = {};
-    for (int i = 0; i < tb::kMaxBodies; ++i) config.edits[(size_t) i].mute = mutes[(size_t) i];
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        config.edits[(size_t) i].mute = mutes[(size_t) i];
+        config.edits[(size_t) i].split = splits[(size_t) i];
+    }
     ++config.rebuildId;
     rebuildBaseSystem();
     publishConfig();
@@ -142,49 +151,58 @@ void ThreeBodyMidiProcessor::setBodyRole (int i, tb::Role r)
 
 void ThreeBodyMidiProcessor::setBodyScale (int i, int scale)
 {
-    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
-    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
+    if (i != kSpace && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kSpace ? config.space : config.edits[(size_t) i];
     e.hasScale = true; e.scale = scale;
-    (i == kCentre ? baseSystem.centre : baseSystem[i]).scale = scale;
+    (i == kSpace ? baseSystem.space : baseSystem[i]).scale = scale;
     publishConfig();
 }
 
 void ThreeBodyMidiProcessor::setBodyNotes (int i, const tb::FieldNotes& n)
 {
-    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
-    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
+    if (i != kSpace && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kSpace ? config.space : config.edits[(size_t) i];
     e.hasNotes = true;
     e.notes = n;
     e.notes.octaves = juce::jlimit (1, 4, n.octaves);
     e.notes.shift = juce::jlimit (-2, 2, n.shift);
     e.notes.root = n.root < 0 ? -1 : juce::jlimit (0, 127, n.root);
     for (auto& c : e.notes.curve) c = juce::jlimit (0.0f, 1.0f, c);
-    (i == kCentre ? baseSystem.centre : baseSystem[i]).notes = e.notes;
+    e.notes.chordMask = (std::uint16_t) (n.chordMask & 0xfff);
+    if (e.notes.chordMask == 0) e.notes.chordMask = 1;
+    (i == kSpace ? baseSystem.space : baseSystem[i]).notes = e.notes;
     publishConfig();
 }
 
-void ThreeBodyMidiProcessor::setCentreOn (bool on)
+void ThreeBodyMidiProcessor::setSpaceMode (tb::SpaceMode m)
 {
-    config.centreOn = on;
-    baseSystem.centreOn = on;
+    config.spaceMode = m;
+    baseSystem.spaceMode = m;
     publishConfig();
 }
 
-void ThreeBodyMidiProcessor::setBodyVoidNote (int i, int note)
+void ThreeBodyMidiProcessor::setSpaceOver (bool over)
+{
+    config.spaceOver = over;
+    baseSystem.spaceOver = over;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodySplit (int i, bool split)
 {
     if (i < 0 || i >= baseSystem.count) return;
-    auto& e = config.edits[(size_t) i];
-    e.hasVoid = true; e.voidNote = note < 0 ? -1 : juce::jlimit (0, 127, note);
-    baseSystem[i].voidNote = e.voidNote;
+    if (split && ! canSplit (i)) return; // не влезает в 16 каналов
+    config.edits[(size_t) i].split = split;
+    baseSystem[i].splitChannels = split;
     publishConfig();
 }
 
 void ThreeBodyMidiProcessor::setBodyFieldScale (int i, double scale)
 {
-    if (i != kCentre && (i < 0 || i >= baseSystem.count)) return;
-    auto& e = i == kCentre ? config.centre : config.edits[(size_t) i];
+    if (i != kSpace && (i < 0 || i >= baseSystem.count)) return;
+    auto& e = i == kSpace ? config.space : config.edits[(size_t) i];
     e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, scale);
-    (i == kCentre ? baseSystem.centre : baseSystem[i]).fieldScale = e.fieldScale;
+    (i == kSpace ? baseSystem.space : baseSystem[i]).fieldScale = e.fieldScale;
     publishConfig();
 }
 
@@ -207,7 +225,7 @@ tb::OrbitShape ThreeBodyMidiProcessor::nominalOrbit (int i) const
 int ThreeBodyMidiProcessor::selectedBody()
 {
     const int sel = getViewState().getProperty ("selected", -1);
-    if (sel == kCentre || (sel >= 0 && sel < baseSystem.count)) return sel;
+    if (sel == kSpace || (sel >= 0 && sel < baseSystem.count)) return sel;
     int best = 0;
     for (int i = 1; i < baseSystem.count; ++i)
         if (baseSystem[i].mass > baseSystem[best].mass) best = i;
@@ -216,7 +234,7 @@ int ThreeBodyMidiProcessor::selectedBody()
 
 void ThreeBodyMidiProcessor::selectBody (int i)
 {
-    getViewState().setProperty ("selected", i == kCentre ? kCentre : juce::jlimit (-1, baseSystem.count - 1, i), nullptr);
+    getViewState().setProperty ("selected", i == kSpace ? kSpace : juce::jlimit (-1, baseSystem.count - 1, i), nullptr);
 }
 
 bool ThreeBodyMidiProcessor::hasOrbitKnobs() const
@@ -243,13 +261,13 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasMass)  sys[i].mass = juce::jmax (1e-6, e.mass);
         if (e.hasRole)  sys[i].role = e.role;
         if (e.hasScale) sys[i].scale = e.scale;
-        if (e.hasVoid)  sys[i].voidNote = e.voidNote;
         if (e.hasField) sys[i].fieldScale = e.fieldScale;
         if (e.hasNotes) sys[i].notes = e.notes;
+        sys[i].splitChannels = e.split;
     }
     tb::fitOctaveFields (sys);
-    tb::fitCentreField (sys);
-    applyCentre (c);
+    tb::fitSpaceField (sys);
+    applySpace (c);
     sim.recomputeAccelerations();
     for (int i = 0; i < sys.count; ++i)
     {
@@ -309,17 +327,16 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         }
         if (e.hasScale && (! a.hasScale || e.scale != a.scale))
             sys[i].scale = e.scale;
-        if (e.hasVoid && (! a.hasVoid || e.voidNote != a.voidNote))
-            sys[i].voidNote = e.voidNote;
         if (e.hasField && (! a.hasField || differs (e.fieldScale, a.fieldScale)))
             sys[i].fieldScale = e.fieldScale;
         if (e.hasNotes) sys[i].notes = e.notes; // ноты — без физики, просто взять
+        sys[i].splitChannels = e.split;          // раскладку каналов MidiVoices пересчитает сам
     }
-    applyCentre (c);
+    applySpace (c);
     if (energyChanged)
         energy0 = sim.totalEnergy();
     if (refitFields)
-        tb::fitOctaveFields (sys), tb::fitCentreField (sys); // роли сменились — поля по текущим положениям
+        tb::fitOctaveFields (sys), tb::fitSpaceField (sys); // роли сменились — поля по текущим положениям
     applied = c;
 }
 
@@ -380,14 +397,15 @@ void ThreeBodyMidiProcessor::trackTurns()
     }
 }
 
-// Поле центра масс: вкл/выкл, лад, ноты, размер.
-void ThreeBodyMidiProcessor::applyCentre (const MidiSystemConfig& c)
+// Space: режим, поверх полей, лад, ноты, аккорд, размер колец.
+void ThreeBodyMidiProcessor::applySpace (const MidiSystemConfig& c)
 {
     auto& sys = sim.system();
-    sys.centreOn = c.centreOn;
-    if (c.centre.hasScale) sys.centre.scale = c.centre.scale;
-    if (c.centre.hasField) sys.centre.fieldScale = c.centre.fieldScale;
-    if (c.centre.hasNotes) sys.centre.notes = c.centre.notes;
+    sys.spaceMode = c.spaceMode;
+    sys.spaceOver = c.spaceOver;
+    if (c.space.hasScale) sys.space.scale = c.space.scale;
+    if (c.space.hasField) sys.space.fieldScale = c.space.fieldScale;
+    if (c.space.hasNotes) sys.space.notes = c.space.notes;
 }
 
 // ── аудио ────────────────────────────────────────────────────────────────────
@@ -405,7 +423,7 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.glideSeconds = 0.02; // только убрать «лесенку» бенда; темп движения задаёт Time speed
     p.bendRange = kBendRange;
     p.mode = outputMode();
-    p.outside = tb::OutsideMode::VoidNote; // у тела Sp: Off — нота гаснет, иначе нота космоса
+    p.outside = tb::OutsideMode::NoteOff; // вне полей — только Space (общий), своей ноты космоса у тела нет
     p.voidNote = -1;
     p.velocity = 100;
     p.ccProximity = 0;
@@ -591,17 +609,15 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
         }
         b.noteCount = juce::jmin (info.noteCount, 4);
         for (int k = 0; k < b.noteCount; ++k) b.pitches[k] = info.pitches[k];
+        b.channelMask = info.channelMask;
+        b.sourceMask = info.sourceMask;
     }
-    snapshot.centreOn = sys.centreOn;
-    if (sys.centreOn)
-    {
-        double m = 0; tb::Vec3 c;
-        for (int j = 0; j < sys.count; ++j) { m += sys[j].mass; c += sys[j].position * sys[j].mass; }
-        if (m > 0) c = c * (1.0 / m);
-        snapshot.centreX = (float) c.x; snapshot.centreY = (float) c.y; snapshot.centreZ = (float) c.z;
-        snapshot.centreRings = tb::makeRingLayout (sys.centre.notes, sys.centre.scale, tb::octaveFieldRadius (sys.centre), 0.0,
-                                                   (int) pRoot->load(), mp.defaultScale);
-    }
+    snapshot.spaceMode = sys.spaceMode;
+    snapshot.spaceRings = sys.spaceMode == tb::SpaceMode::Sequence
+                        ? tb::makeRingLayout (sys.space.notes, sys.space.scale, tb::octaveFieldRadius (sys.space), 0.0,
+                                              (int) pRoot->load(), mp.defaultScale)
+                        : tb::RingLayout {};
+    snapshot.mpe = outputMode() == tb::MidiOutMode::Mpe;
     snapshot.simTime = sim.time();
     snapshot.energyDrift = lastDrift;
     snapshot.voices = voices.activeNotes();
@@ -629,6 +645,7 @@ void ThreeBodyMidiProcessor::saveNotes (juce::ValueTree& t, const tb::FieldNotes
     t.setProperty ("shift", n.shift, nullptr);
     t.setProperty ("inverted", n.inverted, nullptr);
     t.setProperty ("customMask", (int) n.customMask, nullptr);
+    t.setProperty ("chordMask", (int) n.chordMask, nullptr);
     t.setProperty ("curve", juce::String (n.curve[0]) + "," + juce::String (n.curve[1]) + ","
                                + juce::String (n.curve[2]) + "," + juce::String (n.curve[3]), nullptr);
 }
@@ -643,6 +660,8 @@ void ThreeBodyMidiProcessor::loadNotes (const juce::ValueTree& t, MidiSystemConf
     n.shift = juce::jlimit (-2, 2, (int) t.getProperty ("shift", 0));
     n.inverted = (bool) t.getProperty ("inverted", false);
     n.customMask = (std::uint16_t) ((int) t.getProperty ("customMask", 0x0A95) & 0xfff);
+    n.chordMask = (std::uint16_t) ((int) t.getProperty ("chordMask", 1) & 0xfff);
+    if (n.chordMask == 0) n.chordMask = 1;
     juce::StringArray parts;
     parts.addTokens (t.getProperty ("curve", "").toString(), ",", "");
     if (parts.size() == 4)
@@ -660,7 +679,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasVoid || e.hasField || e.hasOrbit || e.hasNotes || e.mute))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasField || e.hasOrbit || e.hasNotes || e.mute || e.split))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -668,19 +687,20 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasSpeed) b.setProperty ("speed", e.speed, nullptr);
         if (e.hasRole)  b.setProperty ("role", (int) e.role, nullptr);
         if (e.hasScale) b.setProperty ("scale", e.scale, nullptr);
-        if (e.hasVoid)  b.setProperty ("spaceNote", e.voidNote, nullptr);
         if (e.hasField) b.setProperty ("fieldScale", e.fieldScale, nullptr);
         if (e.hasOrbit) { b.setProperty ("orbitShape", e.orbitShape, nullptr); b.setProperty ("orbitSize", e.orbitSize, nullptr); }
         if (e.mute)     b.setProperty ("mute", true, nullptr);
+        if (e.split)    b.setProperty ("split", true, nullptr);
         if (e.hasNotes) saveNotes (b, e.notes);
         sys.appendChild (b, nullptr);
     }
     {
-        juce::ValueTree c ("Centre");
-        c.setProperty ("on", config.centreOn, nullptr);
-        if (config.centre.hasScale) c.setProperty ("scale", config.centre.scale, nullptr);
-        if (config.centre.hasField) c.setProperty ("fieldScale", config.centre.fieldScale, nullptr);
-        if (config.centre.hasNotes) saveNotes (c, config.centre.notes);
+        juce::ValueTree c ("Space");
+        c.setProperty ("mode", (int) config.spaceMode, nullptr);
+        c.setProperty ("over", config.spaceOver, nullptr);
+        if (config.space.hasScale) c.setProperty ("scale", config.space.scale, nullptr);
+        if (config.space.hasField) c.setProperty ("fieldScale", config.space.fieldScale, nullptr);
+        if (config.space.hasNotes) saveNotes (c, config.space.notes);
         sys.appendChild (c, nullptr);
     }
 
@@ -710,13 +730,17 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         config.scenario = (tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, (int) sys.getProperty ("scenario", 0));
         config.randomize = (bool) sys.getProperty ("randomize", false);
         config.seed = (std::uint32_t) (juce::int64) sys.getProperty ("seed", 1);
-        if (const auto c = sys.getChildWithName ("Centre"); c.isValid())
+        // Space; в старых проектах — поле центра масс ("Centre"): его ноты переходят в Space, но Space выключен
+        const auto space = sys.getChildWithName ("Space");
+        const auto c = space.isValid() ? space : sys.getChildWithName ("Centre");
+        if (c.isValid())
         {
-            config.centreOn = (bool) c.getProperty ("on", false);
-            if (c.hasProperty ("scale")) { config.centre.hasScale = true; config.centre.scale = c.getProperty ("scale"); }
+            config.spaceMode = space.isValid() ? (tb::SpaceMode) juce::jlimit (0, 2, (int) c.getProperty ("mode", 0)) : tb::SpaceMode::Off;
+            config.spaceOver = space.isValid() && (bool) c.getProperty ("over", false);
+            if (c.hasProperty ("scale")) { config.space.hasScale = true; config.space.scale = c.getProperty ("scale"); }
             if (c.hasProperty ("fieldScale"))
-            { config.centre.hasField = true; config.centre.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) c.getProperty ("fieldScale")); }
-            loadNotes (c, config.centre);
+            { config.space.hasField = true; config.space.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) c.getProperty ("fieldScale")); }
+            loadNotes (c, config.space);
         }
         for (const auto& b : sys)
         {
@@ -729,7 +753,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             if (b.hasProperty ("role"))  { e.hasRole = true;  e.role = (tb::Role) juce::jlimit (0, 2, (int) b.getProperty ("role")); }
             if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
             e.mute = (bool) b.getProperty ("mute", false);
-            if (b.hasProperty ("spaceNote")) { e.hasVoid = true; e.voidNote = juce::jlimit (-1, 127, (int) b.getProperty ("spaceNote")); }
+            e.split = (bool) b.getProperty ("split", false);
             if (b.hasProperty ("fieldScale"))
             { e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) b.getProperty ("fieldScale")); }
             loadNotes (b, e);

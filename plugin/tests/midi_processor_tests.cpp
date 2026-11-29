@@ -136,18 +136,21 @@ static void testBlocksAndBalance()
 static void testMute()
 {
     auto p = makeProcessor (48000, 256);
-    setParam (*p, mid::outMode, 0.0f); // канал = номер тела
+    setParam (*p, mid::outMode, 0.0f); // Channels: каналы извлекателям подряд с 1
     p->loadScenario (tb::Scenario::StarPlanets, false);
     Listener l;
     run (*p, l, 0.5, 256);
-    CHECK (! l.held[2].empty(), "body 1 plays on ch 2");
+    CHECK (! l.held[1].empty(), "body 1 (first extractor) plays on ch 1");
     p->setBodyMute (1, true);
     run (*p, l, 0.2, 256);
-    CHECK (l.held[2].empty() && ! l.held[3].empty(), "mute body 1: ch 2 silent, others play");
+    CHECK (l.held[1].empty() && ! l.held[2].empty(), "mute body 1: ch 1 silent, others keep their channels and play");
+    p->setBodySplit (1, true);
     p->resetSystem();
     CHECK (p->getConfig().edits[1].mute, "Reset keeps Mute");
+    CHECK (p->getConfig().edits[1].split && p->channelMap().split[1], "Reset keeps Split");
     p->loadScenario (tb::Scenario::Figure8, false);
     CHECK (! p->getConfig().edits[1].mute, "new scenario clears Mute");
+    CHECK (! p->getConfig().edits[1].split, "new scenario clears Split");
     std::printf ("mute ok\n");
 }
 
@@ -209,7 +212,7 @@ static void testState()
     a->setBodyRole (1, tb::Role::Carrier);
     a->setBodyScale (1, 2);
     a->setBodyMass (0, 3.5);
-    a->setBodyVoidNote (2, 43);
+    a->setBodySplit (3, true);
     a->setBodyMute (3, true);
     a->setBodyFieldScale (0, 2.0);
     setParam (*a, mid::timeSpeed, 3.0f);
@@ -222,7 +225,7 @@ static void testState()
     const auto& c = b->getConfig();
     CHECK (c.scenario == tb::Scenario::DoubleBinary, "state: scenario");
     CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "state: body edits");
-    CHECK (c.edits[2].hasVoid && c.edits[2].voidNote == 43 && b->getBaseSystem()[2].voidNote == 43, "state: space note");
+    CHECK (c.edits[3].split && b->getBaseSystem()[3].splitChannels && b->channelMap().split[3], "state: split by field");
     CHECK (c.edits[3].mute && ! c.edits[2].mute, "state: mute");
     CHECK (c.edits[0].hasField && std::abs (b->getBaseSystem()[0].fieldScale - 2.0) < 1e-9, "state: field size");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
@@ -295,7 +298,7 @@ static void testOrbitState()
     std::printf ("orbit state ok\n");
 }
 
-// Ноты поля носителя и поле центра масс сохраняются в проекте и доходят до снимка.
+// Ноты поля носителя и Space сохраняются в проекте и доходят до снимка.
 static void testFieldNotes()
 {
     auto a = makeProcessor (48000, 256);
@@ -304,15 +307,16 @@ static void testFieldNotes()
     n.octaves = 2; n.shift = -1; n.root = 50; n.inverted = true; n.customMask = 0x0091; n.curve[1] = 0.1f;
     a->setBodyNotes (0, n);
     a->setBodyScale (0, tb::kCustomScale);
-    a->setCentreOn (true);
-    a->setBodyScale (ThreeBodyMidiProcessor::kCentre, 2);
+    a->setSpaceMode (tb::SpaceMode::Sequence);
+    a->setSpaceOver (true);
+    a->setBodyScale (ThreeBodyMidiProcessor::kSpace, 2);
     Listener l;
     run (*a, l, 0.3, 256);
     SceneSnapshot s;
     a->copySnapshot (s);
     CHECK (s.bodies[0].rings.last == 6, "custom 3 notes × 2 octaves → 7 rings (got %d)", s.bodies[0].rings.last + 1);
     CHECK (s.bodies[0].rings.note[0] == 50 - 12 + 24, "inverted, shifted: top note at the carrier (%d)", s.bodies[0].rings.note[0]);
-    CHECK (s.centreOn && s.centreRings.last == 7 && s.centreRings.edge[8] > 30, "centre field on, natural minor");
+    CHECK (s.spaceMode == tb::SpaceMode::Sequence && s.spaceRings.last == 7 && s.spaceRings.edge[8] > 30, "space rings, natural minor");
     juce::MemoryBlock mb;
     a->getStateInformation (mb);
     auto b = makeProcessor (48000, 256);
@@ -320,7 +324,7 @@ static void testFieldNotes()
     const auto& e = b->getConfig().edits[0];
     CHECK (e.hasNotes && e.notes.octaves == 2 && e.notes.shift == -1 && e.notes.root == 50 && e.notes.inverted
            && e.notes.customMask == 0x0091 && std::abs (e.notes.curve[1] - 0.1f) < 1e-4, "state: field notes");
-    CHECK (b->getConfig().centreOn && b->getConfig().centre.scale == 2, "state: centre field");
+    CHECK (b->getConfig().spaceMode == tb::SpaceMode::Sequence && b->getConfig().spaceOver && b->getConfig().space.scale == 2, "state: space");
     std::printf ("field notes ok\n");
 }
 
