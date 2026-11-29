@@ -1,0 +1,18 @@
+// Звезда: светится сама (текстура Солнца × цвет тела; ярче 1 — в bloom).
+material {
+    name : star,
+    shadingModel : unlit,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : map },
+        { type : float3, name : tint },
+        { type : float, name : glow },
+        { type : float, name : uvScale }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor.rgb = texture(materialParams_map, getUV0() * vec2(materialParams.uvScale, max(1.0, materialParams.uvScale * 0.5))).rgb * materialParams.tint * materialParams.glow;
+    }
+}

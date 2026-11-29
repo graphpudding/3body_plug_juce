@@ -1,6 +1,9 @@
 #include "MidiPanel.h"
 #include "ui/Theme.h"
 #include "FieldWidgets.h"
+#if THREEBODY_FILAMENT
+ #include "ui3d/DevStarWindow.h"
+#endif
 
 namespace {
 constexpr int kPad = 14;
@@ -596,6 +599,41 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     cameraBox.setTooltip ("Camera: the scene centre, the heaviest body, or the selected body");
     addAndMakeVisible (cameraBox);
     rows.push_back ({ Row::Labelled, "Camera", &cameraBox });
+    // кольца нот на сцене: вкл / выкл (вместе с подписями нот колец)
+    ringsButton.setToggleState ((bool) processor.getViewState().getProperty ("rings", true), juce::dontSendNotification);
+    ringsButton.setTooltip ("Show the note rings and their note names on the scene");
+    ringsButton.onClick = [this]
+    {
+        processor.getViewState().setProperty ("rings", ringsButton.getToggleState(), nullptr);
+        if (onViewChanged) onViewChanged();
+    };
+    addAndMakeVisible (ringsButton);
+    rows.push_back ({ Row::Single, {}, &ringsButton });
+#if THREEBODY_FILAMENT
+    // ветка test_3d: сцена на Filament (PBR, тени); выкл — прежняя 2D
+    scene3dButton.setToggleState ((bool) processor.getViewState().getProperty ("scene3d", true), juce::dontSendNotification);
+    scene3dButton.setTooltip ("Test: 3D scene on Filament (lit planets, shadows). Off: the 2D scheme");
+    scene3dButton.onClick = [this]
+    {
+        processor.getViewState().setProperty ("scene3d", scene3dButton.getToggleState(), nullptr);
+        if (onViewChanged) onViewChanged();
+    };
+    addAndMakeVisible (scene3dButton);
+    rows.push_back ({ Row::Single, {}, &scene3dButton });
+    // dev: облик звезды — только в Standalone
+    if (processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        DevStarWindow::loadSaved();
+        starLookButton.onClick = [this]
+        {
+            if (starLookWindow == nullptr) starLookWindow = std::make_unique<DevStarWindow>();
+            starLookWindow->setVisible (true);
+            starLookWindow->toFront (true);
+        };
+        addAndMakeVisible (starLookButton);
+        rows.push_back ({ Row::Single, {}, &starLookButton });
+    }
+#endif
 
 
     // ── ноты ──
@@ -739,7 +777,7 @@ void MidiPanel::rebuildBodies()
     refreshCameraBox();
     cards.clear();
     const auto& cfg = processor.getConfig();
-    const auto pristine = tb::buildScenario (cfg.scenario, cfg.randomize, cfg.seed);
+    const auto pristine = tb::buildScenario (cfg.scenario, cfg.randomize, cfg.seed, true);
     const auto& base = processor.getBaseSystem();
 
     // одна карточка — выделенного тела (выбор — полоса тел сверху или клик по сцене)

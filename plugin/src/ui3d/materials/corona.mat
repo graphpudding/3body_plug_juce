@@ -1,0 +1,85 @@
+// Корона звезды: плоскость к камере вокруг диска. Языки пламени:
+//   поток   — рисунок шума вытекает из диска наружу и гаснет к концу языка;
+//   вспышки — круг поделён на сектора, в каждом протуберанец рождается, вытягивается и гаснет
+//             со своей фазой и силой; соседние сектора плавно смешаны;
+//   турбулентность — мелкий шум закручивает кончики.
+// Все числа — из «облика звезды» (Scene3D::StarLook, ручки dev-панели в Standalone).
+material {
+    name : corona,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    doubleSided : true,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float3, name : color },
+        { type : float, name : time },
+        { type : float, name : glow },
+        { type : float, name : core },
+        { type : float, name : len },
+        { type : float, name : freq },
+        { type : float, name : detail },
+        { type : float, name : sharp },
+        { type : float, name : speed },
+        { type : float, name : halo },
+        { type : float, name : flow },
+        { type : float, name : flare },
+        { type : float, name : flareRate },
+        { type : float, name : sectors },
+        { type : float, name : turb },
+        { type : float, name : seed }
+    ]
+}
+fragment {
+    float hash11(float x) { return fract(sin(x * 127.1 + 311.7) * 43758.5453); }
+    float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float noise2(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+    float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int k = 0; k < 6; ++k) { s += a * noise2(p); p = p * 2.07 + vec2(5.2, 1.3); a *= 0.5; } return s; }
+
+    // сила вспышки сектора k в момент t: рождение → рост → угасание, своя фаза и сила на каждый цикл
+    float flareOf(float k, float t) {
+        float ph = t * materialParams.flareRate + hash11(k + materialParams.seed);
+        float cycle = floor(ph);
+        float life = fract(ph);
+        float strength = 0.25 + 0.75 * hash11(k * 7.3 + cycle * 1.7 + materialParams.seed);
+        return strength * pow(sin(3.14159265 * life), 1.5);
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 p = getUV0() * 2.0 - 1.0;
+        float r = length(p);
+        float core = materialParams.core;
+        float rr = max(r - core, 0.0) / (1.0 - core);     // 0 — край диска, 1 — край плоскости
+        vec2 dir = p / max(r, 1e-4);
+        float t = materialParams.time * materialParams.speed;
+
+        // поток наружу: шум берётся на круге, который со временем сжимается, — рисунок «вытекает» из диска
+        float outward = rr * 6.0 - t * materialParams.flow;
+        float n = fbm2(dir * (materialParams.freq + outward));
+        float n2 = fbm2(dir * (materialParams.detail + outward * 3.0) + vec2(-t * 0.19, t * 0.15));
+        float n3 = fbm2(dir * (materialParams.detail * 2.3 + outward * 5.0) + vec2(t * 0.3, t * 0.21));
+
+        // вспышки по секторам (плавно между соседями)
+        float ang = atan(dir.y, dir.x) / 6.2831853 + 0.5;
+        float sx = ang * materialParams.sectors;
+        float k0 = floor(sx), fk = fract(sx);
+        float k1 = mod(k0 + 1.0, materialParams.sectors);
+        float w = smoothstep(0.0, 1.0, fk);
+        float fl = mix(flareOf(k0, t), flareOf(k1, t), w);
+
+        // турбулентность: кончики закручиваются
+        float tw = (n3 - 0.5) * materialParams.turb * rr;
+        float len = materialParams.len * (0.03 + 0.26 * n * n * n + 0.05 * n2) * (1.0 + materialParams.flare * 2.5 * fl);
+        float tongue = smoothstep(len, len * (1.0 - materialParams.sharp) , rr + tw) * (0.35 + 0.45 * n2 + 0.2 * n3);
+        tongue *= 1.0 - smoothstep(0.0, 1.0, rr / max(len, 1e-3)) * 0.5; // к концу языка гаснет
+        float halo = materialParams.halo * (exp(-rr * 14.0) * 0.9 + exp(-rr * 3.0) * 0.35);
+        float edge = 1.0 - smoothstep(0.8, 1.0, r);
+        float v = (halo + 0.9 * tongue) * edge * step(core * 0.97, r);
+        material.baseColor = vec4(materialParams.color * v * materialParams.glow, 1.0);
+    }
+}

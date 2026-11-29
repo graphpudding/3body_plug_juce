@@ -1,0 +1,23 @@
+// Атмосфера: оболочка чуть больше планеты, светится по краю (френель), ярче с освещённой стороны.
+material {
+    name : atmo,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    parameters : [
+        { type : float3, name : color },
+        { type : float3, name : lightDir },
+        { type : float3, name : centre },
+        { type : float, name : strength }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec3 n = normalize(getUserWorldPosition() - materialParams.centre); // оболочка — сфера вокруг centre
+        vec3 v = normalize(getWorldCameraPosition() - getWorldPosition());
+        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0); // тонкий край
+        float day = 0.15 + 0.85 * smoothstep(-0.25, 0.6, dot(n, -normalize(materialParams.lightDir)));
+        material.baseColor = vec4(materialParams.color * rim * day * materialParams.strength, 1.0);
+    }
+}

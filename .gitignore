@@ -3,3 +3,4 @@ dist/
 plugin/build/
 build/
 *.swp
+plugin/build-3d/

@@ -65,6 +65,12 @@ private:
 
     juce::ComboBox cameraBox;
     juce::ToggleButton advancedButton { "Mass & speed (risky)" };
+    juce::ToggleButton ringsButton { "Note rings" };
+#if THREEBODY_FILAMENT
+    juce::ToggleButton scene3dButton { "3D scene (test)" };
+    juce::TextButton starLookButton { "Star look (dev)" };
+    std::unique_ptr<juce::DocumentWindow> starLookWindow;
+#endif
     void refreshCameraBox();
     int tailFrom = -1;
     int shownBody = -1;         // чья карточка сейчас в блоке выделенного тела          // строки с этого номера — после карточек тел

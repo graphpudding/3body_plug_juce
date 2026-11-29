@@ -1,4 +1,5 @@
 #include "Scenarios.h"
+#include <string>
 #include "OrbitControl.h"
 #include "Simulation.h"
 
@@ -561,7 +562,7 @@ void btwTwoStar8 (BodySystem& s)
 {
     add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
     add (s, fixedStar ("Dorian", 500, 9, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
-    add (s, wanderer ("Wanderer", 2, { 0, 0, 0.5 }, { 8.5, 0, 8.5 }));
+    add (s, wanderer ("Wanderer", 2, { 5.626, 0, -3.180 }, { 13.455, 0, 1.186 }));
     betweenSetup (s, 8);
 }
 
@@ -570,7 +571,7 @@ void btwWeave (BodySystem& s)
 {
     add (s, fixedStar ("Minor Pent", 800, 4, { -4, 0, 0 }, 15, 1.0f, 0.62f, 0.3f));
     add (s, fixedStar ("Major Pent", 200, 5, { 10, 0, 0 }, 9, 0.6f, 0.9f, 1.0f));
-    add (s, wanderer ("Weaver", 0, { -4, 0, 8 }, { 10.2, 0, 0 }));
+    add (s, wanderer ("Weaver", 0, { 11.055, 0, -2.547 }, { -9.229, 0, -1.211 }));
     betweenSetup (s, 8);
 }
 
@@ -579,24 +580,28 @@ void btwSwing (BodySystem& s)
 {
     add (s, fixedStar ("Mixolydian", 500, 12, { -7, 0, 0 }, 14, 1.0f, 0.74f, 0.3f));
     add (s, fixedStar ("Major", 500, 1, { 7, 0, 0 }, 14, 0.45f, 0.65f, 1.0f));
-    add (s, wanderer ("Swing", 1, { 0, 0, 9 }, { 2.0, 0, 0 }));
+    add (s, wanderer ("Swing", 1, { 2.586, 0, -3.114 }, { 8.053, 0, -5.305 }));
     betweenSetup (s, 8);
 }
 
 // Три звезды треугольником: хаотичное петляние, три лада по очереди и созвучиями.
 void btwTriangle (BodySystem& s)
 {
-    const double R = 8;
+    const double R = 10; // звёзды шире — между ними есть где петлять, не задевая их
     for (int k = 0; k < 3; ++k)
     {
         static const char* names[3] { "Major", "Dorian", "Mixolydian" };
         static const int scales[3] { 1, 9, 12 };
         const double a = k * 120 * kDeg + 90 * kDeg;
-        add (s, fixedStar (names[k], 400, scales[k], { R * std::cos (a), 0, R * std::sin (a) }, 12,
+        add (s, fixedStar (names[k], 400, scales[k], { R * std::cos (a), 0, R * std::sin (a) }, 16,
                            kMusCol[k + 3][0], kMusCol[k + 3][1], kMusCol[k + 3][2]));
     }
-    add (s, wanderer ("Wanderer", 0, { 0, 0, -1 }, { 10, 0, 3 }));
+    // три закреплённые звезды — хаос: почти любое петляние за секунды доводит тело до звезды. Поэтому —
+    // периодическая траектория (найдена перебором симметричных стартов): за период 18 проходов между
+    // звёздами, к звезде не ближе 1.46 × нужного зазора; каждый период — снова с начала (как фигуры).
+    add (s, wanderer ("Wanderer", 0, { 8.2266100444248105e-10, 0, 0.45833333333333393 }, { -8.5, 0, 1.5256622264205992e-08 }));
     betweenSetup (s, 8);
+    s.loopPeriod = 30.894;
 }
 
 // Три звезды в ряд: тело ходит вдоль ряда — лады сменяются по цепочке.
@@ -605,17 +610,20 @@ void btwLine (BodySystem& s)
     add (s, fixedStar ("Lydian", 300, 11, { -12, 0, 0 }, 11, 0.75f, 0.6f, 1.0f));
     add (s, fixedStar ("Major", 400, 1, { 0, 0, 0 }, 11, 1.0f, 0.74f, 0.3f));
     add (s, fixedStar ("Mixolydian", 300, 12, { 12, 0, 0 }, 11, 0.5f, 1.0f, 0.95f));
-    add (s, wanderer ("Wanderer", 1, { -6, 0, 4 }, { 9, 0, 2 }));
+    // периодическая траектория (как у Triangle): тело ходит вдоль ряда, петляя между звёздами,
+    // к звезде не ближе 1.27 × нужного зазора; каждый период — снова с начала
+    add (s, wanderer ("Wanderer", 1, { -2.2666666666666675, 0, 0 }, { 0, 0, 12.800000000000001 }));
     betweenSetup (s, 8);
+    s.loopPeriod = 32.253;
 }
 
 // Три неравные звезды: главная тональность и две редкие.
 void btwThreeKeys (BodySystem& s)
 {
-    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 17, 1.0f, 0.62f, 0.3f));
-    add (s, fixedStar ("Dorian", 250, 9, { 14, 0, 6 }, 8, 0.45f, 0.65f, 1.0f));
-    add (s, fixedStar ("Minor Pent", 150, 4, { -9, 0, 13 }, 7, 0.6f, 1.0f, 0.7f));
-    add (s, wanderer ("Wanderer", 3, { 0, 0, -9 }, { 9.2, 0, 0 }));
+    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 21, 1.0f, 0.62f, 0.3f));
+    add (s, fixedStar ("Dorian", 250, 9, { 14, 0, 6 }, 10, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Minor Pent", 150, 4, { -9, 0, 13 }, 9, 0.6f, 1.0f, 0.7f));
+    add (s, wanderer ("Wanderer", 3, { 11.642, 0, 11.721 }, { -9.855, 0, -0.872 }));
     betweenSetup (s, 8);
 }
 
@@ -624,8 +632,8 @@ void btwTwoBodies (BodySystem& s)
 {
     add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
     add (s, fixedStar ("Natural Minor", 500, 2, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
-    add (s, wanderer ("Eight", 2, { 0, 0, 0.5 }, { 8.5, 0, 8.5 }));
-    add (s, wanderer ("Close", 1, { 6, 0, 7 }, { -5, 0, 0 }));
+    add (s, wanderer ("Eight", 2, { 1.770, 0, -1.707 }, { -8.412, 0, 8.850 }));
+    add (s, wanderer ("Close", 1, { 9.504, 0, -0.190 }, { 0.579, 0, -12.232 }));
     betweenSetup (s, 8);
 }
 
@@ -638,11 +646,15 @@ void btwBinaryWanderer (BodySystem& s)
     binaryPair (a, b, 12, 0);
     a.octaveField = b.octaveField = 13;
     add (s, a); add (s, b);
-    // старт подобран перебором: в широкой области стартов (и при сдвигах ±0.005) тело
-    // живёт > 10 мин, ~7 переходов между звёздами в минуту, половину времени — в обоих полях
-    add (s, wanderer ("Wanderer", 2, { 0, 0, 2 }, { -4.5, 0, -3 }));
+    // старт подобран перебором (после раздвижки ×2 — { 9.793, −2.112 } / { 7.286, −6.306 }): 30 мин на ×1
+    // ни разу не ближе 1.15 × суммы радиусов к звезде, ~30 проходов между звёздами в минуту
+    add (s, wanderer ("Wanderer", 2, { 4.8965, 0, -1.056 }, { 10.3040, 0, -8.9180 }));
     betweenSetup (s, 8);
 }
+
+// Старты странников в Between stars подобраны перебором: тело петляет МЕЖДУ звёздами (часто
+// пересекает линии между ними, большую часть времени — внутри группы), но за 30 мин на ×1 ни разу
+// не подходит к звезде ближе 1.15 × (радиус звезды + радиус тела) и не улетает за поля (midi_tests).
 
 // Подобие: всё ×k по расстоянию, скорости ×1/√k, время ×k^1.5 (а темп на ×1 — прежний
 // через timeScale), смягчение ×k. Динамика та же самая (устойчивость пресета сохраняется),
@@ -667,8 +679,39 @@ void spread (BodySystem& s, double k)
 
 // Схема важнее масштаба: насколько развести пресет и каким сделать тела, чтобы спутник
 // не подходил к своему центру ближе ~3 его радиусов, а тесные пары не сливались.
-void layoutForScheme (BodySystem& s, Scenario sc)
+void layoutForScheme (BodySystem& s, Scenario sc, bool forMidi)
 {
+    // 3Body MIDI, классика: лёгкие планеты и тела роя — орбиты кеплеровские, не раскачивают друг друга и
+    // не пересекаются (тяжёлые за минуты сходились вплотную). Скорости — те же (круговые от центра).
+    if (forMidi && (sc == Scenario::SolarSystem || sc == Scenario::Swarm || sc == Scenario::StarPlanets))
+        for (int i = 1; i < s.count; ++i) s[i].mass = kLight;
+    if (forMidi && sc == Scenario::Swarm)
+    {
+        // рой: тела — на непересекающихся круговых орбитах вокруг ядра, по порядку удаления, шаг —
+        // 3.2 радиуса самого крупного тела. Массы — почти нулевые: иначе соседи, раз за разом проходя
+        // рядом, раскачивают друг другу орбиты, и через минуты те пересекаются.
+        int order[kMaxBodies], n = 0;
+        float rMax = 0;
+        for (int i = 1; i < s.count; ++i) { order[n++] = i; rMax = std::max (rMax, s[i].radius); }
+        std::sort (order, order + n, [&] (int a, int b) { return (s[a].position - s[0].position).length() < (s[b].position - s[0].position).length(); });
+        const double r0 = std::max (4.0 * s[0].radius, (s[order[0]].position - s[0].position).length());
+        const double gap = 3.2 * rMax;
+        for (int k = 0; k < n; ++k)
+        {
+            auto& b = s[order[k]];
+            Vec3 d = b.position - s[0].position;
+            d.y = 0;
+            const double len = std::max (1e-6, d.length());
+            const double r = r0 + gap * k;
+            b.position = s[0].position + d * (r / len);
+            const double v = std::sqrt (s[0].mass / r);
+            b.velocity = s[0].velocity + Vec3 { -d.z / len * v, 0, d.x / len * v };
+            b.mass = 1e-5;
+        }
+    }
+    if (forMidi && sc == Scenario::StarPlanets) spread (s, 1.25);   // комета не задевает планеты
+    if (forMidi && sc == Scenario::SolarSystem) spread (s, 1.75);
+
     auto radius = [&] (int i, float r) { if (i < s.count) s[i].radius = r; };
     switch (sc)
     {
@@ -676,10 +719,26 @@ void layoutForScheme (BodySystem& s, Scenario sc)
         case Scenario::MusResonance21: spread (s, 3); break;
         case Scenario::MusResonance32: spread (s, 3); break;
         case Scenario::MusCanon:       spread (s, 2.5); break;
-        case Scenario::MusMoon:        radius (1, 0.6f); spread (s, 1.5); break;
+        case Scenario::MusMoon:        radius (1, 0.6f); spread (s, 1.8); break;
+        // фигуры: тела не ближе 1.15 суммы радиусов (по самому тесному сближению за период)
+        case Scenario::FigMoth2:      spread (s, 1.42); break;
+        case Scenario::FigYarn:       spread (s, 3.15); break;
+        case Scenario::FigGoggles:    spread (s, 3.55); break;
+        case Scenario::FigYinYang1:   spread (s, 4.2); break;
+        case Scenario::FigBumblebee:  spread (s, 4.95); break;
+        case Scenario::FigButterfly1: spread (s, 5.55); break;
+        case Scenario::FigYinYang2:   spread (s, 6.4); break;
+        case Scenario::FigMoth3:      spread (s, 7.55); break;
+        case Scenario::FigButterfly3: spread (s, 8.45); break;
+        case Scenario::FigDragonfly:  spread (s, 9.5); break;
+        case Scenario::FigButterfly2: spread (s, 17.1); break;
         case Scenario::MusTwoKeys:     radius (0, 1.2f); radius (1, 1.2f); spread (s, 3); break;
         case Scenario::MusChords:      radius (0, 1.2f); radius (1, 1.2f); spread (s, 3); break;
-        case Scenario::MusBreathing:   spread (s, 2); break;
+        case Scenario::MusBreathing:   spread (s, 2.25); break;
+        // три звезды — помельче: между ними есть проход
+        case Scenario::BtwTriangle:    radius (0, 0.95f); radius (1, 0.95f); radius (2, 0.95f); break;
+        case Scenario::BtwLine:        radius (0, 0.9f); radius (1, 0.95f); radius (2, 0.9f); break;
+        case Scenario::BtwThreeKeys:   radius (0, 1.15f); radius (1, 0.8f); radius (2, 0.75f); break;
         case Scenario::MusEnsemble:    radius (0, 1.0f); radius (1, 1.0f); spread (s, 3); break;
         case Scenario::BtwBinaryWanderer: radius (0, 1.2f); radius (1, 1.2f); spread (s, 2); break;
         default: break;
@@ -744,7 +803,22 @@ const char* scenarioLabel (Scenario s)
     }
 }
 
-BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed)
+// 3D: какие носители — звёзды (светятся сами, внешнее солнце не нужно). Остальные носители —
+// планеты (газовые гиганты), их освещает далёкое солнце. Извлекатели — всегда корабли.
+static void markStars (BodySystem& s, Scenario sc)
+{
+    const bool allCarriers = sc == Scenario::BinaryPulsar || sc == Scenario::DoubleBinary
+                          || sc == Scenario::BtwBinaryWanderer;
+    for (int i = 0; i < s.count; ++i)
+    {
+        auto& b = s[i];
+        if (b.role != Role::Carrier) continue;
+        const std::string name (b.name);
+        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Core";
+    }
+}
+
+BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool forMidi)
 {
     BodySystem s;
     switch (sc)
@@ -791,7 +865,8 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed)
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
-    layoutForScheme (s, sc);
+    layoutForScheme (s, sc, forMidi);
+    markStars (s, sc);
     if (randomize)
         randomizeSystem (s, seed);
     bool pinned = false;

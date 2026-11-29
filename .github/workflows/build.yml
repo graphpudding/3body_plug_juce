@@ -12,7 +12,7 @@ name: Build
 #   Linux    -> .tar.gz with install.sh
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, test_3d]
   pull_request:
   workflow_dispatch:
 

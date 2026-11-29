@@ -1,0 +1,26 @@
+// Планета / спутник: текстура, освещается солнцем (или звёздами сцены), тени.
+// emissiveMap — то, что светится само (трещины лавовой планеты); у остальных — чёрная.
+// albedo — приглушение отражённого света у планет вплотную к звезде (освещённость не выше «дня»).
+material {
+    name : planet,
+    shadingModel : lit,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : map },
+        { type : sampler2d, name : emissiveMap },
+        { type : float, name : emissiveStrength },
+        { type : float, name : roughness },
+        { type : float, name : albedo }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0();
+        // albedo < 1 — у самой звезды: свет падает как 1/d², а планета не должна светиться ярче звезды
+        material.baseColor.rgb = texture(materialParams_map, uv).rgb * materialParams.albedo;
+        material.roughness = materialParams.roughness;
+        material.metallic = 0.0;
+        material.emissive = vec4(texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength, 0.0);
+    }
+}

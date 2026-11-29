@@ -69,7 +69,9 @@ const char* scenarioLabel (Scenario s);
 
 // randomize: масса ×0.4…×2.2 и разброс позиций; seed задаёт вариант (1, 2, …).
 // Центр масс сдвигается в начало координат, суммарный импульс обнуляется.
-BodySystem buildScenario (Scenario s, bool randomize = false, std::uint32_t seed = 1);
+// forMidi — раскладка 3Body MIDI: тела не сближаются критично (классика — лёгкие планеты и т. п.).
+// 3Body Pad строит классические сценарии без неё — как всегда.
+BodySystem buildScenario (Scenario s, bool randomize = false, std::uint32_t seed = 1, bool forMidi = false);
 
 // Детерминированный ГПСЧ mulberry32 (как в JS), строго на uint32_t.
 struct Mulberry32

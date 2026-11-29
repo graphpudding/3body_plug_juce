@@ -59,7 +59,7 @@ void ThreeBodyMidiProcessor::publishConfig()
 
 void ThreeBodyMidiProcessor::rebuildBaseSystem()
 {
-    baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed);
+    baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed, true);
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
@@ -88,7 +88,7 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
         if ((int) view.getProperty ("follow", -1) >= 0) view.setProperty ("follow", -1, nullptr); // снова за самым тяжёлым
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
         // камера — чтобы вся система была в кадре
-        auto sys = tb::buildScenario (s, false, 1);
+        auto sys = tb::buildScenario (s, false, 1, true);
         tb::fitOctaveFields (sys);
         double extent = 0;
         for (int i = 0; i < sys.count; ++i)
@@ -253,7 +253,7 @@ void ThreeBodyMidiProcessor::setBodyMute (int i, bool mute)
 
 void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
 {
-    sim.setSystem (tb::buildScenario (c.scenario, c.randomize, c.seed));
+    sim.setSystem (tb::buildScenario (c.scenario, c.randomize, c.seed, true));
     auto& sys = sim.system();
     for (int i = 0; i < sys.count; ++i)
     {
@@ -330,6 +330,8 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         if (e.hasField && (! a.hasField || differs (e.fieldScale, a.fieldScale)))
             sys[i].fieldScale = e.fieldScale;
         if (e.hasNotes) sys[i].notes = e.notes; // ноты — без физики, просто взять
+        if (e.hasOrbit && (! a.hasOrbit || differs (e.orbitShape, a.orbitShape) || differs (e.orbitSize, a.orbitSize)))
+            sim.disableLoop(); // ручки орбиты увели тело с периодической траектории — пусть живёт своей жизнью
         sys[i].splitChannels = e.split;          // раскладку каналов MidiVoices пересчитает сам
     }
     applySpace (c);

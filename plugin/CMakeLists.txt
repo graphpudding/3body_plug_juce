@@ -5,6 +5,26 @@ project(ThreeBodyPad VERSION 0.2.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# ── ветка test_3d: 3D-сцена 3Body MIDI на Filament ─────────────────────────────
+# Отдельная сборка: готовый Filament под Linux собран clang + libc++ (C++20), поэтому и
+# весь плагин в этой сборке — clang + libc++. Обычная сборка (GCC) не меняется.
+#   CC=clang CXX=clang++ cmake -B build-3d -DTHREEBODY_FILAMENT=ON
+#   cmake --build build-3d --target ThreeBodyMidi_VST3 ThreeBodyMidi_Standalone
+option(THREEBODY_FILAMENT "3Body MIDI 3D: scene on Filament (clang + libc++)" OFF)
+if(THREEBODY_FILAMENT)
+  if(NOT DEFINED FILAMENT_DIR)
+    set(FILAMENT_DIR $ENV{HOME}/filament-dl/filament)
+  endif()
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "THREEBODY_FILAMENT needs clang: CC=clang CXX=clang++ cmake ...")
+  endif()
+  set(CMAKE_CXX_STANDARD 20)
+  if(UNIX AND NOT APPLE)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>)
+    add_link_options(-stdlib=libc++)
+  endif()
+endif()
+
 # В исходниках русский текст: MSVC без /utf-8 читает их в локальной кодировке.
 if(MSVC)
   add_compile_options(/utf-8)
@@ -35,7 +55,7 @@ add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 if(NOT DEFINED CLAP_JUCE_DIR)
   set(CLAP_JUCE_DIR $ENV{HOME}/clap-juce-extensions)
 endif()
-if(EXISTS ${CLAP_JUCE_DIR}/CMakeLists.txt)
+if(EXISTS ${CLAP_JUCE_DIR}/CMakeLists.txt AND NOT THREEBODY_FILAMENT)
   add_subdirectory(${CLAP_JUCE_DIR} ${CMAKE_BINARY_DIR}/clap-juce-extensions EXCLUDE_FROM_ALL)
   set(THREEBODY_CLAP ON)
 endif()
@@ -182,9 +202,42 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
       PUBLIC
           juce::juce_recommended_config_flags
           juce::juce_recommended_warning_flags)
+
+  if(THREEBODY_FILAMENT)
+    target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp)
+    target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
+    target_include_directories(${TARGET} PRIVATE ${FILAMENT_DIR}/include)
+    set(_flib ${FILAMENT_DIR}/lib/x86_64)
+    target_link_libraries(${TARGET} PRIVATE Scene3DData
+        ${_flib}/libfilament-iblprefilter.a ${_flib}/libfilament.a ${_flib}/libbackend.a ${_flib}/libbluegl.a ${_flib}/libbluevk.a
+        ${_flib}/libfilabridge.a ${_flib}/libfilaflat.a ${_flib}/libutils.a ${_flib}/libgeometry.a
+        ${_flib}/libsmol-v.a ${_flib}/libibl.a ${_flib}/libabseil.a ${_flib}/libwebgpu_dawn.a
+        ${_flib}/libzstd.a X11 dl pthread)
+  endif()
 endfunction()
 
-threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
+# Материалы 3D-сцены: matc из того же релиза Filament → вшиты в плагин.
+if(THREEBODY_FILAMENT)
+  set(S3D_MAT_OUT ${CMAKE_BINARY_DIR}/s3d)
+  set(S3D_MATS)
+  foreach(m planet star ring saturnring corona atmo)
+    add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
+        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop -a vulkan
+                -o ${S3D_MAT_OUT}/${m}.filamat ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
+        VERBATIM)
+    list(APPEND S3D_MATS ${S3D_MAT_OUT}/${m}.filamat)
+  endforeach()
+  # текстуры: Solar System Scope, CC BY 4.0 (assets3d/LICENSE.md)
+  file(GLOB S3D_TEXTURES ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/*.jpg ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/*.png)
+  juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
+  set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # тот же плагин под другим именем и кодом — в DAW рядом с обычным 3Body MIDI
+  threebody_midi_target(ThreeBodyMidi "3Body MIDI 3D" Tb3D com.nexoramusic.threebody.midi3d VST3 Standalone)
+else()
+  threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
+endif()
 
 if(THREEBODY_CLAP)
   # Standalone — только как носитель общего кода для CLAP; ставится один .clap

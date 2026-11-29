@@ -1,0 +1,21 @@
+// Кольца Сатурна: текстура с альфой (по радиусу), обе стороны, тень на планету и от неё.
+material {
+    name : saturnring,
+    shadingModel : lit,
+    blending : masked,
+    maskThreshold : 0.25,
+    doubleSided : true,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : map }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec4 c = texture(materialParams_map, getUV0());
+        material.baseColor = c;
+        material.roughness = 0.9;
+        material.metallic = 0.0;
+    }
+}

@@ -2,7 +2,12 @@
 
 #include "SceneSource.h"
 #include "Raster.h"
+#include <memory>
 #include <vector>
+
+#if THREEBODY_FILAMENT
+ #include "ui3d/Scene3D.h"
+#endif
 
 // 3D-сцена на juce::Graphics: своя перспективная проекция и орбитальная камера
 // (как ArcRotateCamera в Babylon: alpha — азимут, beta — от вертикали).
@@ -54,6 +59,12 @@ private:
 
     SceneSource& processor;
     SceneSnapshot snap;
+    // 3Body MIDI: физика считается аудиоблоками — положения приходят рывками (по блоку DAW, неровно).
+    // Рисуем между двумя последними состояниями с отставанием на один блок — движение плавное.
+    SceneSnapshot fromSnap, toSnap;
+    double fromAt = 0, toAt = 0, blockMs = 16.0;
+    bool haveTo = false;
+    void interpolateSnapshot();
     std::uint32_t lastGeneration = 0xffffffff;
     double lastSimTime = -1;
 
@@ -80,6 +91,7 @@ private:
     float bodyRadius (int i) const;
     int selectedIndex() const;  // 3Body MIDI: выделенное тело (вид "selected", −1 — самое тяжёлое)
     bool showTrails = true, showGrid = true, topView = false;
+    bool showRings = true;      // 3Body MIDI: кольца нот (вид "rings") — кнопка в панели
 
     // камера
     float alpha = juce::MathConstants<float>::pi * 0.35f;
@@ -96,8 +108,21 @@ public:
 private:
     juce::Point<float> lastMouse;
 
+    std::unique_ptr<juce::VBlankAttachment> vblank; // 3Body MIDI: перерисовка в такт монитору
+    // 3Body MIDI: честный замер — сколько раз в секунду рисуется окно и сколько стоит весь paint
+    int paintsPerSec = 0, paintCounter = 0;
+    double paintMsAvg = 0, paintAccum = 0, paintWindowStart = 0;
     juce::Image frame, bloomImage;
     juce::Rectangle<int> sceneArea;
+
+#if THREEBODY_FILAMENT
+    // ветка test_3d: фон и тела рисует Filament, поверх — кольца, хвосты и подписи (пока 2D)
+    std::unique_ptr<Scene3D> scene3d;
+    bool use3d = true;
+    bool failed3d = false;      // движок не поднялся — дальше только 2D
+    bool render3d();
+    void drawSelection (juce::Graphics&);
+#endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SceneView)
 };
