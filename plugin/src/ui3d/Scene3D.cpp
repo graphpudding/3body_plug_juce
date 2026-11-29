@@ -393,9 +393,13 @@ struct Scene3D::Impl
 
     bool init()
     {
-        // Только Vulkan: ему не нужен ни X, ни Wayland. OpenGL Filament на Linux — это GLX из своего
-        // потока, а в процессе движка DAW (Bitwig) Xlib не в многопоточном режиме → процесс падает.
+        // macOS — Metal. Linux и Windows — Vulkan: ему не нужен ни X, ни Wayland. OpenGL Filament на Linux —
+        // это GLX из своего потока, а в процессе движка DAW (Bitwig) Xlib не в многопоточном режиме → падает.
+       #if JUCE_MAC
+        engine = Engine::create (Engine::Backend::METAL);
+       #else
         engine = Engine::create (Engine::Backend::VULKAN);
+       #endif
         if (engine == nullptr) return false;
         renderer = engine->createRenderer();
         renderer->setClearOptions ({ .clearColor = { 0, 0, 0, 1 }, .clear = true });
@@ -633,7 +637,12 @@ bool Scene3D::ok() const { return impl != nullptr; }
 juce::String Scene3D::backendName() const
 {
     if (impl == nullptr) return "none";
-    return impl->engine->getBackend() == Engine::Backend::VULKAN ? "Vulkan" : "OpenGL";
+    switch (impl->engine->getBackend())
+    {
+        case Engine::Backend::VULKAN: return "Vulkan";
+        case Engine::Backend::METAL:  return "Metal";
+        default:                      return "OpenGL";
+    }
 }
 
 bool Scene3D::render (const Frame& f, juce::Image& frame)

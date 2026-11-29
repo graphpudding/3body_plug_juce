@@ -207,23 +207,39 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
     target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp)
     target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
     target_include_directories(${TARGET} PRIVATE ${FILAMENT_DIR}/include)
-    set(_flib ${FILAMENT_DIR}/lib/x86_64)
+    # готовые библиотеки Filament: macOS — только arm64 (Intel-сборок в релизе нет), Linux — x86_64
+    if(APPLE)
+      set(_flib ${FILAMENT_DIR}/lib/arm64)
+    else()
+      set(_flib ${FILAMENT_DIR}/lib/x86_64)
+    endif()
     target_link_libraries(${TARGET} PRIVATE Scene3DData
         ${_flib}/libfilament-iblprefilter.a ${_flib}/libfilament.a ${_flib}/libbackend.a ${_flib}/libbluegl.a ${_flib}/libbluevk.a
         ${_flib}/libfilabridge.a ${_flib}/libfilaflat.a ${_flib}/libutils.a ${_flib}/libgeometry.a
-        ${_flib}/libsmol-v.a ${_flib}/libibl.a ${_flib}/libabseil.a ${_flib}/libwebgpu_dawn.a
-        ${_flib}/libzstd.a X11 dl pthread)
+        ${_flib}/libsmol-v.a ${_flib}/libibl.a ${_flib}/libabseil.a ${_flib}/libzstd.a)
+    if(APPLE)
+      target_link_libraries(${TARGET} PRIVATE "-framework Metal" "-framework CoreVideo" "-framework QuartzCore"
+                                              "-framework IOSurface" "-framework Cocoa")
+    else()
+      target_link_libraries(${TARGET} PRIVATE ${_flib}/libwebgpu_dawn.a X11 dl pthread)
+    endif()
   endif()
 endfunction()
 
 # Материалы 3D-сцены: matc из того же релиза Filament → вшиты в плагин.
 if(THREEBODY_FILAMENT)
   set(S3D_MAT_OUT ${CMAKE_BINARY_DIR}/s3d)
+  # бэкенд Filament: macOS — Metal, Linux и Windows — Vulkan (без X и Wayland, безопасно в DAW)
+  if(APPLE)
+    set(S3D_MAT_API metal)
+  else()
+    set(S3D_MAT_API vulkan)
+  endif()
   set(S3D_MATS)
   foreach(m planet star ring saturnring corona atmo)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
-        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop -a vulkan
+        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop -a ${S3D_MAT_API}
                 -o ${S3D_MAT_OUT}/${m}.filamat ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         VERBATIM)

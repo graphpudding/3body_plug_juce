@@ -7,6 +7,9 @@
 #   VST3  /Library/Audio/Plug-Ins/VST3   (Ableton, Bitwig, Cubase, Reaper…)
 #   CLAP  /Library/Audio/Plug-Ins/CLAP   (Bitwig, Reaper…)
 #
+# CLAP may be "-" (the 3D test build ships VST3 only). PKG_NAME / PKG_TITLE / PKG_ID
+# rename the package (3Body MIDI 3D installs next to 3Body MIDI without clashing).
+#
 # With INSTALLER_IDENTITY set (and optionally KEYCHAIN) the package is signed
 # with that Developer ID Installer identity; CI then notarizes and staples it.
 # Without it the package is unsigned and Gatekeeper asks for "Open Anyway".
@@ -17,7 +20,9 @@ clap=$2
 version=$3
 out_dir=$4
 
-identifier=com.nexoramusic.threebody.installer
+identifier=${PKG_ID:-com.nexoramusic.threebody.installer}
+name=${PKG_NAME:-3BodyMIDI}
+title=${PKG_TITLE:-3Body MIDI}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -45,13 +50,17 @@ component() {
 mkdir -p "$work/pkgs" "$out_dir"
 
 component vst3 "$vst3" /Library/Audio/Plug-Ins/VST3
-component clap "$clap" /Library/Audio/Plug-Ins/CLAP
+packages=(--package "$work/pkgs/vst3.pkg")
+if [[ $clap != "-" ]]; then
+    component clap "$clap" /Library/Audio/Plug-Ins/CLAP
+    packages+=(--package "$work/pkgs/clap.pkg")
+fi
 
 dist="$work/distribution.xml"
-productbuild --synthesize --package "$work/pkgs/vst3.pkg" --package "$work/pkgs/clap.pkg" "$dist"
+productbuild --synthesize "${packages[@]}" "$dist"
 
 # A title for the installer window.
-sed -i '' "s|<installer-gui-script minSpecVersion=\"1\">|<installer-gui-script minSpecVersion=\"1\"><title>3Body MIDI $version</title>|" \
+sed -i '' "s|<installer-gui-script minSpecVersion=\"1\">|<installer-gui-script minSpecVersion=\"1\"><title>$title $version</title>|" \
     "$dist"
 
 # The plugins are universal. Without saying so, Installer on Apple Silicon
@@ -83,4 +92,4 @@ fi
 productbuild --distribution "$dist" \
              --package-path "$work/pkgs" \
              ${sign_args[@]+"${sign_args[@]}"} \
-             "$out_dir/3BodyMIDI-$version-macOS.pkg"
+             "$out_dir/$name-$version-macOS.pkg"
