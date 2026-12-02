@@ -1,0 +1,15 @@
+// Сплошные чернила: антенны спутника, позже — линии орбит.
+material {
+    name : ink,
+    shadingModel : unlit,
+    culling : none,
+    parameters : [
+        { type : float3, name : ink }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.ink, 1.0);
+    }
+}

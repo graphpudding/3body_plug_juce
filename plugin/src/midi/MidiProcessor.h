@@ -142,6 +142,7 @@ public:
     // хвост — часть витка, по времени симуляции: у пресета — свой, у классических — 20 единиц
     double trailSimTime() const override { return baseSystem.trailTime > 0 ? baseSystem.trailTime : 20.0; }
     bool cameraControls() const override { return true; }
+    int sceneKey() const override { return (int) config.scenario; }
 
     tb::MidiOutMode outputMode() const { return (tb::MidiOutMode) juce::jlimit (0, 1, (int) pOutMode->load()); }
 

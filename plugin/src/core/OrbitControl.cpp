@@ -92,7 +92,7 @@ void kick (BodySystem& sys, int i, Vec3 dv)
 OrbitShape measureOrbit (const BodySystem& sys, int i)
 {
     OrbitShape o;
-    if (i < 0 || i >= sys.count || sys[i].orbitAround == 0 || sys[i].pinned || sys[i].orbitRoot) return o;
+    if (i < 0 || i >= sys.count || sys[i].orbitAround == 0 || sys[i].pinned || sys[i].spinning || sys[i].orbitRoot) return o;
     const auto rel = relative (sys, i);
     if (! rel.ok || rel.E >= 0) return o;
     o.valid = true;
@@ -120,7 +120,7 @@ void assignOrbitCentres (BodySystem& sys)
     for (int i = 0; i < n; ++i)
     {
         Body& b = sys[i];
-        if (b.pinned || b.orbitAround != 0 || n < 2) continue;
+        if (b.pinned || b.spinning || b.orbitAround != 0 || n < 2) continue;
         std::uint32_t mask = 0;
         if (i == heaviest)
         {
@@ -168,14 +168,16 @@ void assignOrbitCentres (BodySystem& sys)
     }
 }
 
-void orbitLimits (const BodySystem& sys, int i, double& periMin, double& apoMax)
+void orbitLimits (const BodySystem& sys, int i, double& periMin, double& apoMax, double scenePeri)
 {
     const Body& b = sys[i];
     periMin = b.orbitPeriMin > 0 ? b.orbitPeriMin : 4 * sys.softening;
-    // схема: не ближе 3 радиусов тела центра — ручкой тела не слепить
+    // схема: не ближе 3 радиусов тела центра — ручкой тела не слепить; но и не дальше перицентра
+    // сценария (у крупных тел 3 радиуса — дальше своей же орбиты: ручка выталкивала бы тело наружу)
     if (! b.orbitLoose)
         for (int j = 0; j < sys.count; ++j)
-            if (j != i && (b.orbitAround & (1u << j))) periMin = std::max (periMin, 3.0 * sys[j].radius + b.radius);
+            if (j != i && (b.orbitAround & (1u << j)))
+                periMin = std::max (periMin, std::min (3.0 * sys[j].radius + b.radius, scenePeri));
 
     // дальняя точка — только предел устойчивости; без предела — не дальше 4 охватов полей
     // центра. Поле при этом не меняется: часть орбиты за краем — без нот (в карточке «+ outside»)
@@ -245,7 +247,7 @@ void OrbitControl::setKnobs (const BodySystem& sys, int i, double shape, double 
     double a = nominal[u].a * std::clamp (size, kOrbitSizeMin, kOrbitSizeMax);
     double e = shape;
     double peri, apo;
-    orbitLimits (sys, i, peri, apo);
+    orbitLimits (sys, i, peri, apo, nominal[u].a * (1 - nominal[u].e));
     clampOrbit (peri, apo, a, e, sys[i].orbitLoose);
     limit[u] = 0;
     if (std::abs (a - wantA) > 1e-6 * wantA || std::abs (e - wantE) > 1e-6)

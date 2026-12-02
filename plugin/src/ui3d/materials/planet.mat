@@ -10,7 +10,10 @@ material {
         { type : sampler2d, name : emissiveMap },
         { type : float, name : emissiveStrength },
         { type : float, name : roughness },
-        { type : float, name : albedo }
+        { type : float, name : albedo },
+        { type : float3, name : wrapDir },
+        { type : float3, name : wrapColor },
+        { type : float, name : wrapK }
     ]
 }
 fragment {
@@ -21,6 +24,10 @@ fragment {
         material.baseColor.rgb = texture(materialParams_map, uv).rgb * materialParams.albedo;
         material.roughness = materialParams.roughness;
         material.metallic = 0.0;
-        material.emissive = vec4(texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength, 0.0);
+        // Celestial: мягкий терминатор — второй слабый свет, повёрнутый к камере (у друга — направленный свет «wrap»;
+        // у нас у каждой планеты своё направление, поэтому — здесь, как экранная добавка; wrapK = 0 — выкл)
+        float wrapL = max(dot(getWorldNormalVector(), -materialParams.wrapDir), 0.0);
+        vec3 wrap = material.baseColor.rgb * materialParams.wrapColor * (wrapL * materialParams.wrapK);
+        material.emissive = vec4(texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength + wrap, 0.0);
     }
 }

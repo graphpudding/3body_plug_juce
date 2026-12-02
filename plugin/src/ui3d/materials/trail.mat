@@ -1,0 +1,42 @@
+// Celestial library (trail.mat): след корабля. Отличие от оригинала — uEnd: где кончается след (у нас он бывает короче).
+// Ship trajectory with engine trail (mesh strip, u = 0 at the ship growing backwards along the path, v = across).
+// Hot solid trail right behind the engines, afterglow, then faint dashes dying away. Energy ripples run backwards.
+material {
+    name : trail,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    flipUV : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float, name : intensity },
+        { type : float, name : time },
+        { type : float, name : hot },
+        { type : float, name : uEnd }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0();
+        float u = uv.x;
+        float d = abs(uv.y * 2.0 - 1.0);
+        float t = materialParams.time;
+        // The head of the strip IS the engine flame: it starts at the nozzle and bends along the path.
+        float fadeIn = smoothstep(0.0, 0.004, u);
+        float flick = 0.84 + 0.10 * sin(t * 41.0) + 0.08 * sin(t * 27.0 + u * 900.0);
+        float flame = exp(-u / 0.020) * flick * materialParams.hot;                     // exaggerated exhaust plume
+        float hot = exp(-u / 0.06) * (0.35 + 0.65 * materialParams.hot);
+        float mid = 0.55 * exp(-u / 0.22) * clamp(1.0 - u / 0.45, 0.0, 1.0);
+        float dash = step(fract(u * 150.0), 0.5);
+        float dashed = 0.30 * dash * (0.35 + 0.65 * exp(-u / 0.5)) * clamp((u - 0.03) / 0.05, 0.0, 1.0)
+                     * (1.0 - smoothstep(materialParams.uEnd - 0.015, materialParams.uEnd, u));
+        float ripple = 1.0 + 0.25 * sin(u * 260.0 - t * 11.0) * exp(-u / 0.10);
+        float prof = exp(-(d * d) / 0.34);
+        float core = exp(-(d * d) / 0.045) * exp(-u / 0.030) * materialParams.hot;      // white-hot centre line
+        float a = ((flame * 1.6 + hot * ripple + mid + dashed) * prof + core * 2.0) * fadeIn * materialParams.intensity;
+        vec3 col = mix(vec3(0.16, 0.80, 1.0), vec3(1.0), clamp(exp(-u / 0.022) * 0.75 + core, 0.0, 1.0));
+        material.baseColor = vec4(col * a, a);
+    }
+}

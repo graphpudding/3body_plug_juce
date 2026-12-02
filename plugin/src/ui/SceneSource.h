@@ -86,4 +86,6 @@ public:
     virtual double trailSimTime() const { return 0; }
     // Камера следит за телом (вид "follow"), клик по телу — следить за ним; хвост — "trailScale".
     virtual bool cameraControls() const { return false; }
+    // 3Body MIDI 3D: номер сценария — по нему выбирается вид тел (dev-панель Scene); −1 — нет
+    virtual int sceneKey() const { return -1; }
 };

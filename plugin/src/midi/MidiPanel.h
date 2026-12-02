@@ -11,6 +11,9 @@ class MidiPanel : public juce::Component,
                   private juce::Timer
 {
 public:
+#if THREEBODY_FILAMENT
+    juce::Component* openSceneDev(); // dev-хук: открыть окно Scene (dev), вернуть его содержимое
+#endif
     MidiPanel (ThreeBodyMidiProcessor&, std::function<void()> onViewChanged);
     ~MidiPanel() override;
 
@@ -70,6 +73,8 @@ private:
     juce::ToggleButton scene3dButton { "3D scene (test)" };
     juce::TextButton starLookButton { "Star look (dev)" };
     std::unique_ptr<juce::DocumentWindow> starLookWindow;
+    juce::TextButton sceneDevButton { "Scene (dev)" };
+    std::unique_ptr<juce::DocumentWindow> sceneDevWindow;
 #endif
     void refreshCameraBox();
     int tailFrom = -1;

@@ -1,0 +1,71 @@
+// Celestial library (sky_equirect.mat, под нашу перспективную камеру): туманность (развёртка 2:1) + процедурные звёзды.
+// Плоскость на весь кадр (vertexDomain device); направление взгляда — из позиции в NDC через нашу проекцию:
+//   луч в камере = ((ndc.x + proj.z) * proj.x, (ndc.y + proj.w) * proj.y, −1), в мир — матрицей rot.
+material {
+    name : sky,
+    shadingModel : unlit,
+    vertexDomain : device,
+    culling : none,
+    depthWrite : false,
+    depthCulling : false,
+    variables : [ ndc ],
+    parameters : [
+        { type : sampler2d, name : sky },
+        { type : mat3, name : rot },
+        { type : float4, name : proj },
+        { type : float, name : brightness },
+        { type : float, name : starBrightness },
+        { type : float, name : starDensity },
+        { type : float, name : starSize }
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.ndc = vec4(getPosition().xy, 0.0, 0.0);
+    }
+}
+fragment {
+    highp vec3 hash3(highp vec3 p) {
+        p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return fract((p.xxy + p.yxx) * p.zyx);
+    }
+    vec3 starLayer(highp vec3 dir, highp float n, float prob, float size, float gain) {
+        highp vec3 a = abs(dir);
+        highp vec2 uv; highp float face;
+        if (a.x >= a.y && a.x >= a.z) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = dir.yz / a.x; }
+        else if (a.y >= a.z)          { face = dir.y > 0.0 ? 2.0 : 3.0; uv = dir.xz / a.y; }
+        else                          { face = dir.z > 0.0 ? 4.0 : 5.0; uv = dir.xy / a.z; }
+        uv = atan(uv) * 1.27323954;
+        highp vec2 g = uv * n;
+        highp vec2 cell = floor(g);
+        highp vec3 h = hash3(vec3(cell, face * 17.0 + n));
+        if (h.z > prob) return vec3(0.0);
+        highp vec3 h2 = hash3(vec3(cell.yx + 7.3, face + n * 0.5));
+        float mag = pow(h2.x, 7.0);
+        float px = min(length(fwidth(g)) * 0.7071, 0.30);
+        float want = size * (0.55 + 1.6 * mag);
+        float r = clamp(max(want, px * 1.25), 0.0, 0.20);
+        float d = length(g - (cell + 0.2 + 0.6 * h.xy));
+        float core = smoothstep(r, 0.0, d);
+        float energy = min(1.0, (want * want) / (r * r));
+        vec3 tint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.86, 0.66), h2.y);
+        tint = mix(vec3(1.0), tint, 0.25 + 0.5 * h2.z);
+        return tint * (gain * (0.28 + 2.2 * mag) * core * core * max(energy, 0.35));
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 p = variable_ndc.xy;
+        highp vec3 ray = vec3((p.x + materialParams.proj.z) * materialParams.proj.x,
+                              (p.y + materialParams.proj.w) * materialParams.proj.y, -1.0);
+        highp vec3 dir = normalize(materialParams.rot * ray);
+        float u = atan(dir.x, -dir.z) * 0.15915494 + 0.5;
+        float v = acos(clamp(dir.y, -1.0, 1.0)) * 0.31830989;
+        vec3 neb = textureLod(materialParams_sky, vec2(u, v), 0.0).rgb;
+        float lum = dot(neb, vec3(0.3333));
+        float dens = materialParams.starDensity * (0.55 + 6.0 * lum);
+        vec3 stars = starLayer(dir, 60.0, 0.12 * dens, materialParams.starSize * 1.5, 1.5)
+                   + starLayer(dir, 130.0, 0.20 * dens, materialParams.starSize, 1.0);
+        material.baseColor = vec4(neb * materialParams.brightness + stars * materialParams.starBrightness, 1.0);
+    }
+}

@@ -283,7 +283,7 @@ static void testOrbitState()
     run (*b, l, 0.5, 256);
     CHECK (l.badOff == 0, "orbit: events ok");
     a->loadScenario (tb::Scenario::BtwTwoStar8, false);
-    CHECK (a->hasOrbitKnobs() && ! a->nominalOrbit (0).valid && ! a->getBaseSystem()[0].orbitRoot, "pinned star: no knobs");
+    CHECK (a->hasOrbitKnobs() && ! a->nominalOrbit (0).valid && ! a->getBaseSystem()[0].orbitRoot, "spinning star: no knobs");
     // ручки центрального тела ведут орбиты вокруг него
     auto c = makeProcessor (48000, 256);
     c->loadScenario (tb::Scenario::MusComet, false);

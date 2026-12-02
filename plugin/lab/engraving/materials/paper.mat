@@ -1,0 +1,27 @@
+// Лист бумаги: полноэкранный треугольник позади сцены (рисуется первым, глубину не пишет).
+material {
+    name : paper,
+    shadingModel : unlit,
+    vertexDomain : device,
+    depthWrite : false,
+    depthCulling : false,
+    culling : none,
+    parameters : [
+        { type : float3, name : paper },
+        { type : float,  name : pxScale },
+        { type : float,  name : grain },
+        { type : float,  name : grainPx },
+        { type : float,  name : grainSeed },
+        { type : float,  name : fibers },
+        { type : float,  name : stains },
+        { type : float,  name : stainScale }
+    ]
+}
+fragment {
+    #include "common.glsl"
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        float g;
+        material.baseColor = vec4(paperAt(gl_FragCoord.xy, g), 1.0);
+    }
+}

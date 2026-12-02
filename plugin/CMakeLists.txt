@@ -204,7 +204,7 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
           juce::juce_recommended_warning_flags)
 
   if(THREEBODY_FILAMENT)
-    target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp)
+    target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp src/ui3d/Celestial.cpp)
     target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
     target_include_directories(${TARGET} PRIVATE ${FILAMENT_DIR}/include)
     # готовые библиотеки Filament: macOS — только arm64 (Intel-сборок в релизе нет), Linux — x86_64
@@ -214,6 +214,9 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
       set(_flib ${FILAMENT_DIR}/lib/x86_64)
     endif()
     target_link_libraries(${TARGET} PRIVATE Scene3DData
+        # gltfio — корабли библиотеки Celestial (GLB); до filament и utils: статическая линковка по порядку
+        ${_flib}/libgltfio_core.a ${_flib}/libuberarchive.a ${_flib}/libktxreader.a ${_flib}/libbasis_transcoder.a
+        ${_flib}/libimage.a ${_flib}/libstb.a ${_flib}/libdracodec.a ${_flib}/libmeshoptimizer.a ${_flib}/libuberzlib.a
         ${_flib}/libfilament-iblprefilter.a ${_flib}/libfilament.a ${_flib}/libbackend.a ${_flib}/libbluegl.a ${_flib}/libbluevk.a
         ${_flib}/libfilabridge.a ${_flib}/libfilaflat.a ${_flib}/libutils.a ${_flib}/libgeometry.a
         ${_flib}/libsmol-v.a ${_flib}/libibl.a ${_flib}/libabseil.a ${_flib}/libzstd.a)
@@ -231,15 +234,15 @@ if(THREEBODY_FILAMENT)
   set(S3D_MAT_OUT ${CMAKE_BINARY_DIR}/s3d)
   # бэкенд Filament: macOS — Metal, Linux и Windows — Vulkan (без X и Wayland, безопасно в DAW)
   if(APPLE)
-    set(S3D_MAT_API metal)
+    set(S3D_MAT_API -a metal)
   else()
-    set(S3D_MAT_API vulkan)
+    set(S3D_MAT_API -a vulkan -a opengl) # OpenGL — только для отладки (THREEBODY_GL=1, Standalone)
   endif()
   set(S3D_MATS)
-  foreach(m planet star ring saturnring corona atmo)
+  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
-        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop -a ${S3D_MAT_API}
+        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop ${S3D_MAT_API}
                 -o ${S3D_MAT_OUT}/${m}.filamat ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         VERBATIM)

@@ -571,15 +571,48 @@ static void testPresets()
                 { lo = std::min (lo, (double) in.pitches[k]); hi = std::max (hi, (double) in.pitches[k]); }
             }
         }
-        const bool between = sc >= kFirstBetween, chaos = sc == (int) Scenario::BtwBinaryWanderer;
+        const bool cosmic = sc >= kFirstCosmic;
+        const bool between = sc >= kFirstBetween && ! cosmic, chaos = sc == (int) Scenario::BtwBinaryWanderer;
+        bool spin = false; // крутящиеся пары (Between stars и космические на их раскладках): странник петляет где петляет
+        for (int i = 0; i < start.count; ++i) spin = spin || start[i].spinning;
         // между звёздами — без квот на звучание: тело петляет где петляет, поле всегда расширяется ручкой Rings
-        if (! between)
+        if (! between && ! spin)
             CHECK (outside / ticks < 0.01, "%s: extractors outside fields %.1f%%", scenarioLabel ((Scenario) sc), 100 * outside / ticks);
         (void) starUsed;
-        if (between)
+        (void) pinnedAt;
+        if (between && ! chaos)
         {
-            if (! chaos)
-                CHECK ((run.system()[0].position - pinnedAt).length() < 1e-12, "%s: pinned star moved", scenarioLabel ((Scenario) sc));
+            // звёзды крутятся жёсткой фигурой, вся система периодическая: через период — снова в начале
+            CHECK (start.loopPeriod > 0 && start.softening == 0, "%s: spinning stars need a seamless loop", scenarioLabel ((Scenario) sc));
+            auto free = start;
+            free.loopPeriod = 0;
+            Simulation once;
+            once.setSystem (free);
+            const int n = (int) std::llround (start.loopPeriod / (SimConstants::dt * start.timeScale));
+            for (int t = 0; t < n; ++t) once.step (SimConstants::dt);
+            double seam = 0;
+            for (int i = 0; i < start.count; ++i) seam = std::max (seam, (once.system()[i].position - start[i].position).length());
+            CHECK (seam < 1e-4, "%s: loop seam %.2g", scenarioLabel ((Scenario) sc), seam);
+            for (int i = 0; i < start.count; ++i)
+                CHECK (! start[i].pinned, "%s: star %d still pinned", scenarioLabel ((Scenario) sc), i);
+        }
+        if (cosmic && start.loopPeriod > 0)
+        {
+            // космические с петлёй: через период — снова в начале. Шов — незаметная доля размера сцены
+            // (у Euler точка L2 неустойчива: ошибка интегратора за период растёт до ~1e-4 размера)
+            auto free = start;
+            free.loopPeriod = 0;
+            Simulation once;
+            once.setSystem (free);
+            const int n = (int) std::llround (start.loopPeriod / (SimConstants::dt * start.timeScale));
+            for (int t = 0; t < n; ++t) once.step (SimConstants::dt);
+            double seam = 0, size = 0;
+            for (int i = 0; i < start.count; ++i)
+            {
+                seam = std::max (seam, (once.system()[i].position - start[i].position).length());
+                size = std::max (size, start[i].position.length());
+            }
+            CHECK (seam < 2e-4 * size, "%s: loop seam %.2g", scenarioLabel ((Scenario) sc), seam);
         }
         CHECK (hi - lo >= 7, "%s: narrow range %.0f..%.0f", scenarioLabel ((Scenario) sc), lo, hi);
         CHECK (lo >= p.root && hi <= p.root + 12, "%s: out of the octave", scenarioLabel ((Scenario) sc));
@@ -645,8 +678,10 @@ static void testOrbitKnobs()
 
     // края шкалы: никто не улетает (дальше полей)
     const Scenario list[] { Scenario::MusResonance21, Scenario::MusMoon, Scenario::MusTwoKeys, Scenario::MusChords,
-                            Scenario::MusBreathing, Scenario::MusEnsemble, Scenario::BtwTwoStar8, Scenario::BtwTriangle,
-                            Scenario::StarPlanets, Scenario::SolarSystem };
+                            Scenario::MusBreathing, Scenario::MusEnsemble, // Between stars: звёзды крутятся — ручка уводит
+                                                                           // странника с периодической орбиты в хаос
+                            Scenario::StarPlanets, Scenario::SolarSystem,
+                            Scenario::CosMoth3, Scenario::CosGoggles, Scenario::CosButterfly1 };
     for (auto sc : list)
         for (double shape : { 0.0, 0.9 })
             for (double size : { 0.5, 2.0 })
@@ -664,7 +699,7 @@ static void testOrbitKnobs()
         const auto s = buildScenario (sc, false, 1, true);
         OrbitControl oc; oc.reset (s);
         for (int i = 0; i < s.count; ++i)
-            CHECK ((oc.controllable (i) || s[i].orbitRoot) == ! s[i].pinned, "%s body %d: knobs %d pinned %d",
+            CHECK ((oc.controllable (i) || s[i].orbitRoot) == ! (s[i].pinned || s[i].spinning), "%s body %d: knobs %d pinned %d",
                    scenarioLabel (sc), i, oc.controllable (i), s[i].pinned);
     }
     std::printf ("orbit knobs ok\n");

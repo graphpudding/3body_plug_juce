@@ -57,6 +57,7 @@ struct Body
     double octaveField = 0;       // 3Body MIDI: авто-радиус поля носителя = одна октава (0 — не задан)
     double fieldScale = 1;        // 3Body MIDI: ручной множитель размера поля (Field в карточке)
     bool   pinned = false;        // закреплено: тянет остальных, само не движется (звёзды «Between stars»)
+    bool   spinning = false;      // звезда крутящейся фигуры (Between stars): движется сама, ручек орбиты нет
     bool   splitChannels = false; // 3Body MIDI, извлекатель: свой MIDI-канал на каждое поле (и на Space), иначе один канал
     bool   star = false;          // 3Body MIDI 3D: звезда — светится сама и освещает сцену (иначе планета или корабль)
     FieldNotes notes;             // 3Body MIDI: ноты поля (если тело — носитель)

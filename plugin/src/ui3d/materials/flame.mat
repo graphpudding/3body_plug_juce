@@ -1,0 +1,37 @@
+// Celestial library (engine_flame.mat): факел из сопла.
+// Engine exhaust flame on an axis-aligned quad (u = 0 at the nozzle, 1 at the tail; v across). Additive, animated.
+material {
+    name : flame,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    flipUV : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float3, name : tint },
+        { type : float, name : intensity },
+        { type : float, name : time },
+        { type : float, name : seed }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0();
+        float u = uv.x;
+        float y = uv.y * 2.0 - 1.0;
+        float t = materialParams.time;
+        float s = materialParams.seed;
+        float wob = 0.07 * sin(u * 9.0 - t * 14.0 + s) * u;
+        float w = mix(0.44, 0.045, pow(u, 0.55));
+        float d = abs(y + wob) / w;
+        float core = exp(-d * d * 1.6);
+        float len = pow(max(1.0 - u, 0.0), 1.3) * smoothstep(0.0, 0.03, u);
+        float flick = 0.86 + 0.09 * sin(t * 37.0 + s * 3.0) + 0.07 * sin(t * 23.0 + u * 30.0 + s);
+        float streak = 0.80 + 0.20 * sin(u * 26.0 - t * 20.0 + s);
+        float a = core * len * flick * streak * materialParams.intensity;
+        vec3 col = mix(materialParams.tint, vec3(0.92, 1.0, 1.0), core * core * (1.0 - u));
+        material.baseColor = vec4(col * a, a);
+    }
+}

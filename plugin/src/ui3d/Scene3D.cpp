@@ -2,6 +2,7 @@
 
 #include <backend/PixelBufferDescriptor.h>
 #include <filament/Camera.h>
+#include <filament/ColorGrading.h>
 #include <filament/Engine.h>
 #include <filament/IndexBuffer.h>
 #include <filament/IndirectLight.h>
@@ -21,14 +22,26 @@
 #include <filament/Viewport.h>
 #include <filament-iblprefilter/IBLPrefilterContext.h>
 #include <geometry/SurfaceOrientation.h>
+#include <gltfio/AssetLoader.h>
+#include <gltfio/FilamentAsset.h>
+#include <gltfio/MaterialProvider.h>
+#include <gltfio/ResourceLoader.h>
+#include <gltfio/TextureProvider.h>
+#include <gltfio/materials/uberarchive.h>
+#include <utils/NameComponentManager.h>
+#include <ktxreader/Ktx1Reader.h>
+#include <image/Ktx1Bundle.h>
 #include <utils/EntityManager.h>
 
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <type_traits>
 #include <vector>
 
 #include "Scene3DData.h"
+#include "Celestial.h"
 
 using namespace filament;
 using namespace filament::math;
@@ -39,6 +52,10 @@ constexpr int kMaxStarLights = 4;
 constexpr int kRingSegments = 128;
 constexpr int kMaxRings = 640;
 constexpr uint32_t kRingVerts = (uint32_t) kMaxRings * (kRingSegments + 1) * 2;
+constexpr uint32_t kShellVerts = (uint32_t) kMaxRings * 4;
+constexpr int kMaxTrail = 2048;     // точек следа корабля
+constexpr int kMaxFlames = 4;       // сопел у корабля
+constexpr float kShellRim = 0.94f;  // ободок оболочки — на 0.94 половины стороны плоскости (как у друга)
 
 // Мир Filament — отражение по X (см. Scene3D.h).
 float3 mirror (const float* v) { return { -v[0], v[1], v[2] }; }
@@ -349,6 +366,36 @@ struct Scene3D::Impl
 
     Material *planetMat = nullptr, *starMat = nullptr, *ringMat = nullptr, *saturnRingMat = nullptr,
              *coronaMat = nullptr, *atmoMat = nullptr;
+    // библиотека Celestial: звезда, корпус корабля, свечения, небо
+    Material *libStarMat = nullptr, *libShipMat = nullptr, *glowMat = nullptr, *skyMat = nullptr;
+    Material *shellMat = nullptr, *noteRingMat = nullptr, *trailMat = nullptr, *flameMat = nullptr, *softGlowMat = nullptr;
+    // вид друга: тональная кривая ACES_LEGACY, световое окружение lighting_space_studio_ibl.ktx, свет корабля (канал 1)
+    ColorGrading* aces = nullptr;
+    IndirectLight* libIbl = nullptr;
+    Texture* libIblTex = nullptr;
+    bool libLook = false;            // сейчас стоит вид библиотеки (кривая, bloom, свет)
+    utils::Entity shipKey, shipFill;
+    bool shipKeyIn = false, shipFillIn = false;
+    // оболочки нот — одна динамическая сетка из плоскостей
+    utils::Entity shells;
+    VertexBuffer* shellVb = nullptr;
+    IndexBuffer* shellIb = nullptr;
+    MaterialInstance* shellMi = nullptr;
+    bool shellsIn = false;
+    std::map<juce::String, Texture*> fileTex; // текстуры с диска (путь + sRGB / linear); nullptr — не загрузилась
+    int libGen = -1;
+    utils::Entity sky;
+    MaterialInstance* skyMi = nullptr;
+    bool skyIn = false;
+    int envLoaded = -1;
+    Texture* envTex = nullptr;
+    double startTime = -1;
+    // корабли: GLB через gltfio (свой экземпляр на каждое тело-корабль)
+    gltfio::MaterialProvider* gltfMats = nullptr;
+    gltfio::AssetLoader* gltfLoader = nullptr;
+    gltfio::ResourceLoader* gltfRes = nullptr;
+    gltfio::TextureProvider* stbProvider = nullptr;
+    utils::NameComponentManager* names = nullptr;
     Mesh sphereMesh, saturnRingMesh, thinRingMesh, quadMesh;
     Texture* lookTex[kNumLooks] {};
     Texture* lookGlow[kNumLooks] {};   // что светится само (лава); у остальных — blackTex
@@ -364,11 +411,34 @@ struct Scene3D::Impl
     // тело: шар (звезда / планета) и, у Сатурна и Урана, кольца
     struct Slot
     {
-        utils::Entity ball, ring, thinRing, corona, atmo;
+        utils::Entity ball, ring, thinRing, corona, atmo, glowQuad;
         MaterialInstance *planet = nullptr, *star = nullptr, *saturn = nullptr, *thin = nullptr, *coronaMi = nullptr, *atmoMi = nullptr;
-        bool ballIn = false, ringIn = false, thinIn = false, coronaIn = false, atmoIn = false;
+        MaterialInstance *libStar = nullptr, *glowMi = nullptr;
+        bool ballIn = false, ringIn = false, thinIn = false, coronaIn = false, atmoIn = false, glowIn = false;
         Kind kind = Kind::Planet;
         int look = -1;
+        int asset = -2;                    // ассет библиотеки, с которым настроены материалы (−2 — ещё никак)
+        struct Bill { utils::Entity e; float3 pivot; int kind = 0; float k = 1; MaterialInstance* mi = nullptr; float4 base { 1 }; };
+        struct Ship
+        {
+            gltfio::FilamentAsset* model = nullptr;
+            int asset = -1;
+            MaterialInstance* hull = nullptr;
+            std::vector<Bill> bills;
+            bool in = false;
+            float3 heading { 0, 0, 1 };    // сглаженное направление полёта (мир Filament)
+            float nozzle = 0.6f;           // от центра до сопел вдоль выхлопа (в осях модели)
+            utils::Entity halo;            // мягкая подсветка сзади
+            MaterialInstance* haloMi = nullptr;
+            utils::Entity flames[kMaxFlames];
+            MaterialInstance* flameMi[kMaxFlames] {};
+            int flameCount = 0;
+            utils::Entity trail;           // след: динамическая лента
+            VertexBuffer* trailVb = nullptr;
+            IndexBuffer* trailIb = nullptr;
+            MaterialInstance* trailMi = nullptr;
+            bool trailIn = false;
+        } ship;
     };
     Slot slots[kMaxSlots];
 
@@ -386,7 +456,7 @@ struct Scene3D::Impl
     uint32_t width = 0, height = 0;
     // забор кадра — асинхронно, двумя буферами: показываем последний готовый кадр, видеокарту не ждём
     struct Readback { std::vector<uint8_t> px; uint32_t w = 0, h = 0; int state = 0; uint64_t seq = 0; }; // state: 0 свободен, 1 ждёт, 2 готов
-    Readback reads[2];
+    Readback reads[3]; // один показывается, один-два в пути на GPU
     uint64_t frameSeq = 0;
 
     Material* loadMat (const char* data, int size) { return Material::Builder().package (data, (size_t) size).build (*engine); }
@@ -398,7 +468,9 @@ struct Scene3D::Impl
        #if JUCE_MAC
         engine = Engine::create (Engine::Backend::METAL);
        #else
-        engine = Engine::create (Engine::Backend::VULKAN);
+        // THREEBODY_GL=1 — OpenGL для отладки (только Standalone: в DAW GLX падает, см. выше)
+        engine = Engine::create (std::getenv ("THREEBODY_GL") != nullptr ? Engine::Backend::OPENGL
+                                                                       : Engine::Backend::VULKAN);
        #endif
         if (engine == nullptr) return false;
         renderer = engine->createRenderer();
@@ -426,6 +498,18 @@ struct Scene3D::Impl
         coronaMat = loadMat (S3DData::corona_filamat, S3DData::corona_filamatSize);
         atmoMat = loadMat (S3DData::atmo_filamat, S3DData::atmo_filamatSize);
         if (! planetMat || ! starMat || ! ringMat || ! saturnRingMat || ! coronaMat || ! atmoMat) return false;
+        libStarMat = loadMat (S3DData::libstar_filamat, S3DData::libstar_filamatSize);
+        libShipMat = loadMat (S3DData::libship_filamat, S3DData::libship_filamatSize);
+        glowMat = loadMat (S3DData::glow_filamat, S3DData::glow_filamatSize);
+        skyMat = loadMat (S3DData::sky_filamat, S3DData::sky_filamatSize);
+        if (! libStarMat || ! libShipMat || ! glowMat || ! skyMat) return false;
+        shellMat = loadMat (S3DData::shell_filamat, S3DData::shell_filamatSize);
+        noteRingMat = loadMat (S3DData::notering_filamat, S3DData::notering_filamatSize);
+        trailMat = loadMat (S3DData::trail_filamat, S3DData::trail_filamatSize);
+        flameMat = loadMat (S3DData::flame_filamat, S3DData::flame_filamatSize);
+        softGlowMat = loadMat (S3DData::softglow_filamat, S3DData::softglow_filamatSize);
+        if (! shellMat || ! noteRingMat || ! trailMat || ! flameMat || ! softGlowMat) return false;
+        aces = ColorGrading::Builder().toneMapping (ColorGrading::ToneMapping::ACES_LEGACY).build (*engine);
 
         sphereMesh.build (*engine, sphere (64));
         saturnRingMesh.build (*engine, annulus (1.25f, 2.3f, 128));
@@ -440,6 +524,12 @@ struct Scene3D::Impl
         for (auto& s : slots)
         {
             s.ball = em.create(); s.ring = em.create(); s.thinRing = em.create(); s.corona = em.create(); s.atmo = em.create();
+            s.glowQuad = em.create();
+            s.libStar = libStarMat->createInstance();
+            s.glowMi = glowMat->createInstance();
+            RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.glowMi)
+                .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
+                .castShadows (false).receiveShadows (false).priority (6).build (*engine, s.glowQuad);
             s.coronaMi = coronaMat->createInstance();
             s.atmoMi = atmoMat->createInstance();
             RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.coronaMi)
@@ -465,6 +555,23 @@ struct Scene3D::Impl
                 .castShadows (true).receiveShadows (true).build (*engine, s.thinRing);
         }
 
+        // корабли: убершейдеры gltfio (для огней и сопел из GLB), корпус — свой материал libship
+        names = new utils::NameComponentManager (em);
+        gltfMats = gltfio::createUbershaderProvider (engine, UBERARCHIVE_DEFAULT_DATA, UBERARCHIVE_DEFAULT_SIZE);
+        gltfLoader = gltfio::AssetLoader::create ({ engine, gltfMats, names });
+        gltfRes = new gltfio::ResourceLoader ({ engine, nullptr, true });
+        stbProvider = gltfio::createStbProvider (engine);
+        gltfRes->addTextureProvider ("image/png", stbProvider);
+        gltfRes->addTextureProvider ("image/jpeg", stbProvider);
+
+        // небо библиотеки: плоскость на весь кадр (материал в координатах NDC), рисуется первой
+        sky = em.create();
+        skyMi = skyMat->createInstance();
+        RenderableManager::Builder (1).boundingBox ({ { -1e4f, -1e4f, -1e4f }, { 1e4f, 1e4f, 1e4f } })
+            .material (0, skyMi).culling (false).priority (0)
+            .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
+            .castShadows (false).receiveShadows (false).build (*engine, sky);
+
         // далёкое солнце
         sun = em.create();
         LightManager::ShadowOptions so;
@@ -484,11 +591,16 @@ struct Scene3D::Impl
                 .build (*engine, l);
         }
 
-        // кольца нот: вершины — позиция + цвет, индексы — заранее на все кольца
-        ringVb = VertexBuffer::Builder().vertexCount (kRingVerts).bufferCount (2)
-                     .attribute (VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3)
-                     .attribute (VertexAttribute::COLOR, 1, VertexBuffer::AttributeType::UBYTE4)
-                     .normalized (VertexAttribute::COLOR).build (*engine);
+        // кольца нот: лента (позиция, uv, uv1 = seed, цвет = tint + яркость), индексы — заранее на все кольца
+        auto dynVb = [&] (uint32_t verts)
+        {
+            return VertexBuffer::Builder().vertexCount (verts).bufferCount (4)
+                .attribute (VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3)
+                .attribute (VertexAttribute::UV0, 1, VertexBuffer::AttributeType::FLOAT2)
+                .attribute (VertexAttribute::UV1, 2, VertexBuffer::AttributeType::FLOAT2)
+                .attribute (VertexAttribute::COLOR, 3, VertexBuffer::AttributeType::FLOAT4).build (*engine);
+        };
+        ringVb = dynVb (kRingVerts);
         std::vector<uint32_t> idx;
         idx.reserve ((size_t) kMaxRings * kRingSegments * 6);
         for (uint32_t r = 0; r < (uint32_t) kMaxRings; ++r)
@@ -499,13 +611,34 @@ struct Scene3D::Impl
             }
         ringIb = IndexBuffer::Builder().indexCount ((uint32_t) idx.size()).bufferType (IndexBuffer::IndexType::UINT).build (*engine);
         ringIb->setBuffer (*engine, copyOut (idx));
-        ringMi = ringMat->createInstance();
-        ringMi->setParameter ("glow", 0.55f); // кольцо — цветное, а не выгоревшее в белое
+        ringMi = noteRingMat->createInstance();
         rings = em.create();
         RenderableManager::Builder (1).boundingBox ({ { -1e4f, -1e4f, -1e4f }, { 1e4f, 1e4f, 1e4f } })
             .material (0, ringMi).culling (false)
             .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, ringVb, ringIb, 0, 6)
             .castShadows (false).receiveShadows (false).build (*engine, rings);
+        // оболочки: по плоскости (4 вершины) на кольцо
+        shellVb = dynVb (kShellVerts);
+        idx.clear();
+        for (uint32_t r = 0; r < (uint32_t) kMaxRings; ++r)
+            idx.insert (idx.end(), { r * 4, r * 4 + 1, r * 4 + 2, r * 4, r * 4 + 2, r * 4 + 3 });
+        shellIb = IndexBuffer::Builder().indexCount ((uint32_t) idx.size()).bufferType (IndexBuffer::IndexType::UINT).build (*engine);
+        shellIb->setBuffer (*engine, copyOut (idx));
+        shellMi = shellMat->createInstance();
+        shellMi->setParameter ("rim", kShellRim);
+        shells = em.create();
+        RenderableManager::Builder (1).boundingBox ({ { -1e4f, -1e4f, -1e4f }, { 1e4f, 1e4f, 1e4f } })
+            .material (0, shellMi).culling (false)
+            .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, shellVb, shellIb, 0, 6)
+            .castShadows (false).receiveShadows (false).build (*engine, shells);
+
+        // свет корабля (канал 1, светит только кораблям): тёплый ключевой и холодный заполняющий
+        shipKey = em.create();
+        LightManager::Builder (LightManager::Type::DIRECTIONAL).color ({ 1.0f, 0.80f, 0.55f }).intensity (220000.0f)
+            .direction ({ 0, -1, 0 }).castShadows (false).lightChannel (0, false).lightChannel (1, true).build (*engine, shipKey);
+        shipFill = em.create();
+        LightManager::Builder (LightManager::Type::DIRECTIONAL).color ({ 0.55f, 0.68f, 1.0f }).intensity (22000.0f)
+            .direction ({ 0, 0, -1 }).castShadows (false).lightChannel (0, false).lightChannel (1, true).build (*engine, shipFill);
         return true;
     }
 
@@ -539,19 +672,40 @@ struct Scene3D::Impl
         engine->flushAndWait();      // дождаться заборов кадра: их колбэки пишут в reads
         engine->pumpMessageQueues();
         auto& em = utils::EntityManager::get();
+        for (auto& s : slots) unloadShip (s);
+        delete gltfRes; gltfRes = nullptr;
+        delete stbProvider; stbProvider = nullptr;
+        if (gltfLoader) gltfio::AssetLoader::destroy (&gltfLoader);
+        if (gltfMats) { gltfMats->destroyMaterials(); delete gltfMats; gltfMats = nullptr; }
+        delete names; names = nullptr;
         for (auto& s : slots)
         {
-            for (auto e : { s.ball, s.ring, s.thinRing, s.corona, s.atmo }) { engine->destroy (e); em.destroy (e); }
-            for (auto* mi : { s.planet, s.star, s.saturn, s.thin, s.coronaMi, s.atmoMi }) if (mi) engine->destroy (mi);
+            for (auto e : { s.ball, s.ring, s.thinRing, s.corona, s.atmo, s.glowQuad }) { engine->destroy (e); em.destroy (e); }
+            for (auto* mi : { s.planet, s.star, s.saturn, s.thin, s.coronaMi, s.atmoMi, s.libStar, s.glowMi }) if (mi) engine->destroy (mi);
         }
         engine->destroy (rings); em.destroy (rings);
         if (ringMi) engine->destroy (ringMi);
         if (ringVb) engine->destroy (ringVb);
         if (ringIb) engine->destroy (ringIb);
+        engine->destroy (shells); em.destroy (shells);
+        if (shellMi) engine->destroy (shellMi);
+        if (shellVb) engine->destroy (shellVb);
+        if (shellIb) engine->destroy (shellIb);
+        for (auto e : { shipKey, shipFill }) { engine->destroy (e); em.destroy (e); }
+
+        engine->destroy (sky); em.destroy (sky);
+        if (skyMi) engine->destroy (skyMi);
+        if (envTex) engine->destroy (envTex);
+        for (auto& [k, t] : fileTex) if (t) engine->destroy (t);
+        fileTex.clear();
         engine->destroy (sun); em.destroy (sun);
         for (auto& l : starLights) { engine->destroy (l); em.destroy (l); }
         sphereMesh.destroy (*engine); saturnRingMesh.destroy (*engine); thinRingMesh.destroy (*engine); quadMesh.destroy (*engine);
         if (scene) { scene->setSkybox (nullptr); scene->setIndirectLight (nullptr); }
+        if (view) view->setColorGrading (nullptr);
+        if (libIbl) engine->destroy (libIbl);
+        if (libIblTex) engine->destroy (libIblTex);
+        if (aces) engine->destroy (aces);
         if (ibl) engine->destroy (ibl);
         if (skyWithSun) engine->destroy (skyWithSun);
         if (skyNoSun) engine->destroy (skyNoSun);
@@ -559,7 +713,9 @@ struct Scene3D::Impl
         for (auto* t : lookGlow) if (t) engine->destroy (t);
         if (blackTex) engine->destroy (blackTex);
         for (auto* t : { sunTex, saturnRingTex, skyEquirect, skyCube, skyReflect }) if (t) engine->destroy (t);
-        for (auto* m : { planetMat, starMat, ringMat, saturnRingMat, coronaMat, atmoMat }) if (m) engine->destroy (m);
+        for (auto* m : { planetMat, starMat, ringMat, saturnRingMat, coronaMat, atmoMat, libStarMat, libShipMat, glowMat, skyMat,
+                         shellMat, noteRingMat, trailMat, flameMat, softGlowMat })
+            if (m) engine->destroy (m);
         if (swap) engine->destroy (swap);
         if (camera) engine->destroyCameraComponent (cameraEntity);
         em.destroy (cameraEntity);
@@ -603,6 +759,174 @@ struct Scene3D::Impl
         return lookTex[i];
     }
     Texture* glowOf (int i) { i = juce::jlimit (0, (int) kNumLooks - 1, i); return lookGlow[i] != nullptr ? lookGlow[i] : blackTex; }
+
+    // текстура из файла библиотеки (кэш на всё время жизни сцены)
+    Texture* fileTexture (const juce::File& file, bool srgb)
+    {
+        if (file == juce::File()) return nullptr;
+        const auto key = file.getFullPathName() + (srgb ? "|s" : "|l");
+        if (auto it = fileTex.find (key); it != fileTex.end()) return it->second;
+        juce::MemoryBlock mb;
+        Texture* t = file.loadFileAsData (mb) ? loadTexture (*engine, mb.getData(), (int) mb.getSize(), srgb) : nullptr;
+        fileTex[key] = t;
+        return t;
+    }
+
+    // ── корабль: загрузить GLB, корпус — libship по картам из библиотеки, плоскости огней и сопел — из GLB ──
+    void showShip (Slot& s, bool want)
+    {
+        if (s.ship.model == nullptr || want == s.ship.in) return;
+        if (want) scene->addEntities (s.ship.model->getEntities(), s.ship.model->getEntityCount());
+        else scene->removeEntities (s.ship.model->getEntities(), s.ship.model->getEntityCount());
+        for (int k = 0; k < s.ship.flameCount; ++k) { if (want) scene->addEntity (s.ship.flames[k]); else scene->remove (s.ship.flames[k]); }
+        if (want) scene->addEntity (s.ship.halo); else scene->remove (s.ship.halo);
+        if (! want && s.ship.trailIn) { scene->remove (s.ship.trail); s.ship.trailIn = false; }
+        s.ship.in = want;
+    }
+
+    void unloadShip (Slot& s)
+    {
+        if (s.ship.model == nullptr) return;
+        showShip (s, false);
+        gltfLoader->destroyAsset (s.ship.model);
+        if (s.ship.hull) engine->destroy (s.ship.hull);
+        auto& em = utils::EntityManager::get();
+        for (int k = 0; k < s.ship.flameCount; ++k) { engine->destroy (s.ship.flames[k]); em.destroy (s.ship.flames[k]); engine->destroy (s.ship.flameMi[k]); }
+        engine->destroy (s.ship.halo); em.destroy (s.ship.halo);
+        if (s.ship.haloMi) engine->destroy (s.ship.haloMi);
+        engine->destroy (s.ship.trail); em.destroy (s.ship.trail);
+        if (s.ship.trailMi) engine->destroy (s.ship.trailMi);
+        if (s.ship.trailVb) engine->destroy (s.ship.trailVb);
+        if (s.ship.trailIb) engine->destroy (s.ship.trailIb);
+        s.ship = {};
+    }
+
+    bool loadShip (Slot& s, int index, const celestial::Asset& a)
+    {
+        if (s.ship.model != nullptr && s.ship.asset == index) return true;
+        unloadShip (s);
+        juce::MemoryBlock mb;
+        if (! a.glb.loadFileAsData (mb)) return false;
+        auto* model = gltfLoader->createAsset (static_cast<const uint8_t*> (mb.getData()), (uint32_t) mb.getSize());
+        if (model == nullptr) return false;
+        gltfRes->loadResources (model);
+        model->releaseSourceData();
+        s.ship.model = model;
+        s.ship.asset = index;
+        auto& rm = engine->getRenderableManager();
+        auto& tm = engine->getTransformManager();
+        // корпус: узел *_BODY
+        auto* hull = libShipMat->createInstance();
+        auto tex = [&] (const juce::File& f, bool srgb, const char* name)
+        {
+            auto* t = f.existsAsFile() ? fileTexture (f, srgb) : nullptr;
+            hull->setParameter (name, t != nullptr ? t : blackTex, repeatS);
+        };
+        tex (a.surface, true, "baseColorMap");
+        tex (a.normal, false, "normalMap");
+        tex (a.roughness, false, "roughnessMap");
+        tex (a.metallic, false, "metallicMap");
+        tex (a.emissive, true, "emissiveMap");
+        hull->setParameter ("rimColor", float3 { a.rimColour[0], a.rimColour[1], a.rimColour[2] });
+        s.ship.hull = hull;
+        const auto* ents = model->getEntities();
+        for (size_t k = 0; k < model->getEntityCount(); ++k)
+        {
+            const char* nm = model->getName (ents[k]);
+            if (nm == nullptr || ! juce::String (nm).endsWith ("_BODY")) continue;
+            if (auto ri = rm.getInstance (ents[k]); ri.isValid())
+            {
+                for (size_t p = 0; p < rm.getPrimitiveCount (ri); ++p) rm.setMaterialInstanceAt (ri, p, hull);
+                rm.setLightChannel (ri, 0, false); // корпус освещает свой свет (канал 1), как у друга
+                rm.setLightChannel (ri, 1, true);
+                rm.setCastShadows (ri, false);
+            }
+        }
+        // огни и сопла: плоскости к камере вокруг своей точки (pivot — исходный перенос узла)
+        for (const auto& b : a.billboards)
+        {
+            const auto e = model->getFirstEntityByName (b.node.toRawUTF8());
+            if (e.isNull()) continue;
+            Slot::Bill bill;
+            bill.e = e;
+            bill.kind = b.kind;
+            bill.k = b.k;
+            if (auto ti = tm.getInstance (e); ti.isValid())
+            {
+                const mat4f t = tm.getTransform (ti);
+                bill.pivot = t[3].xyz;
+            }
+            if (auto ri = rm.getInstance (e); ri.isValid())
+            {
+                bill.mi = rm.getMaterialInstanceAt (ri, 0);
+                bill.base = bill.mi->getParameter<float4> ("baseColorFactor");
+            }
+            s.ship.bills.push_back (bill);
+        }
+        // сопла: дальше всего вдоль выхлопа — оттуда начинается след; на каждое — факел
+        const float3 back = a.hasBack ? float3 { a.back[0], a.back[1], a.back[2] } : float3 { 0, 0, -1 };
+        auto& em = utils::EntityManager::get();
+        float nozzle = -1e9f;
+        for (const auto& bill : s.ship.bills)
+            if (bill.kind == 0)
+            {
+                nozzle = std::max (nozzle, dot (bill.pivot, back));
+                if (s.ship.flameCount < kMaxFlames)
+                {
+                    const int k = s.ship.flameCount++;
+                    s.ship.flames[k] = em.create();
+                    s.ship.flameMi[k] = flameMat->createInstance();
+                    s.ship.flameMi[k]->setParameter ("tint", float3 { 0.12f, 0.72f, 1.0f });
+                    s.ship.flameMi[k]->setParameter ("seed", 1.0f + (float) k * 2.3f);
+                    RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.ship.flameMi[k]).culling (false)
+                        .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
+                        .castShadows (false).receiveShadows (false).build (*engine, s.ship.flames[k]);
+                }
+            }
+        s.ship.nozzle = nozzle > -1e8f ? nozzle : 0.6f;
+        s.ship.halo = em.create();
+        s.ship.haloMi = softGlowMat->createInstance();
+        s.ship.haloMi->setParameter ("tint", float3 { 0.72f, 0.86f, 1.0f });
+        RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.ship.haloMi).culling (false)
+            .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
+            .castShadows (false).receiveShadows (false).priority (7).build (*engine, s.ship.halo);
+        // след: лента до kMaxTrail точек (позиция, uv, цвет не нужен — материал свой)
+        s.ship.trailVb = VertexBuffer::Builder().vertexCount ((uint32_t) kMaxTrail * 2).bufferCount (2)
+            .attribute (VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3)
+            .attribute (VertexAttribute::UV0, 1, VertexBuffer::AttributeType::FLOAT2).build (*engine);
+        std::vector<uint32_t> idx;
+        for (uint32_t k = 0; k + 1 < (uint32_t) kMaxTrail; ++k)
+        {
+            const uint32_t q = k * 2;
+            idx.insert (idx.end(), { q, q + 2, q + 1, q + 1, q + 2, q + 3 });
+        }
+        s.ship.trailIb = IndexBuffer::Builder().indexCount ((uint32_t) idx.size()).bufferType (IndexBuffer::IndexType::UINT).build (*engine);
+        s.ship.trailIb->setBuffer (*engine, copyOut (idx));
+        s.ship.trailMi = trailMat->createInstance();
+        s.ship.trailMi->setParameter ("hot", s.ship.flameCount > 0 ? 1.0f : 0.15f);
+        s.ship.trail = em.create();
+        RenderableManager::Builder (1).boundingBox ({ { -1e4f, -1e4f, -1e4f }, { 1e4f, 1e4f, 1e4f } })
+            .material (0, s.ship.trailMi).culling (false)
+            .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, s.ship.trailVb, s.ship.trailIb, 0, 6)
+            .castShadows (false).receiveShadows (false).build (*engine, s.ship.trail);
+        return true;
+    }
+
+    // папку библиотеки сменили: всё, что настроено по ней, — заново
+    void resetLibrary (int gen)
+    {
+        libGen = gen;
+        for (auto& s : slots) { s.asset = -2; unloadShip (s); }
+        engine->flushAndWait();
+        for (auto& [k, t] : fileTex) if (t) engine->destroy (t);
+        fileTex.clear();
+        if (envTex) { engine->destroy (envTex); envTex = nullptr; }
+        envLoaded = -1;
+        if (skyIn) { scene->remove (sky); skyIn = false; }
+        scene->setIndirectLight (ibl);
+        if (libIbl) { engine->destroy (libIbl); libIbl = nullptr; }
+        if (libIblTex) { engine->destroy (libIblTex); libIblTex = nullptr; }
+    }
 
     void show (utils::Entity e, bool& in, bool want)
     {
@@ -654,15 +978,59 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     d.ensureSize (w, h);
 
     const auto& L = look();
+    const auto& lib = celestial::Library::get();
+    const auto& tw = celestial::Visuals::get().tweaks;
+    if (lib.generation() != d.libGen) d.resetLibrary (lib.generation());
+    const bool libLook = lib.ok(); // есть библиотека — вид как в эталонной сцене друга
+    if (libLook && d.libIbl == nullptr && d.libIblTex == nullptr)
+    {
+        // световое окружение друга (только освещает, на экране не видно)
+        juce::MemoryBlock mb;
+        if (lib.root().getChildFile ("exports/environments/lighting_space_studio_ibl.ktx").loadFileAsData (mb))
+        {
+            auto* bundle = new image::Ktx1Bundle (static_cast<const uint8_t*> (mb.getData()), (uint32_t) mb.getSize());
+            float3 sh[9] {};
+            const bool hasSh = bundle->getSphericalHarmonics (sh);
+            d.libIblTex = ktxreader::Ktx1Reader::createTexture (d.engine, bundle, false); // bundle освободит сам
+            if (d.libIblTex != nullptr)
+            {
+                auto ib = IndirectLight::Builder().reflections (d.libIblTex);
+                if (hasSh) ib.irradiance (3, sh);
+                d.libIbl = ib.intensity (5500.0f).build (*d.engine);
+            }
+        }
+    }
+    if (libLook != d.libLook)
+    {
+        d.libLook = libLook;
+        d.view->setColorGrading (libLook ? d.aces : nullptr);
+    }
     {
         View::BloomOptions bo;
-        bo.enabled = L.bloom > 0.001f;
-        bo.strength = L.bloom;
-        bo.levels = (uint8_t) juce::jlimit (1, 11, juce::roundToInt (L.bloomLevels));
-        bo.threshold = L.bloomThreshold;
-        bo.lensFlare = L.lensFlare;
+        if (libLook)
+        {
+            bo.enabled = tw.bloom > 0.001f;
+            bo.strength = tw.bloom;
+            bo.levels = 7;
+            bo.resolution = 512;
+            bo.threshold = true;
+            bo.highlight = 1000.0f;
+            bo.blendMode = View::BloomOptions::BlendMode::ADD;
+            bo.quality = View::QualityLevel::HIGH;
+        }
+        else
+        {
+            bo.enabled = L.bloom > 0.001f;
+            bo.strength = L.bloom;
+            bo.levels = (uint8_t) juce::jlimit (1, 11, juce::roundToInt (L.bloomLevels));
+            bo.threshold = L.bloomThreshold;
+            bo.lensFlare = L.lensFlare;
+        }
         d.view->setBloomOptions (bo);
-        d.camera->setExposure (16.0f, 1.0f / 125.0f, juce::jlimit (10.0f, 3200.0f, L.iso));
+        d.camera->setExposure (16.0f, 1.0f / 125.0f, libLook ? 100.0f : juce::jlimit (10.0f, 3200.0f, L.iso));
+        IndirectLight* want = libLook && d.libIbl != nullptr ? d.libIbl : d.ibl;
+        if (d.scene->getIndirectLight() != want) d.scene->setIndirectLight (want);
+        if (d.libIbl != nullptr) d.libIbl->setIntensity (tw.ibl * 1000.0f);
     }
 
     // ── камера: та же точка и взгляд, проекция — со сдвигом центра кадра ──
@@ -680,6 +1048,14 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     p[3][3] = 0.0; // mat4 {} — единичная
     d.camera->setCustomProjection (p, nearP, farP);
     const float3 eye = mirror (c.eye);
+    // базис камеры в мире Filament: вправо, вверх, назад (от цели к камере)
+    float3 camRight, camUp, camBack;
+    {
+        const mat4 cm = d.camera->getModelMatrix();
+        camRight = normalize (float3 { (float) cm[0][0], (float) cm[0][1], (float) cm[0][2] });
+        camUp = normalize (float3 { (float) cm[1][0], (float) cm[1][1], (float) cm[1][2] });
+        camBack = normalize (float3 { (float) cm[2][0], (float) cm[2][1], (float) cm[2][2] });
+    }
 
     // ── тела ──
     auto& tm = d.engine->getTransformManager();
@@ -689,7 +1065,9 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
 
     // звёзды: яркость — чтобы самое дальнее тело было освещено как днём (110 000 лк). Ближние к звезде
     // планеты получили бы в (d_far / d)² раз больше и засветились ярче самой звезды — им albedo < 1.
-    const double kDayLux = L.dayLux;
+    // вид друга: у планеты 1.4·10⁸ лм с 6.3 единиц ≈ 280 000 лк — столько у самого дальнего тела
+    const double kDayLux = libLook ? 280000.0 * tw.starLight : L.dayLux;
+    const double kLightMul = libLook ? 1.0 : L.lightMul;
     float3 starPos[kMaxStarLights];
     double starCd[kMaxStarLights] {};
     int nStars = 0;
@@ -701,7 +1079,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             for (int q = 0; q < f.bodyCount; ++q)
                 if (f.bodies[q].kind != Kind::Star)
                     reach = std::max (reach, (double) length (mirror (f.bodies[q].pos) - starPos[nStars]));
-            starCd[nStars++] = kDayLux * L.lightMul * reach * reach;
+            starCd[nStars++] = kDayLux * kLightMul * reach * reach;
         }
     auto albedoAt = [&] (float3 p)
     {
@@ -711,25 +1089,278 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             const double dd = std::max (1e-3, (double) length (p - starPos[k]));
             lux += starCd[k] / (dd * dd);
         }
-        return nStars > 0 && lux > kDayLux * L.lightMul ? (float) (kDayLux * L.lightMul / lux) : 1.0f;
+        return nStars > 0 && lux > kDayLux * kLightMul ? (float) (kDayLux * kLightMul / lux) : 1.0f;
     };
 
+    if (d.startTime < 0) d.startTime = f.time;
+    const float tAnim = (float) (f.time - d.startTime); // время анимации материалов: от создания сцены (точность float)
+
+    // поворот плоскости лицом к камере (её +Z — на камеру)
+    auto faceCamera = [&] (float3 pos)
+    {
+        float3 fwd = eye - pos;
+        fwd = length (fwd) > 1e-5f ? normalize (fwd) : float3 { 0, 0, 1 };
+        const float3 upV = std::abs (fwd.y) > 0.98f ? float3 { 1, 0, 0 } : float3 { 0, 1, 0 };
+        const float3 right = normalize (cross (upV, fwd)), up2 = cross (fwd, right);
+        return mat4f { float4 { right, 0 }, float4 { up2, 0 }, float4 { fwd, 0 }, float4 { 0, 0, 0, 1 } };
+    };
+
+    bool shipLit = false; // свет корабля настроен (по первому кораблю)
     for (int i = 0; i < kMaxSlots; ++i)
     {
         auto& s = d.slots[i];
         if (i >= f.bodyCount)
         {
             d.show (s.ball, s.ballIn, false); d.show (s.ring, s.ringIn, false); d.show (s.thinRing, s.thinIn, false);
-            d.show (s.corona, s.coronaIn, false); d.show (s.atmo, s.atmoIn, false);
+            d.show (s.corona, s.coronaIn, false); d.show (s.atmo, s.atmoIn, false); d.show (s.glowQuad, s.glowIn, false);
+            d.showShip (s, false);
             continue;
         }
         const auto& b = f.bodies[i];
         const float3 pos = mirror (b.pos);
         const float3 col { b.colour[0], b.colour[1], b.colour[2] };
         const auto ri = rm.getInstance (s.ball);
-        if (b.kind == Kind::Star)
+        const celestial::Asset* A = b.asset >= 0 && b.asset < (int) lib.assets.size() ? &lib.assets[(size_t) b.asset] : nullptr;
+        const bool shipAsset = A != nullptr && A->cat == celestial::Cat::Ship && d.loadShip (s, b.asset, *A);
+        if (A != nullptr && A->cat == celestial::Cat::Ship && ! shipAsset) A = nullptr; // не загрузился — прежний вид
+        if (! shipAsset) d.showShip (s, false);
+        const int asset = A != nullptr ? b.asset : -1;
+        const bool reconfigure = s.asset != asset || ! s.ballIn;
+        float3 lightCol = col * 0.4f + float3 { 0.6f, 0.56f, 0.5f };
+
+        if (shipAsset)
         {
-            if (s.kind != Kind::Star || ! s.ballIn)
+            // ── корабль (как в эталонной сцене друга): носом по ходу, верх довёрнут к камере на 35° ──
+            auto& sh = s.ship;
+            const float shipScale = b.radius;                   // модель: длина 2 → 2 радиуса тела
+            const float k75 = shipScale / 0.75f;                // у друга корабль в масштабе 0.75 — его числа × k75
+            const float3 want = mirror (b.dir);
+            if (length (want) > 1e-6f) sh.heading = normalize (sh.heading + (normalize (want) - sh.heading) * 0.25f);
+            const float3 F = A->hasForward ? normalize (float3 { A->forward[0], A->forward[1], A->forward[2] })
+                         : A->hasBack ? -normalize (float3 { A->back[0], A->back[1], A->back[2] }) : float3 { 0, 0, 1 };
+            float3 Um = std::abs (F.y) > 0.9f ? float3 { 0, 0, 1 } : float3 { 0, 1, 0 };
+            Um = normalize (Um - F * dot (Um, F));
+            const float3 D = length (sh.heading) > 1e-4f ? normalize (sh.heading) : float3 { 1, 0, 0 };
+            float3 U0 = std::abs (D.y) > 0.98f ? float3 { 1, 0, 0 } : float3 { 0, 1, 0 };
+            U0 = normalize (U0 - D * dot (U0, D));
+            float3 Bc = camBack - D * dot (camBack, D) - U0 * dot (camBack, U0);
+            const float roll = 35.0f * juce::MathConstants<float>::pi / 180.0f;
+            const float3 Uw = length (Bc) > 1e-4f ? normalize (U0 * std::cos (roll) + normalize (Bc) * std::sin (roll)) : U0;
+            const mat3f M { F, Um, cross (F, Um) }, W { D, Uw, cross (D, Uw) };
+            const mat3f R3 = W * transpose (M);
+            const mat4f R (R3);
+            const mat4f Mship = mat4f::translation (pos) * R * mat4f::scaling (float3 { shipScale });
+            tm.setTransform (tm.getInstance (sh.model->getRoot()), Mship);
+            sh.hull->setParameter ("rimColor", float3 { 0.62f, 0.86f, 1.0f });
+            sh.hull->setParameter ("rimStrength", A->rimStrength * tw.rimK);
+            sh.hull->setParameter ("rimPower", A->rimPower);
+            sh.hull->setParameter ("selfIllum", tw.selfIllum);
+            sh.hull->setParameter ("emissiveStrength", A->emissiveStrength);
+            // огни: красный и зелёный «дышат» в противофазе, белый — мягкая двойная вспышка; плоскости растут, пока горят
+            const float slowN = 0.5f + 0.5f * std::sin (tAnim * 1.9f);
+            const float phN = std::fmod (tAnim * 0.62f, 1.0f);
+            auto bump = [&] (float c0) { const float x = (phN - c0) / 0.055f; return std::exp (-x * x); };
+            const float strobeN = std::min (1.0f, bump (0.14f) + 0.8f * bump (0.34f));
+            const float navSize[3] { 1.0f + 1.2f * slowN * slowN, 1.0f + 1.2f * (1 - slowN) * (1 - slowN), 0.9f + 2.4f * strobeN };
+            const float slow = 0.12f + 0.88f * slowN * slowN, slow2 = 0.12f + 0.88f * (1 - slowN) * (1 - slowN), strobe = 0.04f + 2.0f * strobeN;
+            const float eg = tw.engine * (1.0f + 0.07f * std::sin (tAnim * 31.0f) + 0.05f * std::sin (tAnim * 17.3f));
+            const mat4f faceLocal = transpose (R) * faceCamera (pos); // гасим поворот корабля, поворачиваем к камере
+            for (auto& bill : sh.bills)
+            {
+                const float k = bill.kind == 0 ? 1.0f : navSize[(bill.kind - 1) % 3];
+                tm.setTransform (tm.getInstance (bill.e), mat4f::translation (bill.pivot) * faceLocal * mat4f::scaling (float3 { k, k, 1 }));
+                if (bill.mi == nullptr) continue;
+                const float nv = tw.nav;
+                float4 c4 { eg, eg, eg, 1 };
+                if (bill.kind == 1) c4 = { nv * slow, 0.10f * nv * slow, 0.08f * nv * slow, 1 };
+                if (bill.kind == 2) c4 = { 0.10f * nv * slow2, nv * slow2, 0.25f * nv * slow2, 1 };
+                if (bill.kind == 3) c4 = { nv * strobe, nv * strobe, nv * strobe, 1 };
+                bill.mi->setParameter ("baseColorFactor", RgbaType::LINEAR, c4);
+            }
+            // мягкая подсветка за кораблём: дальше от камеры, сторона 4.2 масштаба корабля
+            {
+                const float3 hp = pos - camBack * (1.5f * k75);
+                tm.setTransform (tm.getInstance (sh.halo), mat4f::translation (hp) * faceCamera (hp)
+                                                               * mat4f::scaling (float3 { 2.1f * shipScale, 2.1f * shipScale, 1 }));
+                sh.haloMi->setParameter ("intensity", tw.halo);
+            }
+            // факелы: плоскости вдоль выхлопа от каждого сопла, развёрнуты к камере
+            const float3 backM = A->hasBack ? float3 { A->back[0], A->back[1], A->back[2] } : -F;
+            const float3 backW = normalize (R3 * backM);
+            {
+                const float fl = tw.flameLen * k75, fw = 0.50f * k75;
+                int fi = 0;
+                for (const auto& bill : sh.bills)
+                {
+                    if (bill.kind != 0 || fi >= sh.flameCount) continue;
+                    const float3 p = (Mship * float4 { bill.pivot, 1 }).xyz;
+                    float3 side = cross (normalize (eye - p), backW);
+                    side = length (side) > 1e-5f ? normalize (side) : float3 { 0, 1, 0 };
+                    const float3 nrm = cross (backW, side);
+                    const float3 cc = p + backW * (fl / 2 - 0.05f * k75);
+                    // наша плоскость — ±1 (у друга ±0.5): половина длины и ширины
+                    const mat4f m { float4 { backW * (fl * 0.5f), 0 }, float4 { side * (fw * 0.5f), 0 }, float4 { nrm, 0 }, float4 { cc, 1 } };
+                    tm.setTransform (tm.getInstance (sh.flames[fi]), m);
+                    sh.flameMi[fi]->setParameter ("intensity", tw.flame);
+                    sh.flameMi[fi]->setParameter ("time", tAnim);
+                    ++fi;
+                }
+            }
+            // след: лента по пройденному пути, от сопел назад; ширина и шаг узора — как у друга (в длинах корабля)
+            {
+                const float3 start = pos + backW * (sh.nozzle * shipScale - 0.04f * k75);
+                const float Lref = 2.0f * juce::MathConstants<float>::pi * 9.6f * k75; // у друга — вся орбита радиуса 9.6
+                std::vector<float3> pts;
+                pts.reserve ((size_t) std::min (b.trailCount + 1, kMaxTrail));
+                pts.push_back (start);
+                const float skip = length (start - pos);
+                float total = 0;
+                for (int k = 0; k < b.trailCount && (int) pts.size() < kMaxTrail; ++k)
+                {
+                    const float3 q = mirror (b.trail[k].data());
+                    if (length (q - pos) <= skip && total == 0) continue; // ещё за соплами
+                    const float seg = length (q - pts.back());
+                    if (seg < 1e-5f) continue;
+                    if (total + seg > Lref) break;
+                    total += seg;
+                    pts.push_back (q);
+                }
+                const int n = (int) pts.size();
+                if (n >= 2 && tw.trail > 0)
+                {
+                    auto* vp = new float3[(size_t) n * 2];
+                    auto* vu = new float2[(size_t) n * 2];
+                    float acc = 0;
+                    for (int k = 0; k < n; ++k)
+                    {
+                        if (k > 0) acc += length (pts[(size_t) k] - pts[(size_t) k - 1]);
+                        const float u = acc / Lref;
+                        const float3 tg = normalize (k + 1 < n ? pts[(size_t) k + 1] - pts[(size_t) k] : pts[(size_t) k] - pts[(size_t) k - 1]);
+                        float3 side = cross (tg, float3 { 0, 1, 0 });            // лента лежит в плоскости орбиты, как у друга
+                        if (length (side) < 1e-3f) side = cross (tg, camBack);
+                        side = normalize (side);
+                        const float half = k75 * (0.0307f + 0.2496f * std::exp (-u / 0.0119f) + 0.0676f * std::exp (-u / 0.06f));
+                        vp[k * 2] = pts[(size_t) k] - side * half;      vu[k * 2] = { u, 0 };
+                        vp[k * 2 + 1] = pts[(size_t) k] + side * half;  vu[k * 2 + 1] = { u, 1 };
+                    }
+                    sh.trailVb->setBufferAt (*d.engine, 0, backend::BufferDescriptor (vp, (size_t) n * 2 * sizeof (float3),
+                        [] (void* x, size_t, void*) { delete[] static_cast<float3*> (x); }));
+                    sh.trailVb->setBufferAt (*d.engine, 1, backend::BufferDescriptor (vu, (size_t) n * 2 * sizeof (float2),
+                        [] (void* x, size_t, void*) { delete[] static_cast<float2*> (x); }));
+                    rm.setGeometryAt (rm.getInstance (sh.trail), 0, RenderableManager::PrimitiveType::TRIANGLES, sh.trailVb, sh.trailIb,
+                                      0, (size_t) (n - 1) * 6);
+                    sh.trailMi->setParameter ("intensity", tw.trail);
+                    sh.trailMi->setParameter ("time", tAnim);
+                    sh.trailMi->setParameter ("uEnd", std::min (0.97f, acc / Lref));
+                    if (! sh.trailIn) { d.scene->addEntity (sh.trail); sh.trailIn = true; }
+                }
+                else if (sh.trailIn) { d.scene->remove (sh.trail); sh.trailIn = false; }
+            }
+            // свет корабля: ключевой — со стороны ближней звезды, но сверху; заполняющий — от камеры
+            if (! shipLit)
+            {
+                shipLit = true;
+                float3 toShip = -camBack;
+                float best = 1e30f;
+                for (int j = 0; j < f.bodyCount; ++j)
+                    if (f.bodies[j].kind == Kind::Star)
+                    {
+                        const float3 q = mirror (f.bodies[j].pos);
+                        const float dd = length (pos - q);
+                        if (dd < best && dd > 1e-4f) { best = dd; toShip = pos - q; }
+                    }
+                toShip.y = 0;
+                toShip = length (toShip) > 1e-4f ? normalize (toShip) : float3 { 1, 0, 0 };
+                lm.setDirection (lm.getInstance (d.shipKey), normalize (float3 { toShip.x * 0.45f, -0.80f, toShip.z * 0.45f }));
+                lm.setIntensity (lm.getInstance (d.shipKey), tw.shipKey * 1000.0f);
+                lm.setDirection (lm.getInstance (d.shipFill), normalize (camRight * -0.25f + camUp * -0.25f + camBack * -0.93f));
+                lm.setIntensity (lm.getInstance (d.shipFill), tw.shipFill * 1000.0f);
+            }
+            d.showShip (s, true);
+            d.show (s.ball, s.ballIn, false);
+            d.show (s.glowQuad, s.glowIn, false);
+            d.show (s.corona, s.coronaIn, false);
+            d.show (s.atmo, s.atmoIn, false);
+            d.show (s.ring, s.ringIn, false);
+            d.show (s.thinRing, s.thinIn, false);
+        }
+        else if (A != nullptr)
+        {
+            // ── ассет библиотеки: звезда или планета + свечение на плоскости к камере ──
+            const bool isStar = A->cat == celestial::Cat::Star;
+            if (reconfigure)
+            {
+                rm.setMaterialInstanceAt (ri, 0, isStar ? s.libStar : s.planet);
+                rm.setCastShadows (ri, ! isStar);
+                rm.setReceiveShadows (ri, ! isStar);
+                if (auto* t = d.fileTexture (A->surface, true)) (isStar ? s.libStar : s.planet)->setParameter (isStar ? "surface" : "map", t, d.repeatS);
+                if (! isStar)
+                {
+                    s.planet->setParameter ("wrapK", 0.0f);
+                    s.planet->setParameter ("wrapDir", float3 { 0, -1, 0 });
+                    s.planet->setParameter ("wrapColor", float3 { 0, 0, 0 });
+                    s.planet->setParameter ("emissiveMap", d.blackTex, d.repeatS);
+                    s.planet->setParameter ("emissiveStrength", 0.0f);
+                    s.planet->setParameter ("roughness", 0.9f);
+                }
+                if (auto* t = d.fileTexture (A->glow, true)) s.glowMi->setParameter ("map", t, d.clampS);
+            }
+            if (isStar)
+            {
+                auto* mi = s.libStar;
+                mi->setParameter ("time", tAnim + (float) i * 37.0f);
+                mi->setParameter ("intensity", A->intensity * tw.starK);
+                mi->setParameter ("flow", A->flow);
+                mi->setParameter ("speed", A->speed);
+                mi->setParameter ("limb", A->limb);
+                mi->setParameter ("contrast", A->contrast);
+                mi->setParameter ("rampDark", float3 { A->ramp[0][0], A->ramp[0][1], A->ramp[0][2] });
+                mi->setParameter ("rampCell", float3 { A->ramp[1][0], A->ramp[1][1], A->ramp[1][2] });
+                mi->setParameter ("rampBright", float3 { A->ramp[2][0], A->ramp[2][1], A->ramp[2][2] });
+                mi->setParameter ("rampHot", float3 { A->ramp[3][0], A->ramp[3][1], A->ramp[3][2] });
+                lightCol = float3 { 0.55f, 0.55f, 0.55f } + 0.45f * float3 { A->glowColour[0], A->glowColour[1], A->glowColour[2] };
+            }
+            else
+            {
+                s.planet->setParameter ("albedo", albedoAt (pos));
+                // мягкий терминатор (у друга — свет «wrap»): направление от звезды, повёрнутое на ~50° к камере
+                float3 sp { 1, 0, 0 };
+                float best = 1e30f;
+                for (int j = 0; j < f.bodyCount; ++j)
+                    if (f.bodies[j].kind == Kind::Star)
+                    {
+                        const float3 q = mirror (f.bodies[j].pos);
+                        const float dd = length (pos - q);
+                        if (dd < best && dd > 1e-4f) { best = dd; sp = (pos - q) / dd; }
+                    }
+                float3 backH = camBack - float3 { 0, 1, 0 } * camBack.y;
+                backH = length (backH) > 1e-4f ? normalize (backH) : float3 { 0, 0, 1 };
+                sp = float3 { sp.x, 0, sp.z };
+                sp = length (sp) > 1e-4f ? normalize (sp) : float3 { 1, 0, 0 };
+                const float cw = std::cos (50.0f * juce::MathConstants<float>::pi / 180.0f), sw = std::sin (50.0f * juce::MathConstants<float>::pi / 180.0f);
+                const float3 wd = normalize (sp * cw - backH * (sw + 0.35f) + float3 { 0, -0.15f, 0 });
+                s.planet->setParameter ("wrapDir", wd);
+                s.planet->setParameter ("wrapColor", float3 { 0.80f, 0.72f, 1.0f });
+                // у друга 0.42 × 1.4·10⁸ / 400 лк; в экранных единицах при его экспозиции — ≈ 2.83 × term
+                s.planet->setParameter ("wrapK", nStars > 0 ? 2.83f * tw.term : 0.0f);
+            }
+            const bool hasGlow = A->glow != juce::File();
+            if (hasGlow)
+            {
+                s.glowMi->setParameter ("tint", float3 { 1, 1, 1 });
+                s.glowMi->setParameter ("intensity", A->glowK * (isStar ? tw.coronaK : tw.atmoK));
+                tm.setTransform (tm.getInstance (s.glowQuad), mat4f::translation (pos) * faceCamera (pos)
+                                                                  * mat4f::scaling (float3 { A->glowScale * b.radius }));
+            }
+            d.show (s.glowQuad, s.glowIn, hasGlow);
+            d.show (s.corona, s.coronaIn, false);
+            d.show (s.atmo, s.atmoIn, false);
+            d.show (s.ring, s.ringIn, false);
+            d.show (s.thinRing, s.thinIn, false);
+        }
+        else if (b.kind == Kind::Star)
+        {
+            if (s.kind != Kind::Star || reconfigure)
             {
                 rm.setMaterialInstanceAt (ri, 0, s.star);
                 rm.setCastShadows (ri, false);
@@ -741,13 +1372,8 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             s.star->setParameter ("uvScale", L.uvScale);
             // корона: плоскость к камере, в 1.8 радиуса, с мелкими языками пламени
             {
-                float3 fwd = eye - pos;
-                fwd = length (fwd) > 1e-5f ? normalize (fwd) : float3 { 0, 0, 1 };
-                float3 upV = std::abs (fwd.y) > 0.98f ? float3 { 1, 0, 0 } : float3 { 0, 1, 0 };
-                const float3 right = normalize (cross (upV, fwd)), up2 = cross (fwd, right);
-                const mat4f rot { float4 { right, 0 }, float4 { up2, 0 }, float4 { fwd, 0 }, float4 { 0, 0, 0, 1 } };
                 const float kCorona = juce::jmax (1.05f, L.coronaSize);
-                tm.setTransform (tm.getInstance (s.corona), mat4f::translation (pos) * rot * mat4f::scaling (float3 { kCorona * b.radius }));
+                tm.setTransform (tm.getInstance (s.corona), mat4f::translation (pos) * faceCamera (pos) * mat4f::scaling (float3 { kCorona * b.radius }));
                 s.coronaMi->setParameter ("color", RgbType::sRGB, col * 0.55f + float3 { 0.45f, 0.32f, 0.12f });
                 s.coronaMi->setParameter ("time", (float) std::fmod (f.time + i * 13.0, 1000.0));
                 s.coronaMi->setParameter ("glow", L.coronaGlow);
@@ -768,21 +1394,13 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 d.show (s.corona, s.coronaIn, true);
             }
             d.show (s.atmo, s.atmoIn, false);
-            if (stars < kMaxStarLights)
-            {
-                auto li = lm.getInstance (d.starLights[stars]);
-                lm.setPosition (li, pos);
-                lm.setColor (li, LinearColor { col * 0.4f + float3 { 0.6f, 0.56f, 0.5f } });
-                lm.setIntensityCandela (li, (float) starCd[stars]);
-                d.show (d.starLights[stars], d.starLightIn[stars], true);
-                ++stars;
-            }
             d.show (s.ring, s.ringIn, false);
             d.show (s.thinRing, s.thinIn, false);
+            d.show (s.glowQuad, s.glowIn, false);
         }
         else
         {
-            if (s.kind != Kind::Planet || ! s.ballIn || s.look != b.look)
+            if (s.kind != Kind::Planet || reconfigure || s.look != b.look)
             {
                 rm.setMaterialInstanceAt (ri, 0, s.planet);
                 rm.setCastShadows (ri, true);
@@ -791,6 +1409,9 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 s.planet->setParameter ("emissiveMap", d.glowOf (b.look), d.repeatS);
                 s.planet->setParameter ("emissiveStrength", 0.0f); // сами светятся только звёзды (лава — цветом, без свечения)
                 s.planet->setParameter ("roughness", lookAsset (b.look).roughness);
+                s.planet->setParameter ("wrapK", 0.0f);
+                s.planet->setParameter ("wrapDir", float3 { 0, -1, 0 });
+                s.planet->setParameter ("wrapColor", float3 { 0, 0, 0 });
             }
             s.planet->setParameter ("albedo", albedoAt (pos));
             const int ringType = lookAsset (b.look).ring;
@@ -803,6 +1424,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             d.show (s.ring, s.ringIn, ringType == 1);
             d.show (s.thinRing, s.thinIn, ringType == 2);
             d.show (s.corona, s.coronaIn, false);
+            d.show (s.glowQuad, s.glowIn, false);
             // атмосфера: свет — от далёкого солнца или от ближней звезды сцены
             const auto& la = lookAsset (b.look);
             if (la.atmoStrength > 0)
@@ -824,63 +1446,145 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             }
             d.show (s.atmo, s.atmoIn, la.atmoStrength > 0);
         }
+        // свет звезды — у физической звезды, как бы она ни выглядела
+        if (b.kind == Kind::Star && stars < kMaxStarLights)
+        {
+            auto li = lm.getInstance (d.starLights[stars]);
+            lm.setPosition (li, pos);
+            lm.setColor (li, LinearColor { lightCol });
+            lm.setIntensityCandela (li, (float) starCd[stars]);
+            d.show (d.starLights[stars], d.starLightIn[stars], true);
+            ++stars;
+        }
         s.kind = b.kind;
         s.look = b.look;
+        s.asset = asset;
         // планеты и звёзды медленно вращаются — для живости
-        const float spin = (float) std::fmod (f.time * (b.kind == Kind::Star ? (double) L.spin : 0.12) + i * 1.7, juce::MathConstants<double>::twoPi);
-        tm.setTransform (tm.getInstance (s.ball), mat4f::translation (pos) * mat4f::rotation (spin, float3 { 0, 1, 0 })
+        const bool starLook = A != nullptr ? A->cat == celestial::Cat::Star : b.kind == Kind::Star;
+        const bool libStarLook = A != nullptr && A->cat == celestial::Cat::Star;
+        // звезда библиотеки — как у друга: медленно (0.02 рад/с), ось наклонена от камеры, чтобы не видеть полюс развёртки
+        const double rate = libStarLook ? 0.02 : starLook ? (double) L.spin : 0.12;
+        const float spin = (float) std::fmod (f.time * rate * (double) b.spin + i * 1.7, juce::MathConstants<double>::twoPi);
+        if (shipAsset) continue;
+        const mat4f tilt = libStarLook ? mat4f::rotation (-0.6f, camRight) : mat4f();
+        tm.setTransform (tm.getInstance (s.ball), mat4f::translation (pos) * tilt * mat4f::rotation (spin, float3 { 0, 1, 0 })
                                                   * mat4f::scaling (float3 { b.radius }));
         d.show (s.ball, s.ballIn, true);
     }
     for (int k = stars; k < kMaxStarLights; ++k)
         d.show (d.starLights[k], d.starLightIn[k], false);
+    d.show (d.shipKey, d.shipKeyIn, shipLit);
+    d.show (d.shipFill, d.shipFillIn, shipLit);
 
-    // ── свет: свои звёзды или далёкое солнце (его диск — на небе) ──
+    // ── свет: свои звёзды или далёкое солнце (его диск — на прежнем небе) ──
     const bool sunOn = f.distantSun && stars == 0;
     if (sunOn) lm.setDirection (lm.getInstance (d.sun), normalize (mirror (f.sunDir)));
     d.show (d.sun, d.sunIn, sunOn);
-    Skybox* sky = sunOn ? d.skyWithSun : d.skyNoSun;
+
+    // ── небо: окружение библиотеки (туманность + звёзды шейдером) или прежний Млечный Путь ──
+    const int env = f.env >= 0 && f.env < (int) lib.envs.size() ? f.env : -1;
+    if (env >= 0 && env != d.envLoaded)
+    {
+        d.envLoaded = env;
+        juce::MemoryBlock mb;
+        Texture* t = lib.envs[(size_t) env].nebula.loadFileAsData (mb) ? loadTexture (*d.engine, mb.getData(), (int) mb.getSize(), true) : nullptr;
+        if (t != nullptr) d.skyMi->setParameter ("sky", t, d.repeatS);
+        if (d.envTex != nullptr) d.engine->destroy (d.envTex);
+        d.envTex = t;
+    }
+    const bool libSky = env >= 0 && d.envTex != nullptr;
+    if (libSky)
+    {
+        // луч в камере из NDC: обратная к нашей проекции (см. выше), в мир — поворотом камеры, затем поворот неба
+        const mat4 cm = d.camera->getModelMatrix();
+        mat3f rot;
+        for (int col3 = 0; col3 < 3; ++col3)
+            for (int row = 0; row < 3; ++row) rot[col3][row] = (float) cm[col3][row];
+        const mat3f yaw = mat3f::rotation (tw.skyYaw * juce::MathConstants<float>::pi / 180.0f, float3 { 0, 1, 0 });
+        const mat3f pitch = mat3f::rotation (tw.skyPitch * juce::MathConstants<float>::pi / 180.0f, float3 { 1, 0, 0 });
+        d.skyMi->setParameter ("rot", pitch * yaw * rot);
+        d.skyMi->setParameter ("proj", float4 { (float) w / (2.0f * c.focal), (float) h / (2.0f * c.focal),
+                                                1.0f - 2.0f * c.cx / (float) w, -1.0f + 2.0f * c.cy / (float) h });
+        d.skyMi->setParameter ("brightness", tw.skyBrightness);
+        d.skyMi->setParameter ("starBrightness", tw.starBrightness);
+        d.skyMi->setParameter ("starDensity", tw.starDensity);
+        d.skyMi->setParameter ("starSize", tw.starSize);
+    }
+    d.show (d.sky, d.skyIn, libSky);
+    Skybox* sky = libSky ? nullptr : sunOn ? d.skyWithSun : d.skyNoSun;
     if (sky != d.currentSky) { d.scene->setSkybox (sky); d.currentSky = sky; }
 
-    // ── кольца нот: ленты толщиной widthPx пикселей на своём расстоянии от камеры ──
+    // ── кольца нот, как орбиты у друга: оболочка (круг к камере, ободок на радиусе) + плоское кольцо того же радиуса ──
     const int nRings = std::min (f.ringCount, kMaxRings);
     if (nRings > 0)
     {
-        const size_t verts = (size_t) nRings * (kRingSegments + 1) * 2;
-        auto* pos = new float3[verts];
-        auto* col = new uint32_t[verts];
+        const size_t rv = (size_t) nRings * (kRingSegments + 1) * 2;
+        auto* rp = new float3[rv];
+        auto* ru = new float2[rv];
+        auto* ru1 = new float2[rv];
+        auto* rc = new float4[rv];
+        const size_t sv = (size_t) nRings * 4;
+        auto* sp = new float3[sv];
+        auto* su = new float2[sv];
+        auto* su1 = new float2[sv];
+        auto* sc = new float4[sv];
         size_t v = 0;
+        const float halfPx = 1.5f * f.pxScale; // лента кольца — 3 px (линия в материале — 60 % ширины)
         for (int r = 0; r < nRings; ++r)
         {
             const auto& ring = f.rings[r];
             const float3 cc = mirror (ring.centre);
-            const auto colour = juce::Colour::fromFloatRGBA (ring.colour[0], ring.colour[1], ring.colour[2], ring.colour[3]);
-            const uint32_t packed = (uint32_t) colour.getRed() | ((uint32_t) colour.getGreen() << 8)
-                                  | ((uint32_t) colour.getBlue() << 16) | ((uint32_t) colour.getAlpha() << 24);
+            const float3 tint { ring.tint[0], ring.tint[1], ring.tint[2] };
+            const float4 ringCol { tint, ring.ringK * tw.layers }, shellCol { tint, ring.shellK * tw.layers };
             for (int k = 0; k <= kRingSegments; ++k)
             {
-                const float a = juce::MathConstants<float>::twoPi * (float) k / (float) kRingSegments;
-                const float3 dir { std::cos (a), 0, std::sin (a) };
+                const float t = (float) k / (float) kRingSegments;
+                const float a2 = juce::MathConstants<float>::twoPi * t;
+                const float3 dir { std::cos (a2), 0, std::sin (a2) };
                 const float3 at = cc + dir * ring.radius;
-                const float half = 0.5f * ring.widthPx * length (at - eye) / std::max (1.0f, c.focal);
-                pos[v] = cc + dir * std::max (0.0f, ring.radius - half); col[v++] = packed;
-                pos[v] = cc + dir * (ring.radius + half);                col[v++] = packed;
+                const float half = halfPx * length (at - eye) / std::max (1.0f, c.focal);
+                rp[v] = cc + dir * std::max (0.0f, ring.radius - half); ru[v] = { t, 0 }; ru1[v] = { ring.seed + 0.08f, 0 }; rc[v++] = ringCol;
+                rp[v] = cc + dir * (ring.radius + half);                ru[v] = { t, 1 }; ru1[v] = { ring.seed + 0.08f, 0 }; rc[v++] = ringCol;
             }
+            // оболочка: плоскость к камере, половина стороны R / rim
+            const mat4f face = faceCamera (cc);
+            const float3 rx = face[0].xyz, ry = face[1].xyz;
+            const float h = ring.radius / kShellRim;
+            const float pxWorld = length (cc - eye) / std::max (1.0f, c.focal);
+            const float pxSize = pxWorld * kShellRim / std::max (1e-4f, ring.radius);
+            const size_t q = (size_t) r * 4;
+            const float3 corner[4] { cc - rx * h - ry * h, cc + rx * h - ry * h, cc + rx * h + ry * h, cc - rx * h + ry * h };
+            const float2 uv[4] { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+            for (int k = 0; k < 4; ++k) { sp[q + k] = corner[k]; su[q + k] = uv[k]; su1[q + k] = { ring.seed, pxSize }; sc[q + k] = shellCol; }
         }
-        d.ringVb->setBufferAt (*d.engine, 0, backend::BufferDescriptor (pos, verts * sizeof (float3),
-            [] (void* b, size_t, void*) { delete[] static_cast<float3*> (b); }));
-        d.ringVb->setBufferAt (*d.engine, 1, backend::BufferDescriptor (col, verts * sizeof (uint32_t),
-            [] (void* b, size_t, void*) { delete[] static_cast<uint32_t*> (b); }));
+        auto put = [&] (VertexBuffer* vb, int slot, auto* data, size_t count)
+        {
+            using T = std::remove_pointer_t<decltype (data)>;
+            vb->setBufferAt (*d.engine, (uint8_t) slot, backend::BufferDescriptor (data, count * sizeof (T),
+                [] (void* x, size_t, void*) { delete[] static_cast<T*> (x); }));
+        };
+        put (d.ringVb, 0, rp, rv); put (d.ringVb, 1, ru, rv); put (d.ringVb, 2, ru1, rv); put (d.ringVb, 3, rc, rv);
+        put (d.shellVb, 0, sp, sv); put (d.shellVb, 1, su, sv); put (d.shellVb, 2, su1, sv); put (d.shellVb, 3, sc, sv);
         rm.setGeometryAt (rm.getInstance (d.rings), 0, RenderableManager::PrimitiveType::TRIANGLES, d.ringVb, d.ringIb,
                           0, (size_t) nRings * kRingSegments * 6);
+        rm.setGeometryAt (rm.getInstance (d.shells), 0, RenderableManager::PrimitiveType::TRIANGLES, d.shellVb, d.shellIb,
+                          0, (size_t) nRings * 6);
+        d.ringMi->setParameter ("time", tAnim);
+        d.shellMi->setParameter ("time", tAnim);
     }
     d.show (d.rings, d.ringsIn, nRings > 0);
+    d.show (d.shells, d.shellsIn, nRings > 0);
 
     // ── кадр и забор пикселей: колбэки готовых заборов приходят здесь ──
     d.engine->pumpMessageQueues();
+    // под новый кадр — свободный буфер или самый старый готовый, но НЕ последний готовый:
+    // его покажем, если новый не успеет (иначе приходится ждать GPU и fps падает вдвое)
+    const Impl::Readback* keep = nullptr;
+    for (const auto& r : d.reads)
+        if (r.state == 2 && r.w == w && r.h == h && (keep == nullptr || r.seq > keep->seq)) keep = &r;
     Impl::Readback* slot = nullptr;
     for (auto& r : d.reads)
-        if (r.state != 1 && (slot == nullptr || r.state == 0 || r.seq < slot->seq)) slot = &r;
+        if (r.state != 1 && &r != keep && (slot == nullptr || r.state == 0 || (slot->state != 0 && r.seq < slot->seq))) slot = &r;
     bool submitted = false;
     if (slot != nullptr && d.renderer->beginFrame (d.swap))
     {

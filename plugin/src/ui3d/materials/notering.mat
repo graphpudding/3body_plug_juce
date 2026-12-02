@@ -1,0 +1,32 @@
+// Celestial library (orbit_ring.mat): плоское кольцо ноты (лента: u — по кругу, v — поперёк), сложение.
+// Все кольца — одна сетка: tint (rgb) и intensity (a) — в цвете вершины, seed — в uv1.x.
+material {
+    name : notering,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    requires : [ uv0, uv1, color ],
+    parameters : [
+        { type : float, name : time }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0();
+        float a2 = uv.x * 6.2831853;
+        float t = materialParams.time;
+        float s = getUV1().x;
+        vec4 c = getColor();
+        float n1 = sin(a2 * 3.0 + t * 0.45 + s * 5.0);
+        float n2 = sin(a2 * 8.0 - t * 0.70 + s * 9.0);
+        float width = 0.60 * (1.0 + 0.09 * n1 + 0.05 * n2);
+        float d = abs(uv.y * 2.0 - 1.0);
+        float aa = fwidth(d) * 1.2 + 1e-4;
+        float line = 1.0 - smoothstep(width - aa, width + aa, d);
+        float glow = 0.55 + 0.45 * (0.5 + 0.5 * sin(a2 * 2.0 + t * 0.30 + s));
+        float a = line * glow * c.a;
+        material.baseColor = vec4(c.rgb * a, a);
+    }
+}

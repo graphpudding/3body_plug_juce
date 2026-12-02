@@ -1,0 +1,38 @@
+// Celestial library (orbit_shell.mat): оболочка кольца ноты — круг лицом к камере, мягкий ободок, бегущий блик.
+// Все оболочки — одна сетка: tint (rgb) и intensity (a) — в цвете вершины, seed — в uv1.x.
+// pxSize (размер пикселя в долях половины плоскости) — у друга параметр, здесь — из fwidth: то же самое.
+// Ободок — на rim половины стороны плоскости: сторона = 2R / rim.
+material {
+    name : shell,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    requires : [ uv0, uv1, color ],
+    parameters : [
+        { type : float, name : time },
+        { type : float, name : rim }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 q = getUV0() * 2.0 - 1.0;
+        float pxSize = length(fwidth(q)) * 0.7071;
+        float r = length(q);
+        float th = atan(q.y, q.x);
+        float t = materialParams.time;
+        float s = getUV1().x;
+        vec4 c = getColor();
+        float n1 = 0.5 + 0.5 * sin(th * 2.0 + t * 0.21 + s * 6.28);
+        float n2 = 0.5 + 0.5 * sin(th * 3.0 - t * 0.33 + s * 11.0);
+        float n3 = 0.5 + 0.5 * sin(th * 7.0 + t * 0.57 + s * 3.0);
+        float hl = 0.50 + 0.65 * n1 * n2 + 0.12 * n3;
+        float w = max(0.0020, pxSize * 0.70) * (0.85 + 0.35 * n3);
+        float d = r - materialParams.rim;
+        float rimA = exp(-(d * d) / (w * w)) * 0.34 * hl;
+        float inner = d < 0.0 ? (0.010 + 0.075 * exp(d / 0.16) * (0.7 + 0.3 * n1)) : 0.05 * exp(-d / 0.010);
+        float a = (rimA + inner) * c.a;
+        material.baseColor = vec4(c.rgb * a, a);
+    }
+}

@@ -60,11 +60,17 @@ private:
     SceneSource& processor;
     SceneSnapshot snap;
     // 3Body MIDI: физика считается аудиоблоками — положения приходят рывками (по блоку DAW, неровно).
-    // Рисуем между двумя последними состояниями с отставанием на один блок — движение плавное.
-    SceneSnapshot fromSnap, toSnap;
-    double fromAt = 0, toAt = 0, blockMs = 16.0;
-    bool haveTo = false;
+    // У картинки свои часы симуляции: идут с измеренной скоростью симуляции, ~1.5 блока позади
+    // свежего снимка; положение — между двумя соседними снимками по этим часам → скорость ровная.
+    struct Key { double sim = 0, at = 0; std::array<std::array<float, 3>, tb::kMaxBodies> pos {}; };
+    static constexpr int kKeys = 8;
+    std::array<Key, kKeys> keys {};
+    int keyCount = 0;                        // keys[0] — самый старый
+    std::uint32_t keyGeneration = 0xffffffff;
+    int keyBodies = -1;
+    double playSim = 0, playAt = 0, simRate = 0, blockMs = 16.0;
     void interpolateSnapshot();
+    std::array<std::array<float, 3>, tb::kMaxBodies> heading {}; // куда летит тело (между соседними снимками) — нос корабля
     std::uint32_t lastGeneration = 0xffffffff;
     double lastSimTime = -1;
 

@@ -2,6 +2,9 @@
 #include "Theme.h"
 #include "Raster.h"
 #include "core/Music.h"
+#if THREEBODY_FILAMENT
+ #include "ui3d/Celestial.h"
+#endif
 
 namespace {
 constexpr float kFov = 0.8f;        // вертикальный угол обзора, как у Babylon по умолчанию
@@ -89,7 +92,7 @@ void SceneView::syncFromViewState()
     radius = (float) (double) v.getProperty ("camRadius", (double) radius);
     if (processor.cameraControls())
     {
-        follow = v.getProperty ("follow", -1);
+        follow = v.getProperty ("follow", -2);
         trailScale = juce::jlimit (0.0, 2.0, (double) v.getProperty ("trailScale", 1.0));
     }
     if (len != trailLength)
@@ -207,47 +210,69 @@ void SceneView::timerCallback()
 
 void SceneView::interpolateSnapshot()
 {
-    SceneSnapshot fresh;
-    processor.copySnapshot (fresh);
+    processor.copySnapshot (snap); // ноты, подписи и пр. — свежие; положения тел — по часам картинки ниже
     const double now = juce::Time::getMillisecondCounterHiRes();
-    const bool reset = ! haveTo || fresh.generation != toSnap.generation || fresh.count != toSnap.count
-                    || fresh.simTime < toSnap.simTime;
+
+    const bool reset = keyCount == 0 || snap.generation != keyGeneration || snap.count != keyBodies
+                    || snap.simTime < keys[(size_t) keyCount - 1].sim;
+    auto store = [&] (Key& k)
+    {
+        k.sim = snap.simTime; k.at = now;
+        for (int i = 0; i < snap.count; ++i) k.pos[(size_t) i] = { snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z };
+    };
     if (reset)
     {
-        fromSnap = toSnap = fresh;
-        fromAt = toAt = now;
-        haveTo = true;
+        keyCount = 1; store (keys[0]);
+        keyGeneration = snap.generation; keyBodies = snap.count;
+        playSim = snap.simTime; playAt = now; simRate = 0;
+        return;
     }
-    else if (fresh.simTime != toSnap.simTime) // пришёл новый блок
-    {
-        const double gap = juce::jlimit (2.0, 120.0, now - toAt);
-        blockMs += (gap - blockMs) * 0.2; // средний шаг блоков
-        // начать с того места, где тела нарисованы сейчас, — без скачка при неровных блоках
-        const double a0 = juce::jlimit (0.0, 1.0, (now - toAt) / juce::jmax (1.0, blockMs));
-        for (int i = 0; i < fresh.count; ++i)
-        {
-            auto& f = fromSnap.bodies[i];
-            const auto& a = fromSnap.bodies[i];
-            const auto& b = toSnap.bodies[i];
-            f.x = (float) (a.x + (b.x - a.x) * a0); f.y = (float) (a.y + (b.y - a.y) * a0); f.z = (float) (a.z + (b.z - a.z) * a0);
-        }
-        toSnap = fresh;
-        fromAt = now;
-        toAt = now;
-    }
-    else
-        toSnap = fresh; // ноты, подписи и пр. — свежие; положения тел — те же
 
-    // всё, кроме положений тел, — из последнего снимка
-    snap = toSnap;
-    const double t = juce::jlimit (0.0, 1.0, (now - fromAt) / juce::jmax (1.0, blockMs));
+    const Key& last = keys[(size_t) keyCount - 1];
+    if (snap.simTime > last.sim) // пришёл новый блок
+    {
+        const double gap = now - last.at;
+        const bool resumed = gap > 6.0 * blockMs + 50.0; // после паузы старые снимки не годятся для скорости
+        if (resumed) { keys[0] = last; keyCount = 1; }
+        else blockMs += (juce::jlimit (2.0, 200.0, gap) - blockMs) * 0.1;
+        if (keyCount == kKeys) { std::move (keys.begin() + 1, keys.end(), keys.begin()); --keyCount; }
+        store (keys[(size_t) keyCount++]);
+        const Key& first = keys[0];
+        const Key& newest = keys[(size_t) keyCount - 1];
+        if (keyCount >= 3 && newest.at > first.at)
+        {
+            // сим. время на мс по окну ~8 блоков; сглажено — дрожь прихода блоков не дёргает скорость
+            const double est = (newest.sim - first.sim) / (newest.at - first.at);
+            simRate = simRate > 0 && ! resumed && std::abs (est - simRate) < 0.5 * simRate ? simRate + (est - simRate) * 0.05 : est;
+        }
+        if (resumed) playSim = std::max (playSim, first.sim);
+    }
+
+    // часы картинки: шаг с измеренной скоростью + мягкая подтяжка к «свежий снимок − 1.5 блока»
+    const Key& first = keys[0];
+    const Key& newest = keys[(size_t) keyCount - 1];
+    const double dt = juce::jlimit (0.0, 100.0, now - playAt);
+    playAt = now;
+    playSim += simRate * dt;
+    const double want = newest.sim + simRate * ((now - newest.at) - 1.5 * blockMs);
+    playSim += (want - playSim) * juce::jlimit (0.0, 1.0, dt / 500.0); // ~0.5 с на выравнивание
+    playSim = juce::jlimit (first.sim, newest.sim, playSim);
+
+    // положение — между двумя соседними снимками
+    int k = 0;
+    while (k + 2 < keyCount && keys[(size_t) k + 1].sim < playSim) ++k;
+    const Key& a = keys[(size_t) k];
+    const Key& b = keys[(size_t) juce::jmin (k + 1, keyCount - 1)];
+    const double span = b.sim - a.sim;
+    const float t = span > 0 ? (float) juce::jlimit (0.0, 1.0, (playSim - a.sim) / span) : 1.0f;
     for (int i = 0; i < snap.count; ++i)
     {
-        const auto& a = fromSnap.bodies[i];
-        const auto& b = toSnap.bodies[i];
-        snap.bodies[i].x = (float) (a.x + (b.x - a.x) * t);
-        snap.bodies[i].y = (float) (a.y + (b.y - a.y) * t);
-        snap.bodies[i].z = (float) (a.z + (b.z - a.z) * t);
+        const auto& pa = a.pos[(size_t) i];
+        const auto& pb = b.pos[(size_t) i];
+        snap.bodies[i].x = pa[0] + (pb[0] - pa[0]) * t;
+        snap.bodies[i].y = pa[1] + (pb[1] - pa[1]) * t;
+        snap.bodies[i].z = pa[2] + (pb[2] - pa[2]) * t;
+        if (span > 0) heading[(size_t) i] = { pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2] };
     }
 }
 
@@ -309,17 +334,7 @@ int SceneView::followIndex() const
         const int sel = selectedIndex();
         return sel >= 0 && sel < snap.count ? sel : -1;
     }
-    if (follow == -1)
-    {
-        int best = 0;
-        for (int i = 1; i < snap.count; ++i)
-            if (snap.bodies[i].mass > snap.bodies[best].mass) best = i;
-        // равные массы (фигуры трёх тел) — самого тяжёлого нет, камера в центре масс
-        for (int i = 0; i < snap.count; ++i)
-            if (i != best && snap.bodies[i].mass > 0.95f * snap.bodies[best].mass) return -1;
-        return best;
-    }
-    return -1;
+    return -1; // центр сцены (0, 0, 0) — и для старого «самое тяжёлое» (−1)
 }
 
 SceneView::V3 SceneView::toCamera (V3 p) const
@@ -352,6 +367,8 @@ SceneView::Projected SceneView::project (V3 p) const
 void SceneView::paint (juce::Graphics& g)
 {
     const double paintStart = juce::Time::getMillisecondCounterHiRes();
+    // 3Body MIDI: положения — на момент самой перерисовки (она реже и неровнее, чем VBlank)
+    if (processor.cameraControls()) interpolateSnapshot();
 #if THREEBODY_DEV_HOOKS
     const double t0 = juce::Time::getMillisecondCounterHiRes();
     double tp = t0;
@@ -796,6 +813,7 @@ bool SceneView::render3d()
     const float rockyMax = juce::jmin (0.5f * minGiant, 0.3f * minStar);
 
     Scene3D::Body bodies[tb::kMaxBodies];
+    float minPx[tb::kMaxBodies] {}; // не меньше ~10 px в диаметре — после размера из dev-панели
     bool stars = false;
     for (int i = 0; i < n; ++i)
     {
@@ -805,7 +823,7 @@ bool SceneView::render3d()
         for (int k = 0; k < 3; ++k) b.colour[k] = base[i].color[k];
         const float r = bodyRadius (i);
         const auto pr = project ({ live.x, live.y, live.z });
-        const float minR = pr.visible && pr.scale > 0 ? 5.0f * pxScale / pr.scale : 0.0f; // не меньше ~10 px в диаметре
+        minPx[i] = pr.visible && pr.scale > 0 ? 5.0f * pxScale / pr.scale : 0.0f;
         if (isStar (i))
         {
             b.kind = Scene3D::Kind::Star;
@@ -815,18 +833,58 @@ bool SceneView::render3d()
         else if (isGiant (i))
         {
             b.kind = Scene3D::Kind::Planet;
-            b.radius = juce::jmax (giantRadius (i), minR);
+            b.radius = giantRadius (i);
             b.look = heavierAmong (i, isGiant) % Scene3D::kNumGiants;
         }
         else
         {
             b.kind = Scene3D::Kind::Planet;
-            b.radius = juce::jmax (juce::jmin (r, rockyMax), minR);
+            b.radius = juce::jmin (r, rockyMax);
             b.look = Scene3D::kFirstRocky
                    + (int) (((std::uint32_t) heavierAmong (i, isRocky) + sceneHash % (std::uint32_t) Scene3D::kNumRocky)
                             % (std::uint32_t) Scene3D::kNumRocky);
         }
     }
+    // вид из библиотеки Celestial (dev-панель Scene): ассет, размер, вращение, окружение; без записи — по умолчанию:
+    // звёзды — по порядку, гиганты и каменные — из своих списков планет (как прежние виды: по массе и сценарию)
+    if (const auto& lib = celestial::Library::get(); lib.ok())
+    {
+        const auto& vis = celestial::Visuals::get();
+        const auto* sv = vis.find (processor.sceneKey());
+        const int env = sv != nullptr ? lib.findEnv (sv->env) : -1;
+        f.env = env >= 0 ? env : 0;
+        static const char* const giants[] { "planet_07", "planet_08", "planet_10", "planet_03", "planet_02", "planet_05" };
+        static const char* const rocky[] { "planet_01", "planet_04", "planet_06", "planet_09", "planet_11", "planet_12",
+                                           "planet_13", "planet_14", "planet_02", "planet_05", "planet_03", "planet_10" };
+        auto fromList = [&] (const char* const* ids, int count, int k)
+        {
+            for (int t = 0; t < count; ++t)
+                if (const int a = lib.find (ids[(k + t) % count]); a >= 0) return a;
+            return lib.nth (celestial::Cat::Planet, k);
+        };
+        int starNo = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            auto& b = bodies[i];
+            celestial::BodyVis bv;
+            if (sv != nullptr && i < (int) sv->bodies.size()) bv = sv->bodies[(size_t) i];
+            int a = lib.find (bv.asset);
+            if (a < 0)
+                a = isStar (i)  ? lib.nth (celestial::Cat::Star, starNo)
+                  : isGiant (i) ? fromList (giants, (int) std::size (giants), heavierAmong (i, isGiant))
+                                : fromList (rocky, (int) std::size (rocky),
+                                            heavierAmong (i, isRocky) + (int) (sceneHash % (std::uint32_t) std::size (rocky)));
+            if (isStar (i)) ++starNo;
+            b.asset = a;
+            b.spin = bv.spin;
+            const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
+            b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f);
+            for (int k = 0; k < 3; ++k) b.dir[k] = heading[(size_t) i][(size_t) k];
+        }
+    }
+    // не меньше ~10 px — после размера из dev-панели (иначе при отдалении камеры тело росло бы от его множителя)
+    for (int i = 0; i < n; ++i)
+        if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
     f.bodies = bodies;
     f.bodyCount = n;
     f.distantSun = ! stars;
@@ -841,40 +899,93 @@ bool SceneView::render3d()
     }
     f.time = juce::Time::getMillisecondCounterHiRes() / 1000.0;
 
-    // кольца нот — как в 2D: в цвете носителя, край поля ярче и толще
+    // кольца нот — как орбиты в эталонной сцене Celestial: у каждого радиуса оболочка + плоское кольцо;
+    // ближние ярче и в цвет тела, дальние гаснут и холодеют (index.html: lay, sat)
     std::vector<Scene3D::Ring> rings;
     if (showRings)
     {
-        auto add = [&] (V3 c, float r, juce::Colour col, float alpha, float width)
+        const auto& lib = celestial::Library::get();
+        auto sat = [] (std::array<float, 3> c, float k)
         {
-            Scene3D::Ring ring;
-            ring.centre[0] = c.x; ring.centre[1] = c.y; ring.centre[2] = c.z;
-            ring.radius = r;
-            ring.colour[0] = col.getFloatRed(); ring.colour[1] = col.getFloatGreen(); ring.colour[2] = col.getFloatBlue();
-            ring.colour[3] = alpha;
-            ring.widthPx = width * pxScale;
-            rings.push_back (ring);
+            const float m = juce::jmax (c[0], c[1], c[2]);
+            for (auto& v : c) v = juce::jmax (0.0f, m - (m - v) * k);
+            return c;
+        };
+        const std::array<float, 3> farC { 0.50f, 0.58f, 0.90f };
+        auto lay = [&] (V3 c, const std::vector<float>& radii, std::array<float, 3> col, bool star, float seed0)
+        {
+            const int count = (int) radii.size();
+            for (int j = 0; j < count; ++j)
+            {
+                const float fr = (float) j / (float) juce::jmax (count - 1, 1);
+                Scene3D::Ring ring;
+                ring.centre[0] = c.x; ring.centre[1] = c.y; ring.centre[2] = c.z;
+                ring.radius = radii[(size_t) j];
+                for (int k = 0; k < 3; ++k) ring.tint[k] = col[(size_t) k] + (farC[(size_t) k] - col[(size_t) k]) * fr * 0.55f;
+                ring.shellK = (star ? 0.85f : 1.0f) * (1.0f - 0.66f * fr);
+                ring.ringK = (star ? 0.60f : 0.75f) * (1.0f - 0.66f * fr);
+                ring.seed = seed0 + (float) j * 0.37f;
+                rings.push_back (ring);
+            }
         };
         for (int i = 0; i < n; ++i)
         {
             const auto& b = snap.bodies[i];
             if (b.role != tb::Role::Carrier || b.fieldRadius <= 0 || ! b.rings.valid()) continue;
-            const auto tint = juce::Colour::fromFloatRGBA (base[i].color[0], base[i].color[1], base[i].color[2], 1.0f)
-                                  .interpolatedWith (juce::Colours::white, 0.15f);
-            for (int k = 1; k <= b.rings.last; ++k)
-                add ({ b.x, b.y, b.z }, (float) b.rings.edge[k], tint, 0.3f, 1.6f);
-            add ({ b.x, b.y, b.z }, b.fieldRadius, tint, 0.55f, 2.4f);
+            std::vector<float> radii;
+            for (int k = 1; k <= b.rings.last; ++k) radii.push_back ((float) b.rings.edge[k]);
+            radii.push_back (b.fieldRadius);
+            // цвет: свечение ассета библиотеки (как BODY_COLOR у друга), иначе цвет тела
+            std::array<float, 3> col { base[i].color[0], base[i].color[1], base[i].color[2] };
+            const int a = bodies[i].asset;
+            if (a >= 0 && a < (int) lib.assets.size())
+                for (int k = 0; k < 3; ++k) col[(size_t) k] = lib.assets[(size_t) a].glowColour[k];
+            const bool star = isStar (i);
+            lay ({ b.x, b.y, b.z }, radii, sat (col, star ? 1.6f : 1.4f), star, 0.13f + (float) i * 0.71f);
         }
         if (snap.spaceMode == tb::SpaceMode::Sequence && snap.spaceRings.valid())
         {
-            const auto neutral = juce::Colour::fromFloatRGBA (0.88f, 0.88f, 0.96f, 1.0f);
-            for (int k = 1; k <= snap.spaceRings.last; ++k)
-                add ({}, (float) snap.spaceRings.edge[k], neutral, 0.22f, 1.6f);
-            add ({}, (float) snap.spaceRings.edge[snap.spaceRings.last + 1], neutral, 0.4f, 2.4f);
+            std::vector<float> radii;
+            for (int k = 1; k <= snap.spaceRings.last + 1; ++k) radii.push_back ((float) snap.spaceRings.edge[k]);
+            lay ({}, radii, { 0.80f, 0.82f, 0.95f }, false, 0.5f);
         }
     }
     f.rings = rings.data();
     f.ringCount = (int) rings.size();
+    f.pxScale = pxScale;
+
+    // след корабля: пройденный путь (буфер хвостов 2D), от новых точек к старым, по времени хвоста × Trail length
+    std::vector<std::vector<std::array<float, 3>>> shipTrails ((size_t) n);
+    if (const auto& lib = celestial::Library::get(); lib.ok() && processor.trailSimTime() > 0)
+    {
+        const double window = processor.trailSimTime() * trailScale * celestial::Visuals::get().tweaks.trailLen;
+        const int fi = followIndex();
+        const V3 fnow = fi >= 0 ? V3 { snap.bodies[fi].x, snap.bodies[fi].y, snap.bodies[fi].z } : V3 {};
+        for (int i = 0; i < n && i < (int) trails.size(); ++i)
+        {
+            const int a = bodies[i].asset;
+            if (a < 0 || a >= (int) lib.assets.size() || lib.assets[(size_t) a].cat != celestial::Cat::Ship) continue;
+            const auto& buf = trails[(size_t) i];
+            const auto& times = trailTimes[(size_t) i];
+            const int cap = (int) buf.size(), head = trailHead[(size_t) i], size = trailSize[(size_t) i];
+            auto& out = shipTrails[(size_t) i];
+            out.push_back ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
+            for (int k = 0; k < size; ++k)
+            {
+                const int j = (head - 1 - k + 2 * cap) % cap;
+                if ((int) times.size() == cap && snap.simTime - times[(size_t) j] > window) break;
+                V3 p = buf[(size_t) j];
+                if (fi >= 0) // камера следит за телом — след относительно него, как в 2D
+                {
+                    const V3 q = trails[(size_t) fi][(size_t) j];
+                    p = { p.x - q.x + fnow.x, p.y - q.y + fnow.y, p.z - q.z + fnow.z };
+                }
+                out.push_back ({ p.x, p.y, p.z });
+            }
+            bodies[i].trail = out.data();
+            bodies[i].trailCount = (int) out.size();
+        }
+    }
     return scene3d->render (f, frame);
 }
 

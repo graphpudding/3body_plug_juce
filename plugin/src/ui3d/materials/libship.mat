@@ -1,0 +1,42 @@
+// Celestial library (ship_surface.mat): корпус корабля — PBR по картам + контур Френеля + самосвечение.
+// Spacecraft surface: standard lit PBR from the 1K maps plus two readability helpers that glTF cannot express:
+//   rim       - Fresnel edge light (brightest where the surface turns away from the camera)
+//   selfIllum - a small fraction of the base colour added as emission, so the shaded side never goes black
+// Bind to SPACECRAFT_xx_BODY in place of the glTF material. Normal map: OpenGL (+Y) convention, linear.
+material {
+    name : libship,
+    shadingModel : lit,
+    flipUV : false,
+    requires : [ uv0, tangents ],
+    parameters : [
+        { type : sampler2d, name : baseColorMap },
+        { type : sampler2d, name : normalMap },
+        { type : sampler2d, name : roughnessMap },
+        { type : sampler2d, name : metallicMap },
+        { type : sampler2d, name : emissiveMap },
+        { type : float3, name : rimColor },
+        { type : float, name : rimStrength },
+        { type : float, name : rimPower },
+        { type : float, name : selfIllum },
+        { type : float, name : emissiveStrength }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        vec2 uv = getUV0();
+        material.normal = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;
+        prepareMaterial(material);
+        vec4 bc = texture(materialParams_baseColorMap, uv);
+        material.baseColor = bc;
+        material.roughness = texture(materialParams_roughnessMap, uv).g;
+        material.metallic = texture(materialParams_metallicMap, uv).g;
+        float nov = clamp(dot(getWorldNormalVector(), getWorldViewVector()), 0.0, 1.0);
+        float rim = pow(1.0 - nov, materialParams.rimPower);
+        vec3 glow = materialParams.rimColor * (rim * materialParams.rimStrength);
+        glow += bc.rgb * materialParams.selfIllum;
+        glow += texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength;
+        // w = 0: the glow is added as a final screen value, not as physical luminance scaled by the camera exposure.
+        // (With w = 1 Filament multiplies emissive by the exposure and a value around 1 becomes invisible.)
+        material.emissive = vec4(glow, 0.0);
+    }
+}

@@ -42,7 +42,8 @@ void assignOrbitCentres (BodySystem& sys);
 OrbitShape measureOrbit (const BodySystem& sys, int i);
 
 // Пределы орбиты тела i: перицентр не ближе peri, апоцентр не дальше apo.
-void orbitLimits (const BodySystem& sys, int i, double& periMin, double& apoMax);
+// scenePeri — перицентр орбиты сценария: предел «3 радиуса центра» не дальше него (крупные тела).
+void orbitLimits (const BodySystem& sys, int i, double& periMin, double& apoMax, double scenePeri = 1e300);
 
 // Подогнать цель (a, e) под пределы: сначала уменьшается вытянутость, потом размер.
 void clampOrbit (double periMin, double apoMax, double& a, double& e, bool loose = false);

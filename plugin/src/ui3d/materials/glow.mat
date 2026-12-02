@@ -1,0 +1,22 @@
+// Celestial library: свечение на плоскости к камере — корона звезды, атмосфера планеты. Как BLEND-материал их GLB:
+// цвет = текстура × intensity, прозрачность — альфа текстуры (premultiplied).
+material {
+    name : glow,
+    shadingModel : unlit,
+    blending : transparent,
+    culling : none,
+    depthWrite : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : map },
+        { type : float3, name : tint },
+        { type : float, name : intensity }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec4 t = texture(materialParams_map, getUV0());
+        material.baseColor = vec4(t.rgb * materialParams.tint * materialParams.intensity * t.a, t.a);
+    }
+}

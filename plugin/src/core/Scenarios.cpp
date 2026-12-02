@@ -519,10 +519,9 @@ void musEnsemble (BodySystem& s)
 // ── 3Body MIDI: тело между звёздами ────────────────────────────────────────
 //
 // У каждой звезды — свои кольца нот и свой лад: тело пересекает кольцо любой
-// звезды — бьётся её нота, в пересечении полей — созвучие. Звёзды закреплены
-// (pinned): энергия тела сохраняется, улететь ему некуда — петляет вечно.
-// С двумя звёздами орбиты правильные (задача двух неподвижных центров),
-// с тремя — хаотичные, но в пределах системы.
+// звезды — бьётся её нота, в пересечении полей — созвучие. Сценарии задают звёзды
+// неподвижными (fixedStar), а для 3Body MIDI spinBetween() раскручивает их жёсткой
+// фигурой и ставит странника на периодическую орбиту (см. ниже, kSpin).
 
 Body fixedStar (const char* name, double mass, int scale, Vec3 pos, double field, float r, float g, float b)
 {
@@ -617,12 +616,12 @@ void btwLine (BodySystem& s)
     s.loopPeriod = 32.253;
 }
 
-// Три неравные звезды: главная тональность и две редкие.
+// Три звезды: главная тональность и две редкие (равные — тройка крутится треугольником Лагранжа).
 void btwThreeKeys (BodySystem& s)
 {
     add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 21, 1.0f, 0.62f, 0.3f));
-    add (s, fixedStar ("Dorian", 250, 9, { 14, 0, 6 }, 10, 0.45f, 0.65f, 1.0f));
-    add (s, fixedStar ("Minor Pent", 150, 4, { -9, 0, 13 }, 9, 0.6f, 1.0f, 0.7f));
+    add (s, fixedStar ("Dorian", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Minor Pent", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
     add (s, wanderer ("Wanderer", 3, { 11.642, 0, 11.721 }, { -9.855, 0, -0.872 }));
     betweenSetup (s, 8);
 }
@@ -649,6 +648,206 @@ void btwBinaryWanderer (BodySystem& s)
     // старт подобран перебором (после раздвижки ×2 — { 9.793, −2.112 } / { 7.286, −6.306 }): 30 мин на ×1
     // ни разу не ближе 1.15 × суммы радиусов к звезде, ~30 проходов между звёздами в минуту
     add (s, wanderer ("Wanderer", 2, { 4.8965, 0, -1.056 }, { 10.3040, 0, -8.9180 }));
+    betweenSetup (s, 8);
+}
+
+// ── 3Body MIDI: космические фигуры ──────────────────────────────────────────
+//
+// Вольные версии фигур 3 тел, где тела крупные и читаемые: планета-носитель и луны-извлекатели на
+// настоящих орбитах, без визуальных уловок — тела не проходят друг сквозь друга (testClearance).
+// Механизмы: кеплеровские эллипсы в резонансе (лёгкие луны — орбиты точные, петля по общему периоду),
+// точки Лагранжа L4/L5 и L2 на эллиптической орбите (гомографическое решение: вся фигура «дышит»),
+// симметричные пары, розетки (смягчённая гравитация — протяжённая масса, перицентр поворачивается),
+// крутящиеся пары планет со странником на периодической орбите (как Between stars, kSpin).
+
+constexpr double kPlanet = 1000;
+const float kPlanetCol[3] { 0.95f, 0.78f, 0.55f };
+
+void cosmicSetup (BodySystem& s, double trail, double soft = 0)
+{
+    s.softening = soft;
+    s.precise = true;
+    s.presetFields = true;
+    s.trailTime = trail;
+}
+
+// петля: через T система снова в начале; период — целое число шагов (масштаб времени — чуть подогнать)
+void loopEvery (BodySystem& s, double T)
+{
+    const int steps = 2 * (int) std::llround (T / (2 * SimConstants::dt * s.timeScale));
+    s.timeScale = T / (steps * SimConstants::dt);
+    s.loopPeriod = T;
+}
+
+Body planetBody (const char* name, double mass, float radius, int scale, const float* col = kPlanetCol)
+{
+    Body p = makeBody (name, mass, radius, col[0], col[1], col[2], Role::Carrier);
+    p.scale = scale;
+    return p;
+}
+
+Body moon (const char* name, int colour, float radius, double mu, double a, double e, double meanDeg, double periDeg,
+           double inclDeg = 0, Vec3 c = {}, Vec3 cv = {}, double mass = kLight)
+{
+    Body b = kepler (name, mass, kMusCol[colour], Role::Extractor, mu, a, e, meanDeg, periDeg, inclDeg, c, cv);
+    b.radius = radius;
+    return b;
+}
+
+// Бабочка: две луны на вытянутых эллипсах — крылья в разные стороны, периоды p:q. Луны лёгкие —
+// орбиты кеплеровские, за общий период всё снова в начале (петля).
+void cosButterfly (BodySystem& s, int p, int q, double a1, double e1, double e2, double peri2, double incl1, double incl2,
+                   double mean2)
+{
+    Body P = planetBody ("Planet", kPlanet, 2.6f, kDefaultScale);
+    const double a2 = a1 * std::pow ((double) q / p, 2.0 / 3.0);
+    P.octaveField = 1.04 * std::max (a1 * (1 + e1), a2 * (1 + e2));
+    add (s, P);
+    // почти без массы — луны не сбивают друг друга, орбиты точно кеплеровские (шов петли ~0)
+    add (s, around (moon ("Moon A", 0, 0.9f, kPlanet, a1, e1, 0, 0, incl1, {}, {}, 1e-6), 1u));
+    add (s, around (moon ("Moon B", 1, 0.9f, kPlanet, a2, e2, mean2, peri2, incl2, {}, {}, 1e-6), 1u));
+    const double T = q * keplerPeriod (kPlanet, a1); // = p периодов луны B
+    cosmicSetup (s, 0.5 * keplerPeriod (kPlanet, a2));
+    loopEvery (s, T);
+}
+
+// Розетка: смягчённая гравитация планеты (протяжённая масса) — эллипс луны каждый виток
+// поворачивается, след рисует лепестки. Луны — в непересекающихся кольцах, у каждой своя розетка.
+void cosRosette (BodySystem& s, double soft, float planetR, int n, const double* a, const double* e, const double* incl,
+                 double trailTurns)
+{
+    Body P = planetBody ("Planet", kPlanet, planetR, kDefaultScale);
+    double reach = 0;
+    for (int i = 0; i < n; ++i) reach = std::max (reach, a[i] * (1 + e[i]));
+    P.octaveField = 1.04 * reach;
+    add (s, P);
+    static const char* names[3] { "Moon A", "Moon B", "Moon C" };
+    for (int i = 0; i < n; ++i)
+        // старт в апоцентре: там притяжение почти кеплеровское (в перицентре кеплеровская скорость —
+        // слишком большая для смягчённой планеты)
+        add (s, around (moon (names[i], i, 0.85f, kPlanet, a[i], e[i], 180, 110.0 * i, incl[i]), 1u));
+    cosmicSetup (s, trailTurns * keplerPeriod (kPlanet, a[0]), soft);
+}
+
+// Лагранж: планета и тяжёлая луна на эллипсе, в L4 и L5 — две маленькие луны (троянцы). Треугольники
+// равносторонние всё время: фигура вращается и «дышит» с орбитой луны (гомографическое решение).
+void cosLagrange (BodySystem& s)
+{
+    const double m = 15, M = kPlanet, a = 13, e = 0.4;
+    Body P = planetBody ("Planet", M, 2.6f, 1);
+    Body L = planetBody ("Moon", m, 1.5f, 4, kMusCol[3]);
+    // относительная орбита луны: старт в перицентре
+    const double q = a * (1 - e), v = std::sqrt ((M + m) * (1 + e) / q);
+    P.position = { -q * m / (M + m), 0, 0 };
+    L.position = { q * M / (M + m), 0, 0 };
+    const double w = v / q; // угловая скорость в перицентре: скорость любого тела = ω × r (фигура только вращается)
+    auto spin = [&] (Body& b) { b.velocity = { -w * b.position.z, 0, w * b.position.x }; };
+    spin (P); spin (L);
+    const Vec3 toGrid = P.position * -1; // планета — в нуле сетки (скорости — те же)
+    const Vec3 pBary = P.position;
+    P.position += toGrid; L.position += toGrid;
+    add (s, P); add (s, L);
+    for (int k = 0; k < 2; ++k)
+    {
+        const double ang = (k == 0 ? 60 : -60) * kDeg;
+        Body t = makeBody (k == 0 ? "Trojan L4" : "Trojan L5", 1e-6, 0.8f, kMusCol[k][0], kMusCol[k][1], kMusCol[k][2], Role::Extractor);
+        t.position = pBary + Vec3 { q * std::cos (ang), 0, q * std::sin (ang) };
+        spin (t);
+        t.position += toGrid;
+        add (s, t);
+    }
+    s[0].octaveField = s[1].octaveField = 1.04 * a * (1 + e);
+    cosmicSetup (s, 0.5 * keplerPeriod (M + m, a));
+    loopEvery (s, keplerPeriod (M + m, a));
+}
+
+// Эйлер: планета, тяжёлая луна и маленькая луна в L2 за ней — все трое на одной вращающейся прямой,
+// прямая «дышит» с орбитой луны. L2 неустойчива — петля по периоду.
+void cosEuler (BodySystem& s)
+{
+    const double m = 150, M = kPlanet, a = 14, e = 0.45, mu = m / (M + m);
+    // L2 во вращающейся системе (расстояние между телами = 1, барицентр в 0): x > 1 − μ
+    double x = 1 - mu + std::cbrt (mu / 3);
+    for (int k = 0; k < 50; ++k)
+    {
+        auto f = [&] (double X) { return X - (1 - mu) / ((X + mu) * (X + mu)) - mu / ((X - 1 + mu) * (X - 1 + mu)); };
+        const double h = 1e-7, d = (f (x + h) - f (x - h)) / (2 * h);
+        x -= f (x) / d;
+    }
+    const double q = a * (1 - e), v = std::sqrt ((M + m) * (1 + e) / q), w = v / q;
+    Body P = planetBody ("Planet", M, 2.6f, kDefaultScale);
+    Body L = moon ("Moon", 3, 1.5f, 1, 1, 0, 0, 0);
+    L.mass = m;
+    Body t = moon ("Moonlet L2", 0, 0.75f, 1, 1, 0, 0, 0);
+    t.mass = 1e-6;
+    P.position = { -mu * q, 0, 0 };
+    L.position = { (1 - mu) * q, 0, 0 };
+    t.position = { x * q, 0, 0 };
+    for (Body* b : { &P, &L, &t })
+    {
+        b->velocity = { 0, 0, w * b->position.x };
+        b->position.x += mu * q; // планета — в нуле сетки
+    }
+    P.octaveField = 1.04 * (x + mu) * a * (1 + e);
+    add (s, P); add (s, L); add (s, t);
+    cosmicSetup (s, 0.5 * keplerPeriod (M + m, a));
+    loopEvery (s, keplerPeriod (M + m, a));
+}
+
+// Инь-ян: две равные луны всегда напротив друг друга (симметрия точная), орбиты — эллипсы с
+// перицентрами в разные стороны. soft > 0 — эллипсы медленно поворачиваются, фигура закручивается.
+void cosYinYang (BodySystem& s, double a, double e, double soft, double mMoon)
+{
+    Body P = planetBody ("Planet", kPlanet, 2.6f, kDefaultScale);
+    const double mu = kPlanet + mMoon / 4; // луна чувствует планету и соседку с другой стороны (на 2r)
+    Body A = moon ("Yin", 0, 1.1f, mu, a, e, 180, 0, 0, {}, {}, mMoon);
+    Body B = moon ("Yang", 1, 1.1f, mu, a, e, 180, 0, 0, {}, {}, mMoon);
+    B.position = A.position * -1;
+    B.velocity = A.velocity * -1;
+    P.octaveField = 1.04 * a * (1 + e);
+    add (s, P); add (s, around (A, 1u)); add (s, around (B, 1u));
+    cosmicSetup (s, 0.6 * keplerPeriod (mu, a), soft);
+    if (soft == 0) loopEvery (s, keplerPeriod (mu, a));
+}
+
+// Очки: две планеты кружат парой, у каждой — своя луна на вытянутой орбите: два «окуляра».
+void cosGoggles (BodySystem& s)
+{
+    Body a = planetBody ("Major", 500, 2.1f, 1);
+    Body b = planetBody ("Minor", 500, 2.1f, 2, kMusCol[4]);
+    binaryPair (a, b, 40, 0);
+    const double am = 7, e1 = 0.3, e2 = 0.3;
+    Body ma = moon ("Moon A", 0, 0.85f, 500, am, e1, 0, 90, 4, a.position, a.velocity);
+    Body mb = moon ("Moon B", 1, 0.85f, 500, am * 1.1, e2, 180, -90, -4, b.position, b.velocity);
+    a.octaveField = b.octaveField = 1.2 * am * 1.1 * (1 + e1);
+    add (s, a); add (s, b); add (s, around (ma, 1u, 0, 10)); add (s, around (mb, 1u << 1, 0, 10));
+    cosmicSetup (s, 0.6 * keplerPeriod (500, am));
+}
+
+// Крутящиеся пары планет со странником на периодической орбите (kSpin): те же раскладки, что у
+// Between stars, но носители — планеты, тела крупнее.
+void cosFigure8 (BodySystem& s)
+{
+    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Dorian", 500, 9, { 6, 0, 0 }, 13, 0.55f, 0.7f, 0.95f));
+    add (s, wanderer ("Moon", 2, { 5.626, 0, -3.180 }, { 13.455, 0, 1.186 }));
+    betweenSetup (s, 8);
+}
+
+void cosDragonfly (BodySystem& s)
+{
+    add (s, fixedStar ("Mixolydian", 500, 12, { -7, 0, 0 }, 14, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Major", 500, 1, { 7, 0, 0 }, 14, 0.55f, 0.7f, 0.95f));
+    add (s, wanderer ("Dragonfly", 1, { 2.586, 0, -3.114 }, { 8.053, 0, -5.305 }));
+    betweenSetup (s, 8);
+}
+
+void cosBumblebee (BodySystem& s)
+{
+    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 21, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Dorian", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.55f, 0.7f, 0.95f));
+    add (s, fixedStar ("Minor Pent", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
+    add (s, wanderer ("Bumblebee", 3, { 11.642, 0, 11.721 }, { -9.855, 0, -0.872 }));
     betweenSetup (s, 8);
 }
 
@@ -741,8 +940,132 @@ void layoutForScheme (BodySystem& s, Scenario sc, bool forMidi)
         case Scenario::BtwThreeKeys:   radius (0, 1.15f); radius (1, 0.8f); radius (2, 0.75f); break;
         case Scenario::MusEnsemble:    radius (0, 1.0f); radius (1, 1.0f); spread (s, 3); break;
         case Scenario::BtwBinaryWanderer: radius (0, 1.2f); radius (1, 1.2f); spread (s, 2); break;
+        // космические на крутящихся парах — планеты и странник крупнее (по зазору их орбит)
+        case Scenario::CosFigure8:    radius (0, 2.3f); radius (1, 2.3f); radius (2, 0.85f); break;
+        case Scenario::CosDragonfly:  radius (0, 2.6f); radius (1, 2.6f); radius (2, 1.0f); break;
+        case Scenario::CosBumblebee:  radius (0, 2.4f); radius (1, 1.6f); radius (2, 1.5f); radius (3, 1.2f); break;
         default: break;
     }
+}
+
+// 3Body MIDI: тела крупнее — насколько позволяют траектории. Множитель всех радиусов сцены: самое тесное
+// сближение за 10 мин на ×1 (как testClearance) ÷ 1.15 суммы радиусов, с запасом ~7%, но тело не больше
+// 1/8 размаха сцены. Траектории не меняются (радиус — только вид, кольца полей и предел ручек орбиты).
+// Резонансы и Breathing — меньше: их орбиты медленно дрейфуют, за 30 мин сходятся теснее, чем за 10.
+static const float kBodySize[kNumScenarios] {
+    1.85f, 1.70f, 1.10f, 1.00f, 1.00f, 1.30f,                                     // классика
+    1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f,  // фигуры (честные — точки)
+    1.00f, 1.00f, 1.00f, 1.00f,
+    1.80f, 1.15f, 1.00f, 2.00f, 1.00f, 1.60f, 2.00f, 1.00f, 1.00f, 1.00f,         // музыкальные
+    1.55f, 1.00f, 1.75f, 2.75f, 2.50f, 2.05f, 1.10f, 1.25f,                       // между звёздами
+    1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f,         // космические (размеры — в сцене)
+    1.00f, 1.00f, 1.00f, 1.00f, 1.00f,
+};
+
+static void enlargeBodies (BodySystem& s, Scenario sc)
+{
+    const float k = kBodySize[(int) sc];
+    for (int i = 0; i < s.count; ++i) s[i].radius *= k;
+}
+
+// Between stars: звёзды не стоят — крутятся жёсткой фигурой (пара по кругу, треугольник Лагранжа,
+// линия Эйлера) с угловой скоростью ω. Странник — на периодической орбите во вращающейся системе с
+// периодом T = n·(2π/ω), симметричной относительно оси через звезду: через T вся система снова в
+// начале, петля (loopPeriod = T) без шва. Старты найдены пристрелкой в этой же Simulation (точный
+// режим, без смягчения): разрыв на шве ~1e-8. Масса странника почти нулевая — иначе он чуть
+// сбивает звёзды с симметрии, и на неустойчивой орбите шов вырастает до видимого.
+struct SpinStart { double x0, vz; };
+struct SpinPreset { Scenario sc; int turns; SpinStart w[2]; };
+static const SpinPreset kSpin[] {
+    { Scenario::BtwTwoStar8,  2, { {  1.685412409596, -18.116405890772 } } },
+    { Scenario::BtwWeave,     1, { { 13.479945823846,   0.124467052385 } } },
+    { Scenario::BtwSwing,     3, { {  0.062801052019, -15.620956350950 } } },
+    { Scenario::BtwTriangle,  2, { {  4.698047462803,  13.666400590187 } } },
+    { Scenario::BtwLine,      1, { { -19.041255259311, 15.586416769814 } } }, // вокруг средней и крайней звезды
+    { Scenario::BtwThreeKeys, 3, { { -8.710732678164,  15.105924808044 } } },  // вокруг главной, заходы за обе редкие
+    { Scenario::BtwTwoBodies, 2, { {  1.685412409596, -18.116405890772 }, { -2.896569662382, 18.941361624898 } } }, // второй — зеркальный
+    // космические — те же раскладки и орбиты, носители — планеты
+    { Scenario::CosFigure8,   2, { {  1.685412409596, -18.116405890772 } } },
+    { Scenario::CosDragonfly, 3, { {  0.062801052019, -15.620956350950 } } },
+    { Scenario::CosBumblebee, 3, { { -8.710732678164,  15.105924808044 } } },
+};
+
+void spinBetween (BodySystem& s, Scenario sc)
+{
+    const SpinPreset* pr = nullptr;
+    for (const auto& p : kSpin) if (p.sc == sc) pr = &p;
+    if (pr == nullptr) return;
+
+    double M = 0, cx = 0, cz = 0;
+    for (int i = 0; i < s.count; ++i)
+        if (s[i].role == Role::Carrier) { M += s[i].mass; cx += s[i].mass * s[i].position.x; cz += s[i].mass * s[i].position.z; }
+    cx /= M; cz /= M;
+    // ось симметрии — через звезду с «единственной» массой (иначе через первую), не стоящую в центре
+    int pick = -1;
+    for (int i = 0; i < s.count && pick < 0; ++i)
+    {
+        if (s[i].role != Role::Carrier || std::hypot (s[i].position.x - cx, s[i].position.z - cz) < 1e-6) continue;
+        int same = 0;
+        for (int j = 0; j < s.count; ++j) if (s[j].role == Role::Carrier && s[j].mass == s[i].mass) ++same;
+        if (same == 1) pick = i;
+    }
+    for (int i = 0; i < s.count && pick < 0; ++i)
+        if (s[i].role == Role::Carrier && std::hypot (s[i].position.x - cx, s[i].position.z - cz) > 1e-6) pick = i;
+    const double axis = std::atan2 (s[pick].position.z - cz, s[pick].position.x - cx);
+    for (int i = 0; i < s.count; ++i)
+    {
+        if (s[i].role != Role::Carrier) continue;
+        const double X = s[i].position.x - cx, Y = s[i].position.z - cz;
+        s[i].position = { X * std::cos (-axis) - Y * std::sin (-axis), 0, X * std::sin (-axis) + Y * std::cos (-axis) };
+    }
+    // ω — из равновесия: ускорение каждой звезды = −ω² r
+    double num = 0, den = 0;
+    for (int i = 0; i < s.count; ++i)
+    {
+        if (s[i].role != Role::Carrier) continue;
+        double ax = 0, az = 0;
+        for (int j = 0; j < s.count; ++j)
+        {
+            if (j == i || s[j].role != Role::Carrier) continue;
+            const double dx = s[i].position.x - s[j].position.x, dz = s[i].position.z - s[j].position.z, r2 = dx * dx + dz * dz;
+            ax -= s[j].mass * dx / (r2 * std::sqrt (r2)); az -= s[j].mass * dz / (r2 * std::sqrt (r2));
+        }
+        num += -(ax * s[i].position.x + az * s[i].position.z);
+        den += s[i].position.x * s[i].position.x + s[i].position.z * s[i].position.z;
+    }
+    const double omega = std::sqrt (num / den);
+    for (int i = 0; i < s.count; ++i)
+    {
+        if (s[i].role != Role::Carrier) continue;
+        s[i].pinned = false;
+        s[i].spinning = true; // ручек нет: ручка сломала бы фигуру
+        s[i].velocity = { -omega * s[i].position.z, 0, omega * s[i].position.x };
+    }
+    int k = 0;
+    for (int i = 0; i < s.count; ++i)
+    {
+        if (s[i].role != Role::Extractor || k >= 2) continue;
+        const auto& w = pr->w[k++];
+        s[i].mass = 1e-9;
+        s[i].position = { w.x0, 0, 0 };
+        s[i].velocity = { 0, 0, w.vz + omega * w.x0 };
+    }
+    // обратно в раскладку сценария (поворот и сдвиг динамику не меняют): звёзды — там, где их поставили
+    // на сетке, ноль сетки — центр сцены
+    const double ca = std::cos (axis), sa = std::sin (axis);
+    auto back = [&] (Vec3 v) { return Vec3 { v.x * ca - v.z * sa, v.y, v.x * sa + v.z * ca }; };
+    for (int i = 0; i < s.count; ++i)
+    {
+        s[i].position = back (s[i].position) + Vec3 { cx, 0, cz };
+        s[i].velocity = back (s[i].velocity);
+    }
+    s.softening = 0;
+    s.precise = true;
+    // период — целое число шагов: чуть подогнать масштаб времени (≤ 0.02 %)
+    const double T = pr->turns * (2 * 3.14159265358979323846 / omega);
+    const int steps = 2 * (int) std::llround (T / (2 * SimConstants::dt * s.timeScale));
+    s.timeScale = T / (steps * SimConstants::dt);
+    s.loopPeriod = T;
 }
 
 } // namespace
@@ -799,6 +1122,21 @@ const char* scenarioLabel (Scenario s)
         case Scenario::BtwThreeKeys:      return "Three keys";
         case Scenario::BtwTwoBodies:      return "Two bodies, two stars";
         case Scenario::BtwBinaryWanderer: return "Binary + wanderer (chaos)";
+        case Scenario::CosFigure8:    return "Figure-8 (cosmic)";
+        case Scenario::CosLagrange:   return "Lagrange (cosmic)";
+        case Scenario::CosEuler:      return "Euler (cosmic)";
+        case Scenario::CosButterfly1: return "Butterfly I (cosmic)";
+        case Scenario::CosButterfly2: return "Butterfly II (cosmic)";
+        case Scenario::CosButterfly3: return "Butterfly III (cosmic)";
+        case Scenario::CosMoth1:      return "Moth I (cosmic)";
+        case Scenario::CosMoth2:      return "Moth II (cosmic)";
+        case Scenario::CosMoth3:      return "Moth III (cosmic)";
+        case Scenario::CosBumblebee:  return "Bumblebee (cosmic)";
+        case Scenario::CosDragonfly:  return "Dragonfly (cosmic)";
+        case Scenario::CosGoggles:    return "Goggles (cosmic)";
+        case Scenario::CosYinYang1:   return "Yin-Yang I (cosmic)";
+        case Scenario::CosYinYang2:   return "Yin-Yang II (cosmic)";
+        case Scenario::CosYarn:       return "Yarn (cosmic)";
         default:                     return "?";
     }
 }
@@ -808,7 +1146,7 @@ const char* scenarioLabel (Scenario s)
 static void markStars (BodySystem& s, Scenario sc)
 {
     const bool allCarriers = sc == Scenario::BinaryPulsar || sc == Scenario::DoubleBinary
-                          || sc == Scenario::BtwBinaryWanderer;
+                          || ((int) sc >= kFirstBetween && (int) sc < kFirstCosmic); // между звёздами — все носители звёзды
     for (int i = 0; i < s.count; ++i)
     {
         auto& b = s[i];
@@ -862,10 +1200,28 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool 
         case Scenario::BtwThreeKeys:      btwThreeKeys (s); break;
         case Scenario::BtwTwoBodies:      btwTwoBodies (s); break;
         case Scenario::BtwBinaryWanderer: btwBinaryWanderer (s); break;
+        case Scenario::CosFigure8:    cosFigure8 (s); break;
+        case Scenario::CosLagrange:   cosLagrange (s); break;
+        case Scenario::CosEuler:      cosEuler (s); break;
+        //                                              p  q   a1    e1    e2   peri2 incl1 incl2 mean2
+        case Scenario::CosButterfly1: cosButterfly (s, 2, 3, 10.0, 0.50, 0.50, 180,   6,   -6,   0); break;
+        case Scenario::CosButterfly2: cosButterfly (s, 3, 4, 10.0, 0.55, 0.45, 120,  10,   -4, 255); break;
+        case Scenario::CosButterfly3: cosButterfly (s, 1, 2,  9.0, 0.50, 0.60,  90,  12,  -12,  25); break;
+        case Scenario::CosMoth1: { const double a[] { 11 }, e[] { 0.6 }, i[] { 0 };              cosRosette (s, 3.0, 2.6f, 1, a, e, i, 4); break; }
+        case Scenario::CosMoth2: { const double a[] { 8, 18 }, e[] { 0.45, 0.05 }, i[] { 0, 8 };  cosRosette (s, 3.0, 2.6f, 2, a, e, i, 4); break; }
+        case Scenario::CosMoth3: { const double a[] { 7.5, 18 }, e[] { 0.35, 0.3 }, i[] { 0, 10 }; cosRosette (s, 2.5, 2.6f, 2, a, e, i, 4); break; }
+        case Scenario::CosYarn:  { const double a[] { 14 }, e[] { 0.75 }, i[] { 0 };             cosRosette (s, 1.5, 1.8f, 1, a, e, i, 8); break; }
+        case Scenario::CosBumblebee:  cosBumblebee (s); break;
+        case Scenario::CosDragonfly:  cosDragonfly (s); break;
+        case Scenario::CosGoggles:    cosGoggles (s); break;
+        case Scenario::CosYinYang1:   cosYinYang (s, 12, 0.55, 0, 20); break;
+        case Scenario::CosYinYang2:   cosYinYang (s, 12, 0.60, 2.5, 20); break;
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
     layoutForScheme (s, sc, forMidi);
+    if (forMidi) spinBetween (s, sc);
+    if (forMidi) enlargeBodies (s, sc);
     markStars (s, sc);
     if (randomize)
         randomizeSystem (s, seed);
@@ -873,7 +1229,9 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool 
     for (int i = 0; i < s.count; ++i) pinned = pinned || s[i].pinned;
     if (! pinned) // закреплённые звёзды — импульс не сохраняется, центровать нечего
     {
-        recenterCOM (s);
+        // 3Body MIDI: тела — там, где их поставил сценарий (ноль сетки — центр сцены, туда смотрит камера);
+        // импульс — ноль, центр масс стоит на месте
+        if (! forMidi) recenterCOM (s);
         zeroMomentum (s);
     }
     assignOrbitCentres (s); // ручки орбиты — у каждого незакреплённого тела

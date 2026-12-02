@@ -3,6 +3,7 @@
 #include "FieldWidgets.h"
 #if THREEBODY_FILAMENT
  #include "ui3d/DevStarWindow.h"
+ #include "ui3d/DevSceneWindow.h"
 #endif
 
 namespace {
@@ -566,6 +567,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
         if (i == tb::kFirstFigure) scenarioBox.addSectionHeading ("Three-body figures");
         if (i == tb::kFirstMusic)  scenarioBox.addSectionHeading ("Music systems");
         if (i == tb::kFirstBetween) scenarioBox.addSectionHeading ("Between stars");
+        if (i == tb::kFirstCosmic) scenarioBox.addSectionHeading ("Cosmic figures");
         scenarioBox.addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
     }
     scenarioBox.onChange = [this]
@@ -593,10 +595,10 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     {
         const int id = cameraBox.getSelectedId();
         if (id <= 0) return;
-        processor.getViewState().setProperty ("follow", id == 3 ? -3 : id - 3, nullptr); // −2 центр, −1 самое тяжёлое, −3 выделенное
+        processor.getViewState().setProperty ("follow", id == 2 ? -3 : -2, nullptr); // −2 центр сцены, −3 выделенное тело
         if (onViewChanged) onViewChanged();
     };
-    cameraBox.setTooltip ("Camera: the scene centre, the heaviest body, or the selected body");
+    cameraBox.setTooltip ("Camera: the scene centre or the selected body");
     addAndMakeVisible (cameraBox);
     rows.push_back ({ Row::Labelled, "Camera", &cameraBox });
     // кольца нот на сцене: вкл / выкл (вместе с подписями нот колец)
@@ -633,6 +635,16 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
         addAndMakeVisible (starLookButton);
         rows.push_back ({ Row::Single, {}, &starLookButton });
     }
+    // dev: вид тел сценария из библиотеки Celestial — и в DAW (в Standalone симуляция не идёт)
+    sceneDevButton.onClick = [this]
+    {
+        if (sceneDevWindow == nullptr)
+            sceneDevWindow = std::make_unique<DevSceneWindow> (processor, [this] (int i) { processor.selectBody (i); });
+        sceneDevWindow->setVisible (true);
+        sceneDevWindow->toFront (true);
+    };
+    addAndMakeVisible (sceneDevButton);
+    rows.push_back ({ Row::Single, {}, &sceneDevButton });
 #endif
 
 
@@ -766,10 +778,9 @@ void MidiPanel::refreshCameraBox()
 {
     cameraBox.clear (juce::dontSendNotification);
     cameraBox.addItem ("Scene centre", 1);
-    cameraBox.addItem ("Heaviest body", 2);
-    cameraBox.addItem ("Selected body", 3);
-    const int follow = processor.getViewState().getProperty ("follow", -1);
-    cameraBox.setSelectedId (follow == -3 ? 3 : follow == -2 ? 1 : 2, juce::dontSendNotification);
+    cameraBox.addItem ("Selected body", 2);
+    const int follow = processor.getViewState().getProperty ("follow", -2);
+    cameraBox.setSelectedId (follow == -3 ? 2 : 1, juce::dontSendNotification);
 }
 
 void MidiPanel::rebuildBodies()
@@ -884,3 +895,11 @@ void MidiPanel::resized()
 {
     layoutRows();
 }
+
+#if THREEBODY_FILAMENT
+juce::Component* MidiPanel::openSceneDev()
+{
+    if (sceneDevButton.onClick) sceneDevButton.onClick();
+    return sceneDevWindow != nullptr ? sceneDevWindow->getContentComponent() : nullptr;
+}
+#endif

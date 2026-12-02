@@ -1,0 +1,230 @@
+// Гравюра: шар, заштрихованный параллельными линиями. Тон (темнота) задаётся толщиной линии,
+// как у резцовой гравюры: на свету линии тонкие или исчезают, в тени толстые; в глубокой тени
+// добавляются перекрёстные серии. Свет — свой (без PBR): N·L с мягким терминатором.
+//
+// Штрих привязан к шару в мировой ориентации (меш не вращается, вращение планеты — сдвиг
+// текстуры по u): линии не плывут при движении камеры и не крутятся вместе с планетой.
+// Толщина и шаг линий — в пикселях кадра; шаг держится за счёт октав (2× линий при зуме).
+// Рука гравёра: линии дрожат, меняют нажим, рвутся на свету; у каждой — свой сдвиг. «Кипение»:
+// номер рисунка (drawing) меняется ступенькой — шум берётся из другого места, рисунок как будто заново.
+// Под всем — та же бумага, что и фон (common.glsl, экранные координаты).
+material {
+    name : engrave,
+    shadingModel : unlit,
+    requires : [ uv0 ],
+    variables : [ objPos ],
+    parameters : [
+        { type : sampler2d, name : map },
+        { type : float,  name : spin },          // сдвиг текстуры по u (вращение планеты), 0…1
+        { type : float3, name : sunDir },        // к солнцу, мир
+        { type : float,  name : radiusPx },      // радиус шара на экране, пиксели
+        { type : float,  name : spacingPx },     // шаг штриха, пиксели
+        { type : float,  name : slice },         // 0 — параллели (равные углы), 1 — срезы плоскостями
+        { type : float3, name : axisA },         // оси серий штриха
+        { type : float3, name : axisB },
+        { type : float3, name : axisC },
+        { type : float3, name : axisMap },       // серия карты: тёмные места поверхности — по параллелям
+        { type : float,  name : darkest },       // максимум чернил в самой глубокой тени (0…1)
+        { type : float3, name : startABC },      // с какого тона начинается каждая серия
+        { type : float,  name : lineGain },      // как быстро толстеет линия с тоном
+        { type : float,  name : wrap },          // мягкость терминатора
+        { type : float,  name : ambient },       // подсветка ночной стороны
+        { type : float,  name : texAmount },     // сколько тона даёт карта поверхности
+        { type : float,  name : texContrast },
+        { type : float,  name : texMid },        // средняя яркость карты: от неё — светлее/темнее
+        { type : float,  name : toneGamma },     // >1 — света чище (меньше штриха на свету)
+        { type : float,  name : levels },        // уровни тона (квантование)
+        { type : float,  name : quantize },      // 0 — плавно, 1 — ступени
+        { type : float,  name : contourLevel },  // изолиния карты (береговая линия), от средней яркости
+        { type : float,  name : contourPx },     // её толщина, пиксели (0 — нет)
+        { type : float,  name : outlinePx },     // контур шара, пиксели
+        { type : float,  name : washTone },      // серая отмывка в тени под штрихом
+        { type : float3, name : tint },          // акварельный подтон тела (линейный)
+        { type : float,  name : tintAmount },
+        { type : float3, name : paper },         // цвет бумаги (линейный)
+        { type : float3, name : ink },           // цвет чернил (линейный)
+        { type : float,  name : inkOpacity },
+        // рука гравёра и кипение (drawing — номер рисунка, меняется ступенькой N раз в секунду)
+        { type : float,  name : drawing },
+        { type : float,  name : boil },          // 0 — все рисунки одинаковые, 1 — каждый заново
+        { type : float,  name : wobble },        // дрожание линии, доли шага
+        { type : float,  name : wobbleScale },   // волн на радиус
+        { type : float,  name : pressure },      // разброс толщины вдоль линии
+        { type : float,  name : breaks },        // разрывы линий на свету
+        { type : float,  name : lineJitter },    // свой сдвиг у каждой линии, доли шага
+        { type : float,  name : inkGrain },      // зерно бумаги в чернилах
+        { type : float,  name : ragged },        // у каждой линии свой порог: штрихи заходят в свет на разную длину
+        { type : float,  name : termWobble },    // терминатор и края серий извиваются
+        { type : float,  name : warp },          // неровный шаг: линии слегка сходятся и расходятся
+        { type : float,  name : lineWobble },    // своё дрожание у каждой линии (линии не строго параллельны)
+        { type : float,  name : dash },          // перекрёстные серии — короткие штрихи: доля промежутков
+        { type : float,  name : dashLenPx },     // длина штриха, пиксели
+        { type : float,  name : selfLit },       // 1 — звезда: светится сама, тон — потемнение к краю
+        { type : float,  name : limbPow },       // насколько резко темнеет к краю
+        { type : float,  name : starNoise },     // звезда: кипящая поверхность (клетки и волокна), сила
+        { type : float,  name : starNoiseScale },
+        { type : float,  name : starTime },      // время кипения звезды (уже × скорость): шум плывёт плавно
+        { type : float,  name : coastWobble },   // береговая линия дрожит, будто нарисована
+        { type : float,  name : contourBreaks }, // разрывы в береговой линии и контуре шара
+        // бумага (common.glsl)
+        { type : float,  name : pxScale },
+        { type : float,  name : grain },
+        { type : float,  name : grainPx },
+        { type : float,  name : grainSeed },
+        { type : float,  name : fibers },
+        { type : float,  name : stains },
+        { type : float,  name : stainScale }
+    ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        // меш — единичная сфера без вращения: позиция в объекте = нормаль в мире
+        material.objPos = vec4(getPosition().xyz, 0.0);
+    }
+}
+
+fragment {
+    #include "common.glsl"
+
+    float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+    // смещение шума для текущего рисунка: boil 0 — одно и то же место, 1 — совсем другое
+    vec3 drawOffset(float salt) {
+        float d = materialParams.drawing;
+        return vec3(h11(d + salt), h11(d * 1.37 + salt + 3.0), h11(d * 0.71 + salt + 9.0)) * 40.0 * materialParams.boil;
+    }
+
+    // Одна серия линий рукой гравёра. coord — координата поперёк линий (0…1 на шар), freq — линий на шар.
+    // Покрытие считается внутри, по номеру линии: у каждой линии свой порог начала (рваный край тени).
+    // tone — тон точки, start — с какого тона серия, gain — как быстро толстеет, maxCover — предел,
+    // dash — доля промежутков (короткие штрихи вместо сплошных линий), salt — своя случайность серии.
+    float lines(float coord, float freq, float tone, float start, float gain, float maxCover, float dash, vec3 p, float salt) {
+        vec3 dOff = drawOffset(salt);
+        float ws = materialParams.wobbleScale;
+        float boil = materialParams.boil;
+        float d0 = materialParams.drawing;
+        // дрожание (как рука) и неровный шаг (линии сходятся и расходятся), в долях шага
+        float x = coord * freq
+                + materialParams.wobble * (vn3(p * ws + dOff + salt * 17.0) - 0.5) * 2.0
+                + materialParams.warp * (vn3(p * 1.3 + vec3(salt * 31.0) + dOff * 0.3) - 0.5) * 4.0;
+        float fw = max(fwidth(x), 1e-5);           // ячеек на пиксель — до сдвигов по номеру линии (они рвут x)
+        float idx = floor(x);
+        // у каждой линии — свой сдвиг и своё дрожание
+        float hl = mix(h11(idx * 0.7311 + salt), h11(idx * 0.7311 + salt + d0 * 3.17), boil);
+        // в тени линии широкие — большой сдвиг упёр бы их в край ячейки (срез по прямой, зигзаг): там сдвигаем меньше
+        float room = clamp(1.0 - tone * gain * maxCover, 0.15, 1.0);
+        x += ((hl - 0.5) * materialParams.lineJitter
+           + materialParams.lineWobble * (vn3(p * ws * 3.0 + vec3(idx * 0.37, salt, 0.0) + dOff) - 0.5) * 2.0) * room;
+        idx = floor(x);
+        float d = abs(fract(x) - 0.5) / fw;        // пикселей от середины линии
+        // свой порог у каждой линии: штрихи заходят в свет на разную длину, концы сужаются
+        float hs = mix(h11(idx * 1.913 + salt * 7.0), h11(idx * 1.913 + salt * 7.0 + d0 * 5.3), boil);
+        float st = start + (hs - 0.5) * 2.0 * materialParams.ragged;
+        float cover = clamp((tone - st) / max(1.0 - start, 1e-3) * gain, 0.0, 1.0) * maxCover;
+        // нажим вдоль линии
+        float pr = vn3(p * ws * 4.0 + vec3(idx * 0.913, salt, 3.0) + dOff * 0.5) - 0.5;
+        float c = clamp(cover * (1.0 + materialParams.pressure * pr * 2.0), 0.0, 1.0);
+        // разрывы: на свету (мало чернил) линия местами обрывается
+        float th = materialParams.breaks * (1.0 - cover);
+        float br = vn3(p * ws * 6.0 + vec3(5.0, idx * 1.71, salt) + dOff);
+        c *= smoothstep(th - 0.08, th + 0.08, br);
+        // короткие штрихи: шум вдоль линии режет её на куски разной длины (у каждой линии — свой)
+        if (dash > 0.0) {
+            float dl = max(materialParams.radiusPx / max(materialParams.dashLenPx, 1.0), 0.5);
+            float dn = vn3(p * dl + vec3(idx * 1.37, salt * 5.0, 2.0) + dOff);
+            c *= smoothstep(dash - 0.07, dash + 0.07, dn);
+        }
+        float hw = c * 0.5 / fw;                   // полуширина линии, пиксели
+        float a = clamp(hw - d + 0.5, 0.0, 1.0);
+        // линия тоньше пикселя — бледнее, а не рвётся; при малом покрытии проявляется плавно (без волосков)
+        return a * clamp(hw * 2.0 + 0.25, 0.0, 1.0) * smoothstep(0.0, 0.12, c);
+    }
+
+    // Серия вдоль оси ax с двумя октавами частоты: шаг на экране держится около spacingPx.
+    // Без раннего выхода: fwidth внутри не должен попадать под ветвление.
+    float series(vec3 p, vec3 ax, float tone, float start, float gain, float maxCover, float dash, float salt) {
+        float s = clamp(dot(p, ax), -1.0, 1.0);
+        float coord = mix(asin(s) / 3.14159265 + 0.5, s * 0.5 + 0.5, materialParams.slice);
+        float L = log2(max(2.0 * materialParams.radiusPx / max(materialParams.spacingPx, 0.5), 1.0));
+        float n = floor(L), b = smoothstep(0.0, 1.0, L - n);
+        float f = exp2(n);
+        return mix(lines(coord, f, tone, start, gain, maxCover, dash, p, salt),
+                   lines(coord, 2.0 * f, tone, start, gain, maxCover, dash, p, salt + 0.5), b);
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec3 p = normalize(variable_objPos.xyz);
+        vec3 N = p;
+        vec3 V = normalize(getWorldCameraPosition() - getWorldPosition());
+        vec3 L = normalize(materialParams.sunDir);
+        vec3 dOff = drawOffset(91.0);
+
+        // ── тон формы (свет) и тон карты — порознь: форма штрихуется вдоль терминатора,
+        //    тёмные места карты — своей серией по параллелям, как карта на глобусе ──
+        float w = materialParams.wrap;
+        float ndl = dot(N, L) + (vn3(p * 2.5 + dOff) - 0.5) * 2.0 * materialParams.termWobble; // терминатор извивается
+        float lit = clamp((ndl + w) / (1.0 + w), 0.0, 1.0);
+        lit = max(lit, materialParams.ambient);
+        float limb = pow(max(dot(N, V), 0.0), materialParams.limbPow);
+        lit = mix(lit, mix(0.08, 1.0, limb), materialParams.selfLit);
+        // звезда кипит: клетки и волокна шума, каждый рисунок — заново (как бурлящая поверхность)
+        {
+            float sc = materialParams.starNoiseScale;
+            // шум плывёт медленно по времени (а не перебрасывается с каждым рисунком): разные слои — в разные стороны
+            float tt = materialParams.starTime;
+            float cells = vn3(p * sc + vec3(tt, 0.0, -tt * 0.6)) * 0.6 + vn3(p * sc * 2.3 + vec3(-tt * 1.3, tt * 0.8, 7.0)) * 0.4;
+            float fil = abs(vn3(p * sc * 0.7 + vec3(3.0, 1.0 + tt * 0.5, 5.0)) - 0.5) * 2.0; // светлые прожилки
+            float boilN = (cells - 0.5) * 1.6 - (0.35 - fil) * 0.6;
+            lit = clamp(lit + boilN * materialParams.starNoise * materialParams.selfLit * mix(0.5, 1.0, limb), 0.0, 1.0);
+        }
+        vec2 uv = getUV0() + vec2(materialParams.spin, 0.0);
+        float texL = luma(texture(materialParams_map, uv).rgb);
+        // карта — отклонение от своей средней яркости: среднее место не темнеет и не светлеет
+        float detail = (texL - materialParams.texMid) * materialParams.texContrast * materialParams.texAmount;
+        float mapDark = clamp((-detail - 0.06) / 0.94, 0.0, 1.0), mapLight = clamp(detail, 0.0, 1.0); // мёртвая зона: шум карты не штрихуем
+        float tone = pow(1.0 - lit, materialParams.toneGamma) * (1.0 - 0.7 * mapLight);
+        float q = floor(tone * materialParams.levels + 0.5) / max(materialParams.levels, 1.0);
+        tone = mix(tone, q, materialParams.quantize);
+
+        // ── штрих: три серии формы, каждая со своего тона, и серия карты ──
+        vec3 st = materialParams.startABC;
+        float g = materialParams.lineGain * materialParams.darkest;
+        float dsh = materialParams.dash;
+        float iA = series(p, normalize(materialParams.axisA), tone, st.x, g, 0.85, 0.0, 1.0);
+        float iB = series(p, normalize(materialParams.axisB), tone, st.y, g, 0.7, dsh, 2.0);
+        float iC = series(p, normalize(materialParams.axisC), tone, st.z, g, 0.6, dsh, 3.0);
+        // карта: «тон» — тёмность места, серия начинается сразу, у краёв материков — тоже рваные концы
+        float iM = series(p, normalize(materialParams.axisMap), clamp(mapDark * mix(0.35, 1.0, lit), 0.0, 1.0), 0.0, 1.0, 0.8, dsh * 0.5, 4.0);
+        float inkCover = 1.0 - (1.0 - iA) * (1.0 - iB) * (1.0 - iC) * (1.0 - iM);
+        tone = max(tone, mapDark * 0.5); // для отмывки
+
+        // ── береговая линия: как нарисованная — дрожит (карта берётся со сдвигом по шуму), меняет нажим,
+        //    местами рвётся; от рисунка к рисунку всё это немного другое ──
+        float wob = materialParams.wobble;
+        vec2 cuv = uv + (vec2(vn3(p * 18.0 + dOff), vn3(p * 18.0 + dOff + 7.7)) - 0.5) * 0.006 * materialParams.coastWobble;
+        float cL = luma(texture(materialParams_map, cuv).rgb);
+        float level = materialParams.texMid + materialParams.contourLevel + (vn3(p * 9.0 + dOff) - 0.5) * 0.04 * wob;
+        float e = abs(cL - level) / max(fwidth(cL), 1e-4);
+        float cw = materialParams.contourPx * (1.0 + materialParams.pressure * (vn3(p * 14.0 + dOff + 5.0) - 0.5) * 2.0);
+        cw *= smoothstep(materialParams.contourBreaks - 0.06, materialParams.contourBreaks + 0.06, vn3(p * 22.0 + dOff + 13.0));
+        inkCover = max(inkCover, clamp(cw - e + 0.5, 0.0, 1.0) * 0.85 * step(0.001, materialParams.contourPx));
+
+        // ── контур шара: dot(N,V) → 0 у края, толщина в пикселях; дрожит и меняет нажим ──
+        float nv = max(dot(N, V), 0.0);
+        float edge = nv / max(fwidth(nv), 1e-5) + (vn3(p * 6.0 + dOff + 11.0) - 0.5) * 3.0 * wob;
+        float ow = materialParams.outlinePx * (1.0 + materialParams.pressure * (vn3(p * 5.0 + dOff + 23.0) - 0.5) * 2.0);
+        ow *= smoothstep(materialParams.contourBreaks * 0.5 - 0.06, materialParams.contourBreaks * 0.5 + 0.06, vn3(p * 7.0 + dOff + 29.0));
+        inkCover = max(inkCover, clamp(ow - edge + 0.5, 0.0, 1.0));
+
+        // ── цвет: бумага (с зерном) × акварельный подтон × серая отмывка, сверху чернила ──
+        float grain;
+        vec3 paperC = paperAt(gl_FragCoord.xy, grain);
+        inkCover *= 1.0 - materialParams.inkGrain * clamp(grain + 0.5, 0.0, 1.0) * 0.6; // чернила неровно ложатся на зерно
+        vec3 wash = mix(vec3(1.0), materialParams.tint, materialParams.tintAmount * (1.0 - 0.5 * tone));
+        vec3 base = paperC * wash * (1.0 - materialParams.washTone * tone);
+        vec3 col = mix(base, materialParams.ink, inkCover * materialParams.inkOpacity);
+        material.baseColor = vec4(col, 1.0);
+    }
+}

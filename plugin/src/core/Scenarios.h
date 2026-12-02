@@ -46,7 +46,7 @@ enum class Scenario : int
     MusBreathing,
     MusEnsemble,
 
-    // ── 3Body MIDI: тело между звёздами (звёзды закреплены — тело вечно петляет между ними) ──
+    // ── 3Body MIDI: тело между звёздами (звёзды крутятся жёсткой фигурой, странник — на периодической орбите) ──
     BtwTwoStar8,
     BtwWeave,
     BtwSwing,
@@ -56,6 +56,24 @@ enum class Scenario : int
     BtwTwoBodies,
     BtwBinaryWanderer,
 
+    // ── 3Body MIDI: космические фигуры — вольные версии фигур 3 тел с крупными телами: планета и луны на
+    // настоящих (кеплеровских, лагранжевых, периодических) орбитах, тела не проходят друг сквозь друга ──
+    CosFigure8,
+    CosLagrange,
+    CosEuler,
+    CosButterfly1,
+    CosButterfly2,
+    CosButterfly3,
+    CosMoth1,
+    CosMoth2,
+    CosMoth3,
+    CosBumblebee,
+    CosDragonfly,
+    CosGoggles,
+    CosYinYang1,
+    CosYinYang2,
+    CosYarn,
+
     NumScenarios
 };
 
@@ -64,6 +82,7 @@ constexpr int kNumPadScenarios = (int) Scenario::Swarm + 1; // 3Body Pad вид�
 constexpr int kFirstFigure = (int) Scenario::FigFigure8;
 constexpr int kFirstMusic = (int) Scenario::MusComet;
 constexpr int kFirstBetween = (int) Scenario::BtwTwoStar8;
+constexpr int kFirstCosmic = (int) Scenario::CosFigure8;
 
 const char* scenarioLabel (Scenario s);
 

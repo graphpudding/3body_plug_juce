@@ -19,6 +19,7 @@
 // Все вызовы — из одного потока (message thread), движок живёт, пока жива сцена.
 
 #include <JuceHeader.h>
+#include <array>
 #include <memory>
 
 class Scene3D
@@ -56,14 +57,23 @@ public:
         float colour[3] { 1, 1, 1 };          // sRGB
         Kind kind = Kind::Planet;
         int look = Jupiter;                   // планета: какая текстура
+        // библиотека Celestial (ui3d/Celestial.h): номер ассета в Library::assets; −1 — прежний вид (look)
+        int asset = -1;
+        float spin = 1;                       // множитель скорости вращения
+        float dir[3] { 0, 0, 0 };             // куда летит (корабль — носом по ходу); 0 — не знаем
+        // корабль: пройденный путь (след), от новых точек к старым, мир без отражения
+        const std::array<float, 3>* trail = nullptr;
+        int trailCount = 0;
     };
 
+    // Кольцо ноты (как в эталонной сцене Celestial): оболочка — круг лицом к камере — и плоское кольцо того же радиуса.
     struct Ring
     {
         float centre[3] {};
         float radius = 1;
-        float colour[4] { 1, 1, 1, 1 };       // sRGB + непрозрачность
-        float widthPx = 1.5f;                 // толщина в пикселях кадра
+        float tint[3] { 1, 1, 1 };            // цвет (линейный)
+        float shellK = 1, ringK = 1;          // яркость оболочки и кольца
+        float seed = 0;                       // фаза бегущего блика
     };
 
     struct Frame
@@ -76,6 +86,8 @@ public:
         bool distantSun = true;               // своих звёзд нет — светит далёкое солнце
         float sunDir[3] { 0.5f, 0.1f, 0.85f }; // куда светит далёкое солнце (его диск — в обратной стороне)
         double time = 0;                      // секунды — вращение планет
+        int env = -1;                         // окружение библиотеки (Library::envs); −1 — прежнее небо (Млечный Путь)
+        float pxScale = 1;                    // пикселей кадра на логический пиксель (толщина колец)
     };
 
     // Облик звезды и пост-обработки: значения по умолчанию (подобраны в dev-панели) — для DAW; в Standalone их крутит dev-панель

@@ -1,0 +1,26 @@
+// Celestial library (soft_glow.mat): мягкая подсветка за кораблём.
+// Very soft additive halo on a camera-facing quad. Used as a faint back-plate behind a spacecraft so that its
+// silhouette separates from the dark sky. Keep the intensity low (0.05-0.2).
+material {
+    name : softglow,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    flipUV : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float3, name : tint },
+        { type : float, name : intensity }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 q = getUV0() * 2.0 - 1.0;
+        float r = length(q);
+        float a = exp(-r * r * 4.5) * 0.75 + exp(-r * 2.6) * 0.25;
+        a *= clamp((1.0 - r) * 4.0, 0.0, 1.0) * materialParams.intensity;
+        material.baseColor = vec4(materialParams.tint * a, a);
+    }
+}

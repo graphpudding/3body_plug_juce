@@ -85,7 +85,7 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
     {
         for (auto& e : config.edits) { e.mute = false; e.split = false; }
         auto view = getViewState();
-        if ((int) view.getProperty ("follow", -1) >= 0) view.setProperty ("follow", -1, nullptr); // снова за самым тяжёлым
+        if ((int) view.getProperty ("follow", -2) >= 0) view.setProperty ("follow", -2, nullptr); // снова в центр сцены
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
         // камера — чтобы вся система была в кадре
         auto sys = tb::buildScenario (s, false, 1, true);
