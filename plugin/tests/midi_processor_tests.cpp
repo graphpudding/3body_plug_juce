@@ -3,6 +3,9 @@
 
 #include <JuceHeader.h>
 #include "../src/midi/MidiProcessor.h"
+#if THREEBODY_SOUND
+ #include "../src/midi/SoundBank.h"
+#endif
 
 #include <map>
 #include <set>
@@ -233,7 +236,12 @@ static void testState()
     CHECK ((int) b->getAPVTS().getRawParameterValue (mid::root)->load() == 50, "state: root");
     CHECK (std::string (b->getParameters()[0]->getName (32).toRawUTF8()) == "Time speed"
            && std::string (b->getParameters()[1]->getName (32).toRawUTF8()) == "Root", "first two parameters: Time speed, Root (Ableton X-Y pad)");
-    CHECK (b->getParameters().size() == 5, "only panel parameters are exposed (%d)", b->getParameters().size());
+#if THREEBODY_SOUND
+    const int panelParams = 7; // + Sound, Sound volume; ручки инструментов тел в DAW не выставляются
+#else
+    const int panelParams = 5;
+#endif
+    CHECK (b->getParameters().size() == panelParams, "only panel parameters are exposed (%d)", b->getParameters().size());
     Listener l;
     run (*b, l, 0.5, 256);
     CHECK (l.badOff == 0, "restored: events ok");
@@ -328,6 +336,164 @@ static void testFieldNotes()
     std::printf ("field notes ok\n");
 }
 
+#if THREEBODY_SOUND
+// Встроенный звук: свой синт у каждой пары «извлекатель + поле»; две кометы одного Солнца — два синта,
+// комета в двух полях — два своих; Stop гасит; тип, пресет и ручки пар — в состоянии плагина.
+static void testSound()
+{
+    using SB = SoundBank;
+    auto p = makeProcessor (48000, 256);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    p->loadScenario (tb::Scenario::MusCanon, false); // Солнце + 3 кометы
+    auto& bank = p->soundBank();
+    juce::AudioBuffer<float> buf (2, 256);
+    juce::MidiBuffer midi;
+    int sounded[tb::kMaxBodies][SB::kFields] {};
+    int together = 0; // блоков, где у одного тела звучат два его синта (в двух полях)
+    auto render = [&] (ThreeBodyMidiProcessor& proc, double seconds, float& peak, double& energy, int& wrong)
+    {
+        peak = 0; energy = 0; wrong = 0;
+        auto& bk = proc.soundBank();
+        const auto& sys = proc.getBaseSystem();
+        for (int b = 0; b < (int) (seconds * 48000 / 256); ++b)
+        {
+            buf.clear(); midi.clear();
+            proc.processBlock (buf, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < 256; ++k)
+                {
+                    const float v = buf.getSample (c, k);
+                    CHECK (std::isfinite (v), "sound: NaN / inf");
+                    peak = std::max (peak, std::abs (v));
+                    energy += (double) v * v;
+                }
+            for (int i = 0; i < tb::kMaxBodies; ++i)
+            {
+                int fieldsSounding = 0;
+                for (int f = 0; f < SB::kFields; ++f)
+                {
+                    if (bk.activeVoices (i, f) == 0) continue;
+                    ++sounded[i][f];
+                    const bool fieldOk = f == SB::kSpaceField || (f < sys.count && sys[f].role == tb::Role::Carrier);
+                    if (i >= sys.count || sys[i].role != tb::Role::Extractor || ! fieldOk) ++wrong;
+                    if (f != SB::kSpaceField) ++fieldsSounding;
+                }
+                if (fieldsSounding >= 2) ++together;
+            }
+        }
+    };
+    float peak; double energy; int wrong;
+    render (*p, 1.0, peak, energy, wrong);
+    CHECK (peak == 0.0f, "sound off by default: silent (%.3g)", (double) peak);
+
+    setParam (*p, mid::sound, 1.0f);
+    render (*p, 6.0, peak, energy, wrong);
+    const double rms = std::sqrt (energy / (6.0 * 48000 * 2));
+    int comets = 0;
+    for (int i = 1; i <= 3; ++i) comets += sounded[i][0] > 0 ? 1 : 0;
+    std::printf ("  sound: Canon peak %.2f, rms %.1f dB, comets in their own synths: %d\n", (double) peak,
+                 20 * std::log10 (rms + 1e-12), comets);
+    CHECK (rms > 1e-3 && peak <= 1.0f, "sound on: audible and not clipping (peak %.2f)", (double) peak);
+    CHECK (wrong == 0, "sound: only extractor + field synths play (%d)", wrong);
+    CHECK (comets == 3, "sound: each comet plays its own synth in the Sun's field (%d)", comets);
+    CHECK (bank.typeOf (1, 0) == SB::VA && bank.presetOf (1, 0, SB::VA) != bank.presetOf (2, 0, SB::VA),
+           "sound: Space VA by default, neighbours get different presets");
+
+    // Stop: ноты гаснут, хвосты доигрывают и затихают
+    ph.playing = false;
+    render (*p, 10.0, peak, energy, wrong);
+    int held = 0;
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        for (int f = 0; f < SB::kFields; ++f) held += bank.activeVoices (i, f);
+    CHECK (held == 0, "sound: Stop releases every synth (%d voices)", held);
+    ph.playing = true;
+
+    // состояние: тип, пресет и ручка синта пары
+    bank.setType (1, 0, SB::Noise);
+    bank.applyPreset (1, 0, SB::Noise, 10);
+    bank.params (1, 0, SB::Noise).getParameter ("sn_macro")->setValueNotifyingHost (0.9f);
+    juce::MemoryBlock mb;
+    p->getStateInformation (mb);
+    auto q = makeProcessor (48000, 256);
+    q->setStateInformation (mb.getData(), (int) mb.getSize());
+    auto& qb = q->soundBank();
+    CHECK (qb.typeOf (1, 0) == SB::Noise && qb.presetOf (1, 0, SB::Noise) == 10
+           && std::abs (qb.params (1, 0, SB::Noise).getParameter ("sn_macro")->getValue() - 0.9f) < 1e-3,
+           "sound state: type %d, preset %d", qb.typeOf (1, 0), qb.presetOf (1, 0, SB::Noise));
+    CHECK (qb.typeOf (2, 0) == SB::VA && qb.presetOf (2, 0, SB::VA) == bank.presetOf (2, 0, SB::VA),
+           "sound state: other pairs untouched");
+    CHECK (q->getAPVTS().getRawParameterValue (mid::sound)->load() > 0.5f, "sound state: Sound on");
+
+    // сменили синт пары на ходу: новый сразу играет звучащую ноту
+    q->loadScenario (tb::Scenario::MusCanon, false);
+    q->setPlayHead (&ph);
+    render (*q, 2.0, peak, energy, wrong);
+    qb.setType (1, 0, SB::VA);
+    render (*q, 1.0, peak, energy, wrong);
+    CHECK (qb.activeVoices (1, 0) > 0 && peak > 1e-3f, "sound: switching a pair's synth keeps its notes playing");
+    q->setPlayHead (nullptr);
+    p->setPlayHead (nullptr);
+
+    // два поля: комета вокруг пары звёзд — в обоих полях сразу, играет два своих синта
+    {
+        auto r = makeProcessor (48000, 256);
+        r->setPlayHead (&ph);
+        setParam (*r, mid::sound, 1.0f);
+        r->loadScenario (tb::Scenario::MusChords, false);
+        together = 0;
+        render (*r, 4.0, peak, energy, wrong);
+        CHECK (together > 0 && wrong == 0, "sound: a body in two fields plays its two synths (%d blocks)", together);
+        r->setPlayHead (nullptr);
+    }
+
+    // Sound включили на паузе: ноты уже держатся — синты их слышат сразу
+    {
+        auto r = makeProcessor (48000, 256);
+        setParam (*r, mid::run, 0.0f);
+        r->loadScenario (tb::Scenario::MusCanon, false);
+        juce::AudioBuffer<float> b2 (2, 256);
+        juce::MidiBuffer m2;
+        for (int k = 0; k < 100; ++k) { b2.clear(); m2.clear(); r->processBlock (b2, m2); }
+        setParam (*r, mid::sound, 1.0f);
+        float pk = 0;
+        for (int k = 0; k < 200; ++k) { b2.clear(); m2.clear(); r->processBlock (b2, m2); pk = std::max (pk, b2.getMagnitude (0, 256)); }
+        int voices = 0;
+        for (int i = 0; i < tb::kMaxBodies; ++i)
+            for (int f = 0; f < SB::kFields; ++f) voices += r->soundBank().activeVoices (i, f);
+        CHECK (voices > 0 && pk > 1e-3f, "sound on while paused: held notes play (%d voices, peak %.3g)", voices, (double) pk);
+    }
+
+    // много звучащих пар: сумма не перегружает выход; нагрузка (блок 64) со звуком и без
+    for (auto sc : { tb::Scenario::MusEnsemble, tb::Scenario::Swarm, tb::Scenario::SolarSystem, tb::Scenario::BtwTriangle })
+    {
+        double ms[2] {};
+        float pk = 0;
+        for (int on = 0; on < 2; ++on)
+        {
+            auto r = makeProcessor (48000, 64);
+            r->loadScenario (sc, false);
+            setParam (*r, mid::sound, (float) on);
+            juce::AudioBuffer<float> b2 (2, 64);
+            juce::MidiBuffer m2;
+            const int blocks = 8 * 48000 / 64;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int k = 0; k < blocks; ++k)
+            {
+                b2.clear(); m2.clear();
+                r->processBlock (b2, m2);
+                if (on) pk = std::max ({ pk, b2.getMagnitude (0, 0, 64), b2.getMagnitude (1, 0, 64) });
+            }
+            ms[on] = (juce::Time::getMillisecondCounterHiRes() - t0) / 8.0; // мс на секунду звука
+        }
+        std::printf ("  sound %-20s peak %.2f, CPU %.1f ms/s off, %.1f ms/s on (%.1f%% of a core)\n",
+                     tb::scenarioLabel (sc), (double) pk, ms[0], ms[1], ms[1] / 10.0);
+        CHECK (pk <= 1.0f, "%s: sound output over 0 dBFS (%.2f)", tb::scenarioLabel (sc), (double) pk);
+    }
+    std::printf ("sound ok\n");
+}
+#endif
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -340,6 +506,9 @@ int main()
     testFieldSize();
     testOrbitState();
     testFieldNotes();
+#if THREEBODY_SOUND
+    testSound();
+#endif
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

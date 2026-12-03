@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <cstring>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct VirtualSynth
         for (int i = 0; i < l.count; ++i)
         {
             const auto& e = l.events[i];
+            if (! e.midi) continue; // события встроенного звука — не MIDI
             CHECK (e.channel >= 1 && e.channel <= 16, "channel %d out of range", e.channel);
             auto& c = ch[e.channel];
             switch (e.type)
@@ -435,17 +437,35 @@ static void testScenarioSoak()
             p.mode = (MidiOutMode) mode;
             VirtualSynth synth;
             MidiEventList ev;
-            int overflow = 0;
+            p.soundEvents = true; // встроенный звук: ноты на каждую пару тело + поле, MIDI от этого не меняется
+            int overflow = 0, badBody = 0, badSound = 0;
+            std::map<long, int> soundHeld; // (поле, тело, нота) → сколько нажато
             for (int t = 0; t < 20000; ++t)
             {
                 sim.step (SimConstants::dt);
                 ev.clear();
                 mv.update (sim.system(), p, 1.0 / 360.0, ev);
                 if (ev.count >= MidiEventList::kMax) ++overflow;
+                // встроенный звук: каждая нота и бенд знают своё тело (извлекатель) — идут в его инструмент
+                for (int k = 0; k < ev.count; ++k)
+                {
+                    const auto& e = ev.events[k];
+                    if (e.type == MidiEvent::Controller) continue;
+                    if (! e.midi)
+                    {
+                        const long key = ((long) (e.source + 1) * 64 + e.body) * 128 + e.data1;
+                        if (e.type == MidiEvent::NoteOn) { if (soundHeld[key]++ > 0) ++badSound; }
+                        if (e.type == MidiEvent::NoteOff) { if (--soundHeld[key] < 0) ++badSound; }
+                        if (e.source < 0 || (e.source < sim.system().count && sim.system()[e.source].role != Role::Carrier)) ++badSound;
+                    }
+                    if (e.body < 0 || e.body >= sim.system().count || sim.system()[e.body].role == Role::Carrier) ++badBody;
+                }
                 synth.play (ev);
             }
             CHECK (synth.dupOns == 0, "scenario %d mode %d: duplicate note on", sc, mode);
             CHECK (synth.badBends == 0 && overflow == 0, "scenario %d: bad bends / overflow", sc);
+            CHECK (badBody == 0, "scenario %d mode %d: %d events without their body", sc, mode, badBody);
+            CHECK (badSound == 0, "scenario %d mode %d: %d bad built-in sound events", sc, mode, badSound);
             ev.clear();
             mv.allNotesOff (ev);
             synth.play (ev);

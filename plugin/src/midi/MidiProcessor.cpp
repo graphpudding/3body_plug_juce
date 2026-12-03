@@ -1,5 +1,8 @@
 #include "MidiProcessor.h"
 #include "MidiEditor.h"
+#if THREEBODY_SOUND
+ #include "SoundBank.h"
+#endif
 
 namespace {
 constexpr int kChunk = 32;           // control-тик: шаги физики и обновление голосов
@@ -24,10 +27,28 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     pScale = param (apvts, mid::scale);
     pRoot = param (apvts, mid::root);
     pOutMode = param (apvts, mid::outMode);
+#if THREEBODY_SOUND
+    pSound = param (apvts, mid::sound);
+    pSoundVolume = param (apvts, mid::soundVolume);
+    sound = std::make_unique<SoundBank>();
+#endif
 
     rebuildBaseSystem();
+#if THREEBODY_SOUND
+    sound->ensurePairs (baseSystem);
+#endif
     pendingConfig = config;
     voices.reset();
+}
+
+ThreeBodyMidiProcessor::~ThreeBodyMidiProcessor() = default;
+
+double ThreeBodyMidiProcessor::getTailLengthSeconds() const
+{
+#if THREEBODY_SOUND
+    if (pSound->load() > 0.5f) return sound->tailSeconds();
+#endif
+    return 0;
 }
 
 bool ThreeBodyMidiProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -40,12 +61,19 @@ void ThreeBodyMidiProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampleRate = sr;
     loadMeasurer.reset (sr, samplesPerBlock);
+#if THREEBODY_SOUND
+    sound->prepare (sr, samplesPerBlock);
+    soundGain = juce::Decibels::decibelsToGain (pSoundVolume->load());
+#endif
 }
 
 // ── конфиг UI → аудио ────────────────────────────────────────────────────────
 
 void ThreeBodyMidiProcessor::publishConfig()
 {
+#if THREEBODY_SOUND
+    sound->ensurePairs (baseSystem); // синты пар «извлекатель + поле» этой сцены — до того, как их услышит аудио
+#endif
     std::uint32_t mask = 0;
     for (int i = 0; i < tb::kMaxBodies; ++i)
         if (config.edits[(size_t) i].mute) mask |= 1u << i;
@@ -295,6 +323,9 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         events.clear();
         voices.allNotesOff (events);
         flush (midi, sampleOffset);
+#if THREEBODY_SOUND
+        sound->resetAll(); // новая система: ноты отпускаются (хвосты доигрывают), физика тел — с нуля
+#endif
         buildSystem (c);
         built = true;
         applied = c;
@@ -432,6 +463,9 @@ tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
     p.ccSpeed = 0;
     p.octave = true; // любая конструкция — в одной октаве от Root
     p.muteMask = muteMask.load (std::memory_order_relaxed);
+#if THREEBODY_SOUND
+    p.soundEvents = soundOn; // ноты и подтяжки на каждую пару тело + поле — для синтов полей
+#endif
     return p;
 }
 
@@ -440,6 +474,13 @@ void ThreeBodyMidiProcessor::flush (juce::MidiBuffer& midi, int sampleOffset)
     for (int i = 0; i < events.count; ++i)
     {
         const auto& e = events.events[i];
+        if (! e.midi)
+        {
+#if THREEBODY_SOUND
+            if (soundOn) sound->event (e, kBendRange); // встроенный звук: нота — в синт пары «тело + поле»
+#endif
+            continue;
+        }
         const int ch = e.channel;
         switch (e.type)
         {
@@ -465,6 +506,9 @@ void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buf
         events.clear();
         voices.allNotesOff (events);
         flush (midi, 0);
+#if THREEBODY_SOUND
+        sound->allNotesOff();
+#endif
         bypassedOff = true;
     }
 }
@@ -477,6 +521,22 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     buffer.clear();
     midi.clear(); // входящие ноты не пропускаем — на выходе только тела
     bypassedOff = false;
+#if THREEBODY_SOUND
+    {
+        const bool want = pSound->load() > 0.5f;
+        if (soundOn && ! want) sound->allNotesOff(); // выключили — ноты отпускаются, хвосты доигрывают
+        if (! soundOn && want && built)
+        {
+            // включили на лету: звучащие ноты инструменты не слышали — перезапустить их (как Play после Stop),
+            // физику тел — с нуля (анализатор на выключенном звуке не шёл)
+            sound->resetAll();
+            events.clear();
+            voices.allNotesOff (events);
+            flush (midi, 0);
+        }
+        soundOn = want;
+    }
+#endif
 
     // свежий конфиг из UI
     const auto version = pendingVersion.load (std::memory_order_acquire);
@@ -505,6 +565,17 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
             hostPlaying = pos->getIsPlaying();
+#if THREEBODY_SOUND
+    // кадр физики — раз в блок, всем инструментам; на паузе голоса держат последнее состояние
+    if ((soundOn || soundGain > 1e-4f) // выключен и затих — синты не считаются вовсе
+        && sound->beginBlock (sim.system(), ! hostPlaying || pRun->load() < 0.5f, numSamples / sampleRate) && soundOn)
+    {
+        // у поля сменили синт: новый должен услышать звучащие ноты — перезапустить их
+        events.clear();
+        voices.allNotesOff (events);
+        flush (midi, 0);
+    }
+#endif
     if (! hostPlaying)
     {
         if (! hostStoppedOff)
@@ -512,8 +583,14 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             events.clear();
             voices.allNotesOff (events);
             flush (midi, 0);
+#if THREEBODY_SOUND
+            sound->allNotesOff();
+#endif
             hostStoppedOff = true;
         }
+#if THREEBODY_SOUND
+        soundRender (buffer, 0, numSamples); // хвосты доигрывают
+#endif
         publishSnapshot (numSamples);
         return;
     }
@@ -541,10 +618,38 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         events.clear();
         voices.update (sim.system(), vp, n / sampleRate, events);
         flush (midi, start);
+#if THREEBODY_SOUND
+        soundRender (buffer, start, n);
+#endif
     }
 
     publishSnapshot (numSamples);
 }
+
+#if THREEBODY_SOUND
+void ThreeBodyMidiProcessor::soundRender (juce::AudioBuffer<float>& buffer, int start, int n)
+{
+    // громкость — плавно (за ~10 мс), без щелчков от ручки
+    const float target = soundOn ? juce::Decibels::decibelsToGain (pSoundVolume->load(), -36.0f) : 0.0f;
+    soundGain += (target - soundGain) * juce::jmin (1.0f, (float) n / (float) (0.01 * sampleRate));
+    if (! soundOn && soundGain < 1e-4f) return; // выключен и затих — не считать
+    float* l = buffer.getWritePointer (0, start);
+    float* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : nullptr;
+    sound->renderAdd (l, r, n, soundGain);
+    // сумма инструментов — мягкий потолок: до 0.9 без изменений, выше — плавно к 1 (каждый инструмент
+    // ограничен сам, а вместе несколько громких тел перегрузили бы выход)
+    auto limit = [] (float* x, int m)
+    {
+        for (int k = 0; k < m; ++k)
+        {
+            const float a = std::abs (x[k]);
+            if (a > 0.9f) x[k] = std::copysign (0.9f + 0.1f * std::tanh ((a - 0.9f) / 0.1f), x[k]);
+        }
+    };
+    limit (l, n);
+    if (r != nullptr) limit (r, n);
+}
+#endif
 
 void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
 {
@@ -708,6 +813,10 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     state.removeChild (state.getChildWithName ("System"), nullptr);
     state.appendChild (sys, nullptr);
+#if THREEBODY_SOUND
+    state.removeChild (state.getChildWithName ("Sound"), nullptr);
+    state.appendChild (sound->saveState(), nullptr); // синты пар: тип, пресет и все ручки
+#endif
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -722,6 +831,11 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
     auto state = juce::ValueTree::fromXml (*xml);
     const auto sys = state.getChildWithName ("System");
     state.removeChild (sys, nullptr);
+#if THREEBODY_SOUND
+    const auto soundState = state.getChildWithName ("Sound");
+    state.removeChild (soundState, nullptr);
+    if (soundState.isValid()) sound->loadState (soundState);
+#endif
     apvts.replaceState (state);
 
     const auto rebuildId = config.rebuildId;

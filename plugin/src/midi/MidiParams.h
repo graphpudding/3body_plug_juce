@@ -10,6 +10,8 @@ inline constexpr const char* root        = "root";
 inline constexpr const char* scale       = "scale";
 inline constexpr const char* outMode     = "outMode";
 inline constexpr const char* run         = "run";
+inline constexpr const char* sound       = "sound";       // встроенный звук (сборка THREEBODY_SOUND)
+inline constexpr const char* soundVolume = "soundVolume";
 
 inline juce::String noteName (int m)
 {
@@ -43,6 +45,14 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
         StringArray { "Channels", "MPE (one synth)" }, 1));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
+#if THREEBODY_SOUND
+    // встроенный звук: у каждого тела свой инструмент (их ручки — в панели, не в DAW). По умолчанию выключен:
+    // плагин — как обычный 3Body MIDI. Громкость с запасом: инструменты складываются, с физикой пики выше
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { sound, 1 }, "Sound", false));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { soundVolume, 1 }, "Sound volume",
+        NormalisableRange<float> (-36.0f, 6.0f, 0.1f), -6.0f,
+        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+#endif
 
     return layout;
 }

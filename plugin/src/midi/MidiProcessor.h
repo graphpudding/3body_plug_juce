@@ -45,6 +45,10 @@ struct MidiSystemConfig
     BodyEdit space;                  // его лад / ноты / аккорд / размер колец
 };
 
+#if THREEBODY_SOUND
+class SoundBank;
+#endif
+
 class ThreeBodyMidiProcessor : public juce::AudioProcessor,
                                public juce::ChangeBroadcaster,
                                public SceneSource
@@ -65,7 +69,7 @@ public:
     static constexpr int kBendRange = 1; // ±1: подтяжка внутри кольца; плагин сам шлёт синту RPN 0
 
     ThreeBodyMidiProcessor();
-    ~ThreeBodyMidiProcessor() override = default;
+    ~ThreeBodyMidiProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -81,7 +85,7 @@ public:
     bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0; }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override                        { return 1; }
     int getCurrentProgram() override                     { return 0; }
@@ -146,6 +150,11 @@ public:
 
     tb::MidiOutMode outputMode() const { return (tb::MidiOutMode) juce::jlimit (0, 1, (int) pOutMode->load()); }
 
+#if THREEBODY_SOUND
+    // встроенный звук: инструмент каждого тела (параметры, пресет) — для панели
+    SoundBank& soundBank() { return *sound; }
+#endif
+
 private:
     void rebuildBaseSystem();
     void publishConfig();                    // config → аудиопоток
@@ -166,6 +175,14 @@ private:
     std::atomic<float>* pScale = nullptr;
     std::atomic<float>* pRoot = nullptr;
     std::atomic<float>* pOutMode = nullptr;
+#if THREEBODY_SOUND
+    std::atomic<float>* pSound = nullptr;
+    std::atomic<float>* pSoundVolume = nullptr;
+    std::unique_ptr<SoundBank> sound;
+    bool soundOn = false;        // аудиопоток: звук включён (в этом блоке)
+    float soundGain = 0;         // аудиопоток: сглаженная громкость
+    void soundRender (juce::AudioBuffer<float>& buffer, int start, int n);
+#endif
 
     // ── message thread ──
     MidiSystemConfig config;

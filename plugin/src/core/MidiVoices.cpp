@@ -317,23 +317,35 @@ void MidiVoices::ensureConfig (const MidiVoiceParams& p, MidiEventList& out)
         }
 }
 
-void MidiVoices::sendChannelBend (int channel, int value, MidiEventList& out)
+void MidiVoices::sendChannelBend (int channel, int value, MidiEventList& out, int body)
 {
+    if (body >= 0) channelBody[channel] = body;
     if (channelBend[channel] != value)
     {
-        out.push (MidiEvent::PitchBend, channel, value);
+        out.push (MidiEvent::PitchBend, channel, value, 0, channelBody[channel]);
         channelBend[channel] = value;
     }
 }
 
 // Бенд внутри кольца: непрерывная высота минус нажатая нота, не дальше ±bendRange.
-void MidiVoices::sendBend (const Voice& v, const MidiVoiceParams& p, MidiEventList& out)
+void MidiVoices::sendBend (Voice& v, const MidiVoiceParams& p, MidiEventList& out)
 {
+    // встроенный звук: у каждого голоса (тело + поле) своя подтяжка — при любом режиме MIDI
+    if (p.soundEvents && v.note >= 0)
+    {
+        const double r = std::max (1, p.bendRange);
+        const int value = bendValue (v.isVoid ? 0.0 : std::clamp (v.pitch - v.note, -r, r), p.bendRange);
+        if (value != v.soundBend)
+        {
+            out.pushSound (MidiEvent::PitchBend, value, 0, v.body, v.source);
+            v.soundBend = value;
+        }
+    }
     // Channels: ноты созвучия на одном канале — бенд ведёт ближний носитель; MPE — у каждой свой
     if (v.note < 0 || (! v.primary && p.mode != MidiOutMode::Mpe)) return;
     const double r = std::max (1, p.bendRange);
     const double semis = v.isVoid ? 0.0 : std::clamp (v.pitch - v.note, -r, r);
-    sendChannelBend (v.channel, bendValue (semis, p.bendRange), out);
+    sendChannelBend (v.channel, bendValue (semis, p.bendRange), out, v.body);
 }
 
 void MidiVoices::startNote (Voice& v, int note, const MidiVoiceParams& p, MidiEventList& out)
@@ -348,8 +360,13 @@ void MidiVoices::startNote (Voice& v, int note, const MidiVoiceParams& p, MidiEv
     sendBend (v, p, out); // бенд — до ноты, чтобы она сразу зазвучала на нужной высоте
     auto& refs = noteRefs[v.channel][v.note];
     if (refs == 0)
-        out.push (MidiEvent::NoteOn, v.channel, v.note, std::clamp (p.velocity, 1, 127));
+        out.push (MidiEvent::NoteOn, v.channel, v.note, std::clamp (p.velocity, 1, 127), v.body);
     if (refs < 255) ++refs;
+    if (p.soundEvents)
+    {
+        out.pushSound (MidiEvent::NoteOn, v.note, std::clamp (p.velocity, 1, 127), v.body, v.source);
+        v.soundOn = true;
+    }
 }
 
 void MidiVoices::stopNote (Voice& v, MidiEventList& out)
@@ -358,8 +375,10 @@ void MidiVoices::stopNote (Voice& v, MidiEventList& out)
     {
         auto& refs = noteRefs[v.channel][v.note];
         if (refs > 0 && --refs == 0)
-            out.push (MidiEvent::NoteOff, v.channel, v.note, 0);
+            out.push (MidiEvent::NoteOff, v.channel, v.note, 0, v.body);
+        if (v.soundOn) out.pushSound (MidiEvent::NoteOff, v.note, 0, v.body, v.source);
     }
+    v.soundOn = false;
     v.note = -1;
 }
 
@@ -480,12 +499,12 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         {
             if (p.ccProximity > 0 && (force || ccProx != v->lastCcProx))
             {
-                out.push (MidiEvent::Controller, v->channel, std::min (p.ccProximity, 119), ccProx);
+                out.push (MidiEvent::Controller, v->channel, std::min (p.ccProximity, 119), ccProx, v->body);
                 v->lastCcProx = ccProx;
             }
             if (p.ccSpeed > 0 && (force || ccSpeed != v->lastCcSpeed))
             {
-                out.push (MidiEvent::Controller, v->channel, std::min (p.ccSpeed, 119), ccSpeed);
+                out.push (MidiEvent::Controller, v->channel, std::min (p.ccSpeed, 119), ccSpeed, v->body);
                 v->lastCcSpeed = ccSpeed;
             }
         };
@@ -523,7 +542,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         if (v.used) busy[v.channel] = true;
     for (int ch = 1; ch <= 16; ++ch)
         if (! busy[ch] && channelBend[ch] != 0 && channelBend[ch] != 8192)
-            sendChannelBend (ch, 8192, out);
+            sendChannelBend (ch, 8192, out, -1);
 
     // что играет каждое тело: все его ноты, от ближнего носителя (наибольшая близость) к дальнему
     for (auto& i : infos) i = {};

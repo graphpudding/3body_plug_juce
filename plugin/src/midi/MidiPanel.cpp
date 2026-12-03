@@ -1,6 +1,9 @@
 #include "MidiPanel.h"
 #include "ui/Theme.h"
 #include "FieldWidgets.h"
+#if THREEBODY_SOUND
+ #include "SoundBank.h"
+#endif
 #if THREEBODY_FILAMENT
  #include "ui3d/DevStarWindow.h"
  #include "ui3d/DevSceneWindow.h"
@@ -169,6 +172,9 @@ public:
             muteButton.setTooltip ("Mute: the body keeps flying but sends no notes");
             muteButton.onClick = [this] { processor.setBodyMute (idx, muteButton.getToggleState()); };
             addAndMakeVisible (muteButton);
+#if THREEBODY_SOUND
+            addSynthRows(); // свой синт у каждой пары «этот извлекатель + поле»
+#endif
         }
 
         for (auto& r : rows)
@@ -380,6 +386,86 @@ public:
 
 private:
     struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; };
+
+#if THREEBODY_SOUND
+    // встроенный звук: синт пары «этот извлекатель + поле» — поле, тип, пресет, главные ручки, сколько физики
+    void addSynthRows()
+    {
+        auto& bank = processor.soundBank();
+        const auto& sys = processor.getBaseSystem();
+        // поля, в которых тело может звучать: носители сцены и Space
+        std::vector<int> fields;
+        for (int c = 0; c < sys.count; ++c)
+            if (sys[c].role == tb::Role::Carrier) fields.push_back (c);
+        fields.push_back (SoundBank::kSpaceField);
+        auto view = processor.getViewState();
+        const juce::Identifier fieldKey ("soundField" + juce::String (idx));
+        int field = view.getProperty (fieldKey, fields.front());
+        if (std::find (fields.begin(), fields.end(), field) == fields.end()) field = fields.front();
+        for (const int f : fields)
+            soundField.addItem (f == SoundBank::kSpaceField ? juce::String ("Space") : juce::String (sys[f].name), f + 1);
+        soundField.setSelectedId (field + 1, juce::dontSendNotification);
+        soundField.setTooltip ("Which field's synth of this body to edit: in every field (and in Space) this body plays "
+                               "its own synth");
+        soundField.onChange = [this, fieldKey]
+        {
+            processor.getViewState().setProperty (fieldKey, soundField.getSelectedId() - 1, nullptr);
+            restructureLater();
+        };
+        rows.push_back ({ "In", &soundField });
+
+        const int t = bank.typeOf (idx, field);
+        synthType.addItem ("Space VA", SoundBank::VA + 1);
+        synthType.addItem ("Space Noise", SoundBank::Noise + 1);
+        synthType.setSelectedId (t + 1, juce::dontSendNotification);
+        synthType.setTooltip ("Synth of this body in this field (each note follows this body's flight). "
+                              "Space VA: a classic synth. Space Noise: noises and textures");
+        synthType.onChange = [this, field]
+        {
+            processor.soundBank().setType (idx, field, synthType.getSelectedId() - 1);
+            restructureLater();
+        };
+        rows.push_back ({ "Synth", &synthType });
+
+        for (int i = 0; i < bank.numPresets (t); ++i) soundPreset.addItem (bank.presetName (t, i), i + 1);
+        soundPreset.setSelectedId (bank.presetOf (idx, field, t) + 1, juce::dontSendNotification);
+        soundPreset.setTooltip ("Preset of this synth. Plays when Sound is on");
+        soundPreset.onChange = [this, field, t] { processor.soundBank().applyPreset (idx, field, t, soundPreset.getSelectedId() - 1); };
+        rows.push_back ({ "Preset", &soundPreset });
+
+        auto& st = bank.params (idx, field, t);
+        const juce::String pre = t == SoundBank::VA ? SoundBank::kVAPrefix : SoundBank::kNoisePrefix;
+        int k = 0;
+        auto knob = [&] (const char* id, const char* label, const char* tip)
+        {
+            auto& sl = soundKnobs[(size_t) k++];
+            styleSlider (sl);
+            sl.setTooltip (tip);
+            soundAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (st, pre + id, sl));
+            rows.push_back ({ label, &sl });
+        };
+        if (t == SoundBank::Noise)
+            knob ("macro", "Gas", "Intensity: the main control of the preset (roar, density, brightness). Physics adds to it");
+        else
+            knob ("flt_cutoff", "Bright", "Filter cutoff. Physics (speed, sharp turns) opens it further");
+        knob ("gain", "Level", "Volume of this synth");
+        knob ("phys_speed", "Speed", t == SoundBank::VA ? "How much the body's speed brightens its notes"
+                                                         : "How much the body's speed adds to Intensity");
+        knob ("phys_accel", "Turns", t == SoundBank::VA ? "How much sharp turns (acceleration) brighten the notes"
+                                                         : "How much sharp turns (acceleration) add to Intensity");
+        knob ("phys_pan", "Pan", "How much the body's position (left / right of the scene centre) pans its notes");
+    }
+
+    void restructureLater()
+    {
+        juce::Component::SafePointer<BodyCard> self (this);
+        juce::MessageManager::callAsync ([self] { if (self != nullptr && self->onStructureChanged) self->onStructureChanged(); });
+    }
+
+    juce::ComboBox soundField, synthType, soundPreset;
+    std::array<juce::Slider, 5> soundKnobs;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> soundAttachments;
+#endif
 
     // ── ноты поля: лад, свой лад, тоника, октавы, сдвиг, направление, размер, кривая ──
     void addNotesRows (const tb::Body& base, const MidiSystemConfig::BodyEdit& cfg)
@@ -653,6 +739,14 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     makeCombo (mid::scale, "Scale");
     makeSlider (mid::root, "Root");
     makeCombo (mid::outMode, "Output");
+#if THREEBODY_SOUND
+    // встроенный звук: каждое тело играет своим инструментом (выбор — в карточке тела); MIDI-выход остаётся
+    header ("Sound");
+    makeToggle (mid::sound, "Sound: bodies play their synths").setTooltip (
+        "Built-in synths (Space VA / Space Noise): every body has its own synth in every field it plays in (pick them "
+        "in the body's card), each note follows the body's flight. MIDI out keeps working");
+    makeSlider (mid::soundVolume, "Volume");
+#endif
 
     header ("Selected body");
     advancedButton.setToggleState ((bool) processor.getViewState().getProperty ("advanced", false), juce::dontSendNotification);

@@ -51,6 +51,17 @@ if(NOT DEFINED JUCE_DIR)
 endif()
 add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 
+# 3Body MIDI 3D, встроенный звук: у каждого тела — свой Space Noise (репозиторий space_synts рядом,
+# docs/EMBEDDING.md там). Нет space_synts — собирается без звука. Путь: -DSPACE_SYNTS_DIR=...
+if(NOT DEFINED SPACE_SYNTS_DIR)
+  set(SPACE_SYNTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../space_synts)
+endif()
+if(THREEBODY_FILAMENT AND EXISTS ${SPACE_SYNTS_DIR}/embed/CMakeLists.txt)
+  add_subdirectory(${SPACE_SYNTS_DIR}/embed ${CMAKE_BINARY_DIR}/space_synts)
+  set(THREEBODY_SOUND ON)
+  message(STATUS "3Body MIDI 3D: built-in sound (Space Noise) from ${SPACE_SYNTS_DIR}")
+endif()
+
 # CLAP (3Body MIDI): clap-juce-extensions, путь: -DCLAP_JUCE_DIR=...
 if(NOT DEFINED CLAP_JUCE_DIR)
   set(CLAP_JUCE_DIR $ENV{HOME}/clap-juce-extensions)
@@ -203,6 +214,12 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
           juce::juce_recommended_config_flags
           juce::juce_recommended_warning_flags)
 
+  if(THREEBODY_SOUND)
+    target_sources(${TARGET} PRIVATE src/midi/SoundBank.cpp)
+    target_compile_definitions(${TARGET} PUBLIC THREEBODY_SOUND=1)
+    target_link_libraries(${TARGET} PRIVATE SpaceSynts::Noise SpaceSynts::VA)
+  endif()
+
   if(THREEBODY_FILAMENT)
     target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp src/ui3d/Celestial.cpp)
     target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
@@ -274,3 +291,9 @@ target_include_directories(midi_processor_tests PRIVATE src
 target_compile_definitions(midi_processor_tests PRIVATE
     $<TARGET_PROPERTY:ThreeBodyMidi,COMPILE_DEFINITIONS>)
 target_link_libraries(midi_processor_tests PRIVATE ThreeBodyMidi)
+if(THREEBODY_SOUND)
+  target_include_directories(midi_processor_tests PRIVATE
+      $<TARGET_PROPERTY:spacesynts_noise,INTERFACE_INCLUDE_DIRECTORIES>
+      $<TARGET_PROPERTY:spacesynts_va,INTERFACE_INCLUDE_DIRECTORIES>
+      $<TARGET_PROPERTY:spacesynts_dsp,INTERFACE_INCLUDE_DIRECTORIES>)
+endif()

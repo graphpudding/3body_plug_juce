@@ -37,6 +37,8 @@ struct MidiVoiceParams
     int ccSpeed = 1;            // 0 — не слать
     std::uint32_t muteMask = 0; // бит i — тело i молчит (Mute в карточке)
     bool octave = false;        // поле носителя (Body::octaveField) = одна октава от Root
+    bool soundEvents = false;   // ещё и события встроенного звука (MidiEventList::pushSound): нота и подтяжка
+                                // на каждую пару тело + поле, в MIDI не идут
 };
 
 struct MidiEvent
@@ -46,6 +48,9 @@ struct MidiEvent
     std::uint8_t channel = 1;   // 1…16
     int data1 = 0;              // нота / номер CC / бенд 0…16383
     int data2 = 0;              // velocity / значение CC
+    int body = -1;              // какое тело играет (метка голоса во встроенном звуке); −1 — ничьё
+    int source = -1;            // встроенный звук: чьё поле — носитель (индекс) или Space (kSpaceSource и др.)
+    bool midi = true;           // false — событие только для встроенного звука (в MIDI не идёт)
 };
 
 struct MidiEventList
@@ -55,10 +60,16 @@ struct MidiEventList
     int count = 0;
 
     void clear() { count = 0; }
-    void push (MidiEvent::Type t, int channel, int d1, int d2 = 0)
+    void push (MidiEvent::Type t, int channel, int d1, int d2 = 0, int body = -1)
     {
         if (count < kMax)
-            events[count++] = { t, (std::uint8_t) channel, d1, d2 };
+            events[count++] = { t, (std::uint8_t) channel, d1, d2, body, -1, true };
+    }
+    // встроенный звук: нота / подтяжка голоса (тело + поле), каждая пара — отдельно, без каналов
+    void pushSound (MidiEvent::Type t, int d1, int d2, int body, int source)
+    {
+        if (count < kMax)
+            events[count++] = { t, 0, d1, d2, body, source, false };
     }
 };
 
@@ -168,6 +179,8 @@ private:
         int lastCcProx = -1, lastCcSpeed = -1;
         bool isVoid = false, primary = false;
         int source = 0;
+        int soundBend = 8192;   // встроенный звук: последняя подтяжка голоса (свой бенд у каждой пары тело + поле)
+        bool soundOn = false;   // встроенный звук: нота голоса нажата во встроенном звуке
     };
 
     int collectTargets (const BodySystem& sys, const MidiVoiceParams& p, Target* out) const;
@@ -175,8 +188,8 @@ private:
     int allocateChannel (const MidiVoiceParams& p, const Target& t) const;
     void startNote (Voice& v, int note, const MidiVoiceParams& p, MidiEventList& out);
     void stopNote (Voice& v, MidiEventList& out);
-    void sendBend (const Voice& v, const MidiVoiceParams& p, MidiEventList& out);
-    void sendChannelBend (int channel, int value, MidiEventList& out);
+    void sendBend (Voice& v, const MidiVoiceParams& p, MidiEventList& out);
+    void sendChannelBend (int channel, int value, MidiEventList& out, int body);
     void ensureConfig (const MidiVoiceParams& p, MidiEventList& out);
     void sendRpn (int channel, int rpnLsb, int value, MidiEventList& out);
 
@@ -191,6 +204,7 @@ private:
     double speedPeak[kMaxBodies] {};
     int channelRange[17] {};          // какой диапазон бенда уже сообщили каналу (0 — не сообщали)
     int channelBend[17] {};           // последний отправленный бенд канала (0 — не слали)
+    int channelBody[17] {};           // чьё тело последним гнуло канал (метка события бенда в центр)
     std::uint8_t noteRefs[17][128] {};// сколько голосов держат ноту на канале — note off, когда отпустили все
     double channelReleasedAt[17] {};  // для MPE: брать канал, освободившийся раньше всех
     double clock = 0;
