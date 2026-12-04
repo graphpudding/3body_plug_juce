@@ -8,12 +8,13 @@ name: Build
 #   3Body MIDI CLAP  CLAP  pitch as note expression Tuning
 #
 #   Windows  -> Inno Setup .exe
-#   macOS    -> .pkg, signed and notarized when the THREEBODY_* secrets are set
 #   Linux    -> .tar.gz with install.sh
 #
-# Branch test_3d, "macOS 3D": 3Body MIDI 3D (VST3 + Standalone with the dev panel) — the scene on
-# Filament (Metal). Filament ships prebuilt macOS libraries for arm64 only, so this build is Apple
-# Silicon only.
+# macOS builds only "macOS 3D" (the plain 2D macOS build is dropped): 3Body MIDI 3D (VST3 +
+# Standalone with the dev panel) — the scene on Filament (Metal) and the built-in synths from
+# plugin/third_party/space_synts (THREEBODY_REQUIRE_SOUND: no synths, no build). .pkg, signed and
+# notarized when the THREEBODY_* secrets are set. Filament ships prebuilt macOS libraries for arm64
+# only, so this build is Apple Silicon only.
 on:
   push:
     branches: [master, main, test_3d]
@@ -41,12 +42,6 @@ jobs:
             os: windows-latest
             exe: .exe
             extra: ""
-          - name: macOS
-            os: macos-latest
-            exe: ""
-            # One binary for Apple Silicon and Intel Macs.
-            # Quoted: bash would read the semicolon as the end of the command.
-            extra: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
           - name: Linux
             # The oldest supported Ubuntu, so the binaries need no newer glibc
             # than most users (and Bitwig's Flatpak) have.
@@ -58,7 +53,7 @@ jobs:
             exe: ""
             three_d: true
             # arm64 only: Filament has no prebuilt x86_64 macOS libraries.
-            extra: '-DTHREEBODY_FILAMENT=ON "-DFILAMENT_DIR=$GITHUB_WORKSPACE/filament" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
+            extra: '-DTHREEBODY_FILAMENT=ON -DTHREEBODY_REQUIRE_SOUND=ON "-DFILAMENT_DIR=$GITHUB_WORKSPACE/filament" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
 
     steps:
       - name: Check out

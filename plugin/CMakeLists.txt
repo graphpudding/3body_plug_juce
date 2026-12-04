@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ThreeBodyPad VERSION 0.2.0)
+project(ThreeBodyPad VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,15 +51,20 @@ if(NOT DEFINED JUCE_DIR)
 endif()
 add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 
-# 3Body MIDI 3D, встроенный звук: у каждого тела — свой Space Noise (репозиторий space_synts рядом,
-# docs/EMBEDDING.md там). Нет space_synts — собирается без звука. Путь: -DSPACE_SYNTS_DIR=...
+# 3Body MIDI 3D, встроенный звук: свои синты Space VA / Space Noise у пар «извлекатель + поле».
+# Синты — копия из space_synts в third_party/space_synts (обновить: third_party/sync_space_synts.sh;
+# docs/EMBEDDING.md там). Собрать с живой папкой space_synts: -DSPACE_SYNTS_DIR=...
+# THREEBODY_REQUIRE_SOUND (CI) — без синтов не собирать молча, а падать.
+option(THREEBODY_REQUIRE_SOUND "3D: fail if the built-in synths (space_synts) are missing" OFF)
 if(NOT DEFINED SPACE_SYNTS_DIR)
-  set(SPACE_SYNTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../space_synts)
+  set(SPACE_SYNTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/space_synts)
 endif()
 if(THREEBODY_FILAMENT AND EXISTS ${SPACE_SYNTS_DIR}/embed/CMakeLists.txt)
   add_subdirectory(${SPACE_SYNTS_DIR}/embed ${CMAKE_BINARY_DIR}/space_synts)
   set(THREEBODY_SOUND ON)
-  message(STATUS "3Body MIDI 3D: built-in sound (Space Noise) from ${SPACE_SYNTS_DIR}")
+  message(STATUS "3Body MIDI 3D: built-in sound (Space VA, Space Noise) from ${SPACE_SYNTS_DIR}")
+elseif(THREEBODY_FILAMENT AND THREEBODY_REQUIRE_SOUND)
+  message(FATAL_ERROR "3Body MIDI 3D: no built-in synths at ${SPACE_SYNTS_DIR} (THREEBODY_REQUIRE_SOUND)")
 endif()
 
 # CLAP (3Body MIDI): clap-juce-extensions, путь: -DCLAP_JUCE_DIR=...
