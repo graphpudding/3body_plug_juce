@@ -1,20 +1,17 @@
 name: Build
 
-# Release builds of 3Body MIDI for Windows, macOS and Linux, each packed into an
-# installer. Only the MIDI plugin for now (3Body Pad and the Standalones are
-# development tools and are not built here):
+# Release builds of 3Body MIDI for Windows, macOS and Linux, each packed into an installer.
+# 3Body MIDI is the 3D plugin now (VST3 only, no CLAP; 3Body Pad, the Standalone with the dev panel
+# and the old 2D build are development tools, built locally): the scene on Filament and the built-in
+# synths from plugin/third_party/space_synts (THREEBODY_REQUIRE_SOUND: no synths, no build).
 #
-#   3Body MIDI       VST3  plain MIDI (notes + pitch bend)
-#   3Body MIDI CLAP  CLAP  pitch as note expression Tuning
-#
-#   Windows  -> Inno Setup .exe
-#   Linux    -> .tar.gz with install.sh
-#
-# macOS builds only "macOS 3D" (the plain 2D macOS build is dropped): 3Body MIDI 3D (VST3 +
-# Standalone with the dev panel) — the scene on Filament (Metal) and the built-in synths from
-# plugin/third_party/space_synts (THREEBODY_REQUIRE_SOUND: no synths, no build). .pkg, signed and
-# notarized when the THREEBODY_* secrets are set. Filament ships prebuilt macOS libraries for arm64
-# only, so this build is Apple Silicon only.
+#   Windows  -> Inno Setup .exe      MSVC, Filament lib/x86_64/mt, Vulkan
+#   macOS    -> .pkg                 Apple Clang, Metal; arm64 only (Filament has no prebuilt
+#                                    x86_64 macOS libraries); signed and notarized when the
+#                                    THREEBODY_* secrets are set
+#   Linux    -> .tar.gz + install.sh clang + libc++ (as Filament; libc++ linked statically), Vulkan;
+#                                    the oldest supported Ubuntu, so no newer glibc than most users
+#                                    (and Bitwig's Flatpak) have
 on:
   push:
     branches: [master, main, test_3d]
@@ -24,10 +21,10 @@ on:
 env:
   # The JUCE the project is developed against (9.0.0-2-g857aab9c4e), as Voronoi.
   JUCE_REF: 857aab9c4eb3084af639a380a693dcec7d728b73
-  # clap-juce-extensions the CLAP build is developed against.
-  CLAP_JUCE_REF: 3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
-  # Filament for the 3D test build (prebuilt release).
+  # Filament (prebuilt release) for the 3D scene.
   FILAMENT_VERSION: v1.81.0
+  # clang + libc++ for Linux (apt.llvm.org), the major version the project is built with locally.
+  LLVM_VERSION: 21
 
 jobs:
   build:
@@ -41,19 +38,18 @@ jobs:
           - name: Windows
             os: windows-latest
             exe: .exe
+            filament: windows
             extra: ""
-          - name: Linux
-            # The oldest supported Ubuntu, so the binaries need no newer glibc
-            # than most users (and Bitwig's Flatpak) have.
-            os: ubuntu-22.04
-            exe: ""
-            extra: ""
-          - name: macOS 3D
+          - name: macOS
             os: macos-latest
             exe: ""
-            three_d: true
-            # arm64 only: Filament has no prebuilt x86_64 macOS libraries.
-            extra: '-DTHREEBODY_FILAMENT=ON -DTHREEBODY_REQUIRE_SOUND=ON "-DFILAMENT_DIR=$GITHUB_WORKSPACE/filament" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
+            filament: mac
+            extra: '-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
+          - name: Linux
+            os: ubuntu-22.04
+            exe: ""
+            filament: linux
+            extra: ""
 
     steps:
       - name: Check out
@@ -66,31 +62,30 @@ jobs:
           ref: ${{ env.JUCE_REF }}
           path: JUCE
 
-      - name: Check out clap-juce-extensions
-        uses: actions/checkout@v4
-        with:
-          repository: free-audio/clap-juce-extensions
-          ref: ${{ env.CLAP_JUCE_REF }}
-          path: clap-juce-extensions
-          submodules: recursive
-
-      - name: Cache Filament (3D)
-        if: matrix.three_d
+      - name: Cache Filament
         id: filament-cache
         uses: actions/cache@v4
         with:
           path: filament
-          key: filament-${{ env.FILAMENT_VERSION }}-${{ runner.os }}
+          key: filament-${{ env.FILAMENT_VERSION }}-${{ matrix.filament }}-v2
 
-      - name: Download Filament (3D)
-        if: matrix.three_d && steps.filament-cache.outputs.cache-hit != 'true'
+      # The mac and linux archives hold a filament/ folder, the windows one holds its contents.
+      # Only what the build links stays (the windows archive is ~0.9 GB with four runtimes).
+      - name: Download Filament
+        if: steps.filament-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o filament.tgz "https://github.com/google/filament/releases/download/$FILAMENT_VERSION/filament-$FILAMENT_VERSION-mac.tgz"
-          tar xzf filament.tgz
+          curl -fsSL -o filament.tgz "https://github.com/google/filament/releases/download/$FILAMENT_VERSION/filament-$FILAMENT_VERSION-${{ matrix.filament }}.tgz"
+          mkdir fil-x
+          tar xzf filament.tgz -C fil-x
           rm filament.tgz
-          ls filament/lib filament/bin | head
+          if [ -d fil-x/filament ]; then mv fil-x/filament filament; else mv fil-x filament; fi
+          rm -rf fil-x filament/docs filament/web filament/art
+          if [ -d filament/lib/x86_64/mt ]; then
+            rm -rf filament/lib/x86_64/md filament/lib/x86_64/mdd filament/lib/x86_64/mtd   # CI builds Release only
+          fi
+          ls filament/bin filament/lib filament/lib/*
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -100,6 +95,10 @@ jobs:
             libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
             libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
             libxrandr-dev libxrender-dev libxi-dev libglu1-mesa-dev mesa-common-dev libegl-dev
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh "$LLVM_VERSION"
+          sudo apt-get install -y --no-install-recommends "libc++-$LLVM_VERSION-dev" "libc++abi-$LLVM_VERSION-dev"
+          { echo "CC=clang-$LLVM_VERSION"; echo "CXX=clang++-$LLVM_VERSION"; } >> "$GITHUB_ENV"
 
       - name: Read version
         shell: bash
@@ -110,20 +109,21 @@ jobs:
         run: >
           cmake -S plugin -B build
           -DJUCE_DIR="$GITHUB_WORKSPACE/JUCE"
-          -DCLAP_JUCE_DIR="$GITHUB_WORKSPACE/clap-juce-extensions"
           -DCMAKE_BUILD_TYPE=Release
           -DCOPY_AFTER_BUILD=OFF
+          -DTHREEBODY_FILAMENT=ON
+          -DTHREEBODY_REQUIRE_SOUND=ON
+          "-DFILAMENT_DIR=$GITHUB_WORKSPACE/filament"
           ${{ matrix.extra }}
 
       - name: Build
         shell: bash
         run: >
           cmake --build build --config Release --parallel 4
-          --target ${{ matrix.three_d && 'ThreeBodyMidi_VST3 ThreeBodyMidi_Standalone' || 'ThreeBodyMidi_VST3 ThreeBodyMidiClap_CLAP core_tests midi_tests midi_processor_tests' }}
+          --target ThreeBodyMidi_VST3 core_tests midi_tests midi_processor_tests
 
       # Multi-config generators (Visual Studio) put executables under Release/.
       - name: Test
-        if: ${{ ! matrix.three_d }}
         shell: bash
         run: |
           set -euo pipefail
@@ -138,53 +138,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ matrix.three_d }}" = "true" ]; then
-            vst3="build/ThreeBodyMidi_artefacts/Release/VST3/3Body MIDI 3D.vst3"
-            app="build/ThreeBodyMidi_artefacts/Release/Standalone/3Body MIDI 3D.app"
-            clap="-"
-            check=("$vst3" "$app")
-          else
-            vst3="build/ThreeBodyMidi_artefacts/Release/VST3/3Body MIDI.vst3"
-            clap="build/ThreeBodyMidiClap_artefacts/Release/CLAP/3Body MIDI CLAP.clap"
-            app=""
-            check=("$vst3" "$clap")
-          fi
-          for p in "${check[@]}"; do
-            if [ ! -e "$p" ]; then echo "::error::missing $p"; ls -R build/*_artefacts | head -50; exit 1; fi
-          done
-          { echo "VST3=$vst3"; echo "CLAP=$clap"; echo "APP=$app"; } >> "$GITHUB_ENV"
+          vst3="build/ThreeBodyMidi_artefacts/Release/VST3/3Body MIDI.vst3"
+          if [ ! -e "$vst3" ]; then echo "::error::missing $vst3"; ls -R build/*_artefacts | head -50; exit 1; fi
+          echo "VST3=$vst3" >> "$GITHUB_ENV"
 
       # --- Linux check -------------------------------------------------------
-      - name: Check glibc (Linux)
+      # libc++ must be inside the plugin: users have no libc++.so (and a DAW may have its own).
+      - name: Check glibc and libc++ (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          for so in "$VST3"/Contents/x86_64-linux/*.so "$CLAP"; do
-            echo "$(basename "$so"): $(objdump -T "$so" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)"
-          done
-
-      # --- macOS checks --------------------------------------------------------
-      # Both slices must be there, and the Intel one must work too: the tests
-      # run again under Rosetta where the runner has it.
-      - name: Check universal binaries (macOS)
-        if: runner.os == 'macOS' && ! matrix.three_d
-        shell: bash
-        run: |
           set -euo pipefail
-          for bin in "$VST3/Contents/MacOS/3Body MIDI" "$CLAP/Contents/MacOS/3Body MIDI CLAP"; do
-            archs=$(lipo -archs "$bin")
-            echo "$(basename "$bin"): $archs"
-            if [[ $archs != *arm64* || $archs != *x86_64* ]]; then
-              echo "::error::$(basename "$bin") is not universal ($archs)."
+          for so in "$VST3"/Contents/x86_64-linux/*.so; do
+            echo "$(basename "$so"): $(objdump -T "$so" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)"
+            if objdump -p "$so" | grep NEEDED | grep -q 'libc++'; then
+              objdump -p "$so" | grep NEEDED
+              echo "::error::$(basename "$so") needs libc++ at run time (it must be linked statically)."
               exit 1
             fi
           done
-
-          if arch -x86_64 /usr/bin/true 2> /dev/null; then
-            for t in core_tests midi_tests midi_processor_tests; do arch -x86_64 "./build/$t"; done
-          else
-            echo "::warning::No Rosetta on this runner; the x86_64 slice was not run."
-          fi
 
       # --- macOS signing and notarization -----------------------------------
       # Runs only when the secrets exist (forks and PRs from them have none);
@@ -253,12 +225,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for bundle in "$VST3" "$CLAP" "$APP"; do
-            if [ "$bundle" = "-" ] || [ -z "$bundle" ]; then continue; fi
-            codesign --force --timestamp --options runtime \
-                     --sign "$APP_IDENTITY" --keychain "$KEYCHAIN" "$bundle"
-            codesign --verify --strict --verbose=2 "$bundle"
-          done
+          codesign --force --timestamp --options runtime \
+                   --sign "$APP_IDENTITY" --keychain "$KEYCHAIN" "$VST3"
+          codesign --verify --strict --verbose=2 "$VST3"
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -270,21 +239,14 @@ jobs:
           fi
           "$iscc" //DAppVersion="$VERSION" \
                   //DVst3Dir="$(cygpath -w "$PWD/$VST3")" \
-                  //DClapFile="$(cygpath -w "$PWD/$CLAP")" \
                   //DOutputDir="$(cygpath -w "$PWD/dist")" \
                   installer/windows/3BodyMIDI.iss
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        env:
-          PKG_NAME: ${{ matrix.three_d && '3BodyMIDI3D' || '' }}
-          PKG_TITLE: ${{ matrix.three_d && '3Body MIDI 3D' || '' }}
-          PKG_ID: ${{ matrix.three_d && 'com.nexoramusic.threebody.installer3d' || '' }}
         run: |
           set -euo pipefail
-          bash installer/macos/build-pkg.sh "$VST3" "$CLAP" "$VERSION" dist
-          # 3D: Standalone с dev-панелью — отдельным архивом (подписан, но не нотаризован: «Открыть» в Finder)
-          if [ -n "$APP" ]; then ditto -c -k --keepParent "$APP" "dist/3BodyMIDI3D-$VERSION-macOS-Standalone.zip"; fi
+          bash installer/macos/build-pkg.sh "$VST3" "$VERSION" dist
 
       # Notarizing the .pkg covers the plugins inside it as well; the ticket
       # is stapled to the package so it installs offline too.
@@ -328,7 +290,7 @@ jobs:
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
-        run: bash installer/linux/package.sh "$VST3" "$CLAP" "$VERSION" dist
+        run: bash installer/linux/package.sh "$VST3" "$VERSION" dist
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

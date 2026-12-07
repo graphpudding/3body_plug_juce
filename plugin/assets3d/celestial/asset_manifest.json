@@ -1,0 +1,1788 @@
+{
+ "library": "celestial_asset_library",
+ "generated": "2026-11-30",
+ "master_glb": "exports/library/celestial_asset_library.glb",
+ "global": {
+  "_note_ship_material": "exports/materials/ship_surface.filamat",
+  "filament_version": "1.81.0",
+  "units": "body radius = 1.0; spacecraft longest side = 2.0",
+  "axes": "glTF: +Y up; billboards face +Z at rest; spacecraft_01 nose = +Z",
+  "exposure": {
+   "aperture": 16,
+   "shutter": "1/125",
+   "iso": 100
+  },
+  "tone_mapping": "ACES_LEGACY",
+  "bloom": {
+   "enabled": true,
+   "strength": 0.25,
+   "levels": 7,
+   "resolution": 512,
+   "threshold": true,
+   "blend_mode": "ADD",
+   "quality": "HIGH",
+   "highlight": 1000
+  },
+  "anti_aliasing": {
+   "fxaa": true,
+   "msaa_samples": 4
+  },
+  "lights": {
+   "star_point_light": {
+    "channel": 0,
+    "color": [
+     1.0,
+     0.86,
+     0.66
+    ],
+    "intensity_lm": 140000000.0,
+    "falloff": 200
+   },
+   "planet_wrap_light": {
+    "channel": 0,
+    "type": "directional",
+    "color": [
+     0.8,
+     0.72,
+     1.0
+    ],
+    "intensity_lux": 77000,
+    "note": "swung ~50 deg toward the camera to soften the terminator"
+   },
+   "ship_key_light": {
+    "channel": 1,
+    "type": "directional",
+    "color": [
+     1.0,
+     0.8,
+     0.55
+    ],
+    "intensity_lux": 150000,
+    "direction": "normalize(0.45*starToShip.x, -0.80, 0.45*starToShip.z)"
+   },
+   "ship_fill_light": {
+    "channel": 1,
+    "type": "directional",
+    "color": [
+     0.55,
+     0.68,
+     1.0
+    ],
+    "intensity_lux": 22000,
+    "direction": [
+     -0.25,
+     -0.25,
+     -0.93
+    ]
+   },
+   "ibl": {
+    "file": "exports/environments/lighting_space_studio_ibl.ktx",
+    "intensity": 4000,
+    "note": "lighting only, never shown as background"
+   }
+  },
+  "materials": {
+   "star_surface": "exports/materials/star_surface.filamat",
+   "sky_equirect": "exports/materials/sky_equirect.filamat",
+   "orbit_shell": "exports/materials/orbit_shell.filamat",
+   "orbit_ring": "exports/materials/orbit_ring.filamat",
+   "trail": "exports/materials/trail.filamat",
+   "engine_flame": "exports/materials/engine_flame.filamat",
+   "ship_surface": "exports/materials/ship_surface.filamat"
+  }
+ },
+ "planets": [
+  {
+   "id": "planet_01",
+   "display_name": "Violet Rocky",
+   "category": "planet",
+   "glb": "exports/planets/planet_01.glb",
+   "root_node": "PLANET_01_ROOT",
+   "body_node": "PLANET_01_BODY",
+   "billboard_nodes": [
+    "PLANET_01_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_01_BODY",
+    "M_PLANET_01_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 714704,
+   "textures": {
+    "basecolor": "textures/planets/planet_01_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_01_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#8A6CFF",
+   "orbit_color": "#8A6CFF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_02",
+   "display_name": "Deep Blue Oceanic",
+   "category": "planet",
+   "glb": "exports/planets/planet_02.glb",
+   "root_node": "PLANET_02_ROOT",
+   "body_node": "PLANET_02_BODY",
+   "billboard_nodes": [
+    "PLANET_02_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_02_BODY",
+    "M_PLANET_02_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 991224,
+   "textures": {
+    "basecolor": "textures/planets/planet_02_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_02_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#3FA0FF",
+   "orbit_color": "#3FA0FF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_03",
+   "display_name": "Emerald Atmospheric",
+   "category": "planet",
+   "glb": "exports/planets/planet_03.glb",
+   "root_node": "PLANET_03_ROOT",
+   "body_node": "PLANET_03_BODY",
+   "billboard_nodes": [
+    "PLANET_03_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_03_BODY",
+    "M_PLANET_03_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 794420,
+   "textures": {
+    "basecolor": "textures/planets/planet_03_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_03_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#3DFFB0",
+   "orbit_color": "#3DFFB0",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_04",
+   "display_name": "Copper Desert",
+   "category": "planet",
+   "glb": "exports/planets/planet_04.glb",
+   "root_node": "PLANET_04_ROOT",
+   "body_node": "PLANET_04_BODY",
+   "billboard_nodes": [
+    "PLANET_04_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_04_BODY",
+    "M_PLANET_04_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 746464,
+   "textures": {
+    "basecolor": "textures/planets/planet_04_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_04_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#FF9A5A",
+   "orbit_color": "#FF9A5A",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_05",
+   "display_name": "Frozen Pale-Blue",
+   "category": "planet",
+   "glb": "exports/planets/planet_05.glb",
+   "root_node": "PLANET_05_ROOT",
+   "body_node": "PLANET_05_BODY",
+   "billboard_nodes": [
+    "PLANET_05_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_05_BODY",
+    "M_PLANET_05_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 987904,
+   "textures": {
+    "basecolor": "textures/planets/planet_05_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_05_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#BFE6FF",
+   "orbit_color": "#BFE6FF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_06",
+   "display_name": "Volcanic Dark-Red",
+   "category": "planet",
+   "glb": "exports/planets/planet_06.glb",
+   "root_node": "PLANET_06_ROOT",
+   "body_node": "PLANET_06_BODY",
+   "billboard_nodes": [
+    "PLANET_06_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_06_BODY",
+    "M_PLANET_06_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 806904,
+   "textures": {
+    "basecolor": "textures/planets/planet_06_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_06_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#FF4A2A",
+   "orbit_color": "#FF4A2A",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_07",
+   "display_name": "Golden-Brown Gas Giant",
+   "category": "planet",
+   "glb": "exports/planets/planet_07.glb",
+   "root_node": "PLANET_07_ROOT",
+   "body_node": "PLANET_07_BODY",
+   "billboard_nodes": [
+    "PLANET_07_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_07_BODY",
+    "M_PLANET_07_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 785112,
+   "textures": {
+    "basecolor": "textures/planets/planet_07_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_07_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#FFC878",
+   "orbit_color": "#FFC878",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_08",
+   "display_name": "Purple-Magenta Gas Giant",
+   "category": "planet",
+   "glb": "exports/planets/planet_08.glb",
+   "root_node": "PLANET_08_ROOT",
+   "body_node": "PLANET_08_BODY",
+   "billboard_nodes": [
+    "PLANET_08_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_08_BODY",
+    "M_PLANET_08_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 609440,
+   "textures": {
+    "basecolor": "textures/planets/planet_08_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_08_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#E060FF",
+   "orbit_color": "#E060FF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_09",
+   "display_name": "Graphite Cratered",
+   "category": "planet",
+   "glb": "exports/planets/planet_09.glb",
+   "root_node": "PLANET_09_ROOT",
+   "body_node": "PLANET_09_BODY",
+   "billboard_nodes": [
+    "PLANET_09_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_09_BODY",
+    "M_PLANET_09_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 721988,
+   "textures": {
+    "basecolor": "textures/planets/planet_09_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_09_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#9AA4B8",
+   "orbit_color": "#9AA4B8",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_10",
+   "display_name": "Turquoise Atmospheric",
+   "category": "planet",
+   "glb": "exports/planets/planet_10.glb",
+   "root_node": "PLANET_10_ROOT",
+   "body_node": "PLANET_10_BODY",
+   "billboard_nodes": [
+    "PLANET_10_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_10_BODY",
+    "M_PLANET_10_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 871312,
+   "textures": {
+    "basecolor": "textures/planets/planet_10_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_10_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#40F0E0",
+   "orbit_color": "#40F0E0",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_11",
+   "display_name": "Pluto-like Ice Dwarf",
+   "category": "planet",
+   "glb": "exports/planets/planet_11.glb",
+   "root_node": "PLANET_11_ROOT",
+   "body_node": "PLANET_11_BODY",
+   "billboard_nodes": [
+    "PLANET_11_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_11_BODY",
+    "M_PLANET_11_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 701672,
+   "textures": {
+    "basecolor": "textures/planets/planet_11_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_11_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#E8C8B0",
+   "orbit_color": "#E8C8B0",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_12",
+   "display_name": "Io-like Sulfur Volcanic",
+   "category": "planet",
+   "glb": "exports/planets/planet_12.glb",
+   "root_node": "PLANET_12_ROOT",
+   "body_node": "PLANET_12_BODY",
+   "billboard_nodes": [
+    "PLANET_12_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_12_BODY",
+    "M_PLANET_12_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1033980,
+   "textures": {
+    "basecolor": "textures/planets/planet_12_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_12_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#FFE070",
+   "orbit_color": "#FFE070",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_13",
+   "display_name": "Mercury-like Mineral Cratered",
+   "category": "planet",
+   "glb": "exports/planets/planet_13.glb",
+   "root_node": "PLANET_13_ROOT",
+   "body_node": "PLANET_13_BODY",
+   "billboard_nodes": [
+    "PLANET_13_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_13_BODY",
+    "M_PLANET_13_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1147868,
+   "textures": {
+    "basecolor": "textures/planets/planet_13_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_13_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#9FC0FF",
+   "orbit_color": "#9FC0FF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  },
+  {
+   "id": "planet_14",
+   "display_name": "Europa-like Cracked Ice",
+   "category": "planet",
+   "glb": "exports/planets/planet_14.glb",
+   "root_node": "PLANET_14_ROOT",
+   "body_node": "PLANET_14_BODY",
+   "billboard_nodes": [
+    "PLANET_14_ATMOSPHERE_BILLBOARD"
+   ],
+   "material_names": [
+    "M_PLANET_14_BODY",
+    "M_PLANET_14_ATMOSPHERE"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1184320,
+   "textures": {
+    "basecolor": "textures/planets/planet_14_basecolor_1024.jpg",
+    "atmosphere": "textures/glow/planet_14_atmosphere.png"
+   },
+   "display_scale": 0.78,
+   "glow_color": "#D8E8FF",
+   "orbit_color": "#D8E8FF",
+   "billboard": {
+    "scale_relative_to_radius": 1.5,
+    "quad_side": 3.0,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.8,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "body_material": {
+    "roughness": 0.9,
+    "metallic": 0.0
+   },
+   "bloom": "global; atmosphere intensity 0.8 gives a thin rim, >1.5 starts to bloom"
+  }
+ ],
+ "stars": [
+  {
+   "id": "star_01",
+   "display_name": "Golden-Yellow",
+   "category": "star",
+   "glb": "exports/stars/star_01.glb",
+   "root_node": "STAR_01_ROOT",
+   "body_node": "STAR_01_BODY",
+   "billboard_nodes": [
+    "STAR_01_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_01_BODY",
+    "M_STAR_01_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1318288,
+   "textures": {
+    "emissive": "textures/stars/star_01_emissive_1024.jpg",
+    "corona": "textures/glow/star_01_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#FFC040",
+   "orbit_color": "#FFC040",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_01_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.3,
+      0.04,
+      0.0
+     ],
+     "rampCell": [
+      0.92,
+      0.28,
+      0.02
+     ],
+     "rampBright": [
+      1.0,
+      0.58,
+      0.08
+     ],
+     "rampHot": [
+      1.0,
+      0.86,
+      0.36
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_02",
+   "display_name": "Orange",
+   "category": "star",
+   "glb": "exports/stars/star_02.glb",
+   "root_node": "STAR_02_ROOT",
+   "body_node": "STAR_02_BODY",
+   "billboard_nodes": [
+    "STAR_02_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_02_BODY",
+    "M_STAR_02_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1120888,
+   "textures": {
+    "emissive": "textures/stars/star_02_emissive_1024.jpg",
+    "corona": "textures/glow/star_02_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#FF8A20",
+   "orbit_color": "#FF8A20",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_02_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.25,
+      0.03,
+      0.0
+     ],
+     "rampCell": [
+      0.85,
+      0.2,
+      0.01
+     ],
+     "rampBright": [
+      1.0,
+      0.42,
+      0.04
+     ],
+     "rampHot": [
+      1.0,
+      0.72,
+      0.25
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_03",
+   "display_name": "Red Dwarf",
+   "category": "star",
+   "glb": "exports/stars/star_03.glb",
+   "root_node": "STAR_03_ROOT",
+   "body_node": "STAR_03_BODY",
+   "billboard_nodes": [
+    "STAR_03_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_03_BODY",
+    "M_STAR_03_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 767816,
+   "textures": {
+    "emissive": "textures/stars/star_03_emissive_1024.jpg",
+    "corona": "textures/glow/star_03_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#FF4020",
+   "orbit_color": "#FF4020",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_03_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.12,
+      0.0,
+      0.0
+     ],
+     "rampCell": [
+      0.6,
+      0.05,
+      0.01
+     ],
+     "rampBright": [
+      0.95,
+      0.18,
+      0.03
+     ],
+     "rampHot": [
+      1.0,
+      0.5,
+      0.15
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_04",
+   "display_name": "Blue-White",
+   "category": "star",
+   "glb": "exports/stars/star_04.glb",
+   "root_node": "STAR_04_ROOT",
+   "body_node": "STAR_04_BODY",
+   "billboard_nodes": [
+    "STAR_04_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_04_BODY",
+    "M_STAR_04_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1363156,
+   "textures": {
+    "emissive": "textures/stars/star_04_emissive_1024.jpg",
+    "corona": "textures/glow/star_04_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#A8C8FF",
+   "orbit_color": "#A8C8FF",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_04_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.05,
+      0.12,
+      0.4
+     ],
+     "rampCell": [
+      0.25,
+      0.45,
+      0.95
+     ],
+     "rampBright": [
+      0.62,
+      0.8,
+      1.0
+     ],
+     "rampHot": [
+      0.95,
+      0.98,
+      1.0
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_05",
+   "display_name": "White",
+   "category": "star",
+   "glb": "exports/stars/star_05.glb",
+   "root_node": "STAR_05_ROOT",
+   "body_node": "STAR_05_BODY",
+   "billboard_nodes": [
+    "STAR_05_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_05_BODY",
+    "M_STAR_05_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 723360,
+   "textures": {
+    "emissive": "textures/stars/star_05_emissive_1024.jpg",
+    "corona": "textures/glow/star_05_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#FFF4E8",
+   "orbit_color": "#FFF4E8",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_05_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.35,
+      0.3,
+      0.22
+     ],
+     "rampCell": [
+      0.8,
+      0.76,
+      0.66
+     ],
+     "rampBright": [
+      0.98,
+      0.95,
+      0.88
+     ],
+     "rampHot": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_06",
+   "display_name": "Pale Cyan",
+   "category": "star",
+   "glb": "exports/stars/star_06.glb",
+   "root_node": "STAR_06_ROOT",
+   "body_node": "STAR_06_BODY",
+   "billboard_nodes": [
+    "STAR_06_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_06_BODY",
+    "M_STAR_06_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 956636,
+   "textures": {
+    "emissive": "textures/stars/star_06_emissive_1024.jpg",
+    "corona": "textures/glow/star_06_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#B0F4FF",
+   "orbit_color": "#B0F4FF",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_06_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.02,
+      0.2,
+      0.28
+     ],
+     "rampCell": [
+      0.15,
+      0.62,
+      0.75
+     ],
+     "rampBright": [
+      0.55,
+      0.92,
+      1.0
+     ],
+     "rampHot": [
+      0.92,
+      1.0,
+      1.0
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_07",
+   "display_name": "Deep Red Giant",
+   "category": "star",
+   "glb": "exports/stars/star_07.glb",
+   "root_node": "STAR_07_ROOT",
+   "body_node": "STAR_07_BODY",
+   "billboard_nodes": [
+    "STAR_07_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_07_BODY",
+    "M_STAR_07_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 686056,
+   "textures": {
+    "emissive": "textures/stars/star_07_emissive_1024.jpg",
+    "corona": "textures/glow/star_07_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#E02A10",
+   "orbit_color": "#E02A10",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_07_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.08,
+      0.0,
+      0.0
+     ],
+     "rampCell": [
+      0.45,
+      0.02,
+      0.0
+     ],
+     "rampBright": [
+      0.85,
+      0.12,
+      0.02
+     ],
+     "rampHot": [
+      1.0,
+      0.42,
+      0.1
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_08",
+   "display_name": "Bright Amber",
+   "category": "star",
+   "glb": "exports/stars/star_08.glb",
+   "root_node": "STAR_08_ROOT",
+   "body_node": "STAR_08_BODY",
+   "billboard_nodes": [
+    "STAR_08_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_08_BODY",
+    "M_STAR_08_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1215144,
+   "textures": {
+    "emissive": "textures/stars/star_08_emissive_1024.jpg",
+    "corona": "textures/glow/star_08_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#FFA810",
+   "orbit_color": "#FFA810",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_08_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.28,
+      0.08,
+      0.0
+     ],
+     "rampCell": [
+      0.9,
+      0.38,
+      0.02
+     ],
+     "rampBright": [
+      1.0,
+      0.66,
+      0.08
+     ],
+     "rampHot": [
+      1.0,
+      0.9,
+      0.45
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_09",
+   "display_name": "Hot Violet-White",
+   "category": "star",
+   "glb": "exports/stars/star_09.glb",
+   "root_node": "STAR_09_ROOT",
+   "body_node": "STAR_09_BODY",
+   "billboard_nodes": [
+    "STAR_09_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_09_BODY",
+    "M_STAR_09_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 1176172,
+   "textures": {
+    "emissive": "textures/stars/star_09_emissive_1024.jpg",
+    "corona": "textures/glow/star_09_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#D8C0FF",
+   "orbit_color": "#D8C0FF",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_09_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.15,
+      0.05,
+      0.4
+     ],
+     "rampCell": [
+      0.5,
+      0.32,
+      0.95
+     ],
+     "rampBright": [
+      0.8,
+      0.7,
+      1.0
+     ],
+     "rampHot": [
+      0.98,
+      0.95,
+      1.0
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  },
+  {
+   "id": "star_10",
+   "display_name": "White Dwarf",
+   "category": "star",
+   "glb": "exports/stars/star_10.glb",
+   "root_node": "STAR_10_ROOT",
+   "body_node": "STAR_10_BODY",
+   "billboard_nodes": [
+    "STAR_10_CORONA_BILLBOARD"
+   ],
+   "material_names": [
+    "M_STAR_10_BODY",
+    "M_STAR_10_CORONA"
+   ],
+   "triangles": 2210,
+   "file_bytes": 702456,
+   "textures": {
+    "emissive": "textures/stars/star_10_emissive_1024.jpg",
+    "corona": "textures/glow/star_10_corona.png"
+   },
+   "display_scale": 1.0,
+   "glow_color": "#E8F0FF",
+   "orbit_color": "#E8F0FF",
+   "light_color": "0.55 + 0.45 * glow_color (per channel)",
+   "billboard": {
+    "scale_relative_to_radius": 2.4,
+    "quad_side": 4.8,
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "intensity": 0.75,
+    "range": [
+     0,
+     3
+    ],
+    "opacity": 1.0,
+    "blending": "transparent (alpha) or add",
+    "depth_test": true,
+    "depth_write": false,
+    "unlit": true,
+    "double_sided": true,
+    "face_camera": true
+   },
+   "surface_material": {
+    "material": "star_surface",
+    "texture": "textures/stars/star_10_emissive_2048.png",
+    "texture_usage": "UPLOADABLE|SAMPLEABLE|BLIT_SRC|BLIT_DST|GEN_MIPMAPPABLE",
+    "sampler": "LINEAR_MIPMAP_LINEAR / LINEAR / REPEAT",
+    "intensity": 2.0,
+    "flow": 0.07,
+    "speed": 0.1,
+    "contrast": 1.3,
+    "limb": 0.5,
+    "ramp": {
+     "rampDark": [
+      0.25,
+      0.32,
+      0.45
+     ],
+     "rampCell": [
+      0.62,
+      0.72,
+      0.9
+     ],
+     "rampBright": [
+      0.88,
+      0.93,
+      1.0
+     ],
+     "rampHot": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   },
+   "fallback": "glTF emissive material in the GLB: emissiveFactor x4",
+   "bloom": "global; star intensity 2.0 and corona 0.75 are tuned for bloom strength 0.25"
+  }
+ ],
+ "spacecraft": [],
+ "environments": [
+  {
+   "id": "environment_01",
+   "display_name": "Deep Midnight-Blue",
+   "nebula_equirect": "exports/environments/environment_01_nebula_4096.jpg",
+   "material": "sky_equirect",
+   "dynamic_range": "LDR (8-bit source)",
+   "defaults": {
+    "brightness": 1.5,
+    "star_brightness": 3.0,
+    "star_density": 1.5,
+    "star_size": 0.07,
+    "virtual_fov_deg": 95,
+    "yaw_deg": 0,
+    "pitch_deg": 0
+   },
+   "lighting_ibl": "exports/environments/lighting_space_studio_ibl.ktx",
+   "ibl_intensity": 4000,
+   "exposure": "global"
+  },
+  {
+   "id": "environment_03",
+   "display_name": "Dark Cyan",
+   "nebula_equirect": "exports/environments/environment_03_nebula_4096.jpg",
+   "material": "sky_equirect",
+   "dynamic_range": "LDR (8-bit source)",
+   "defaults": {
+    "brightness": 1.5,
+    "star_brightness": 3.0,
+    "star_density": 1.5,
+    "star_size": 0.07,
+    "virtual_fov_deg": 95,
+    "yaw_deg": 0,
+    "pitch_deg": 0
+   },
+   "lighting_ibl": "exports/environments/lighting_space_studio_ibl.ktx",
+   "ibl_intensity": 4000,
+   "exposure": "global"
+  }
+ ],
+ "asteroids": [
+  {
+   "id": "asteroid_01",
+   "display_name": "Large Asteroid",
+   "glb": "exports/asteroids/asteroid_01.glb",
+   "root_node": "ASTEROID_01_ROOT",
+   "rock_nodes": [
+    "ASTEROID_01_BODY"
+   ],
+   "triangles": 1280,
+   "material_names": [
+    "M_ASTEROID_ROCK"
+   ],
+   "light_channel": 1,
+   "display_scale": 0.6,
+   "surface_material": {
+    "material": "rock_surface",
+    "baseColorMap": "textures/planets/asteroid_rock_512.jpg",
+    "rimColor": [
+     0.6,
+     0.8,
+     1.0
+    ],
+    "rimStrength": 0.45,
+    "rimPower": 2.4,
+    "selfIllum": 0.08,
+    "back_halo": {
+     "material": "soft_glow",
+     "intensity": 0.07
+    }
+   },
+   "animation": "runtime: single rocks tumble; group rocks circle the travel axis at their own radius/speed and tumble (see test page)"
+  },
+  {
+   "id": "asteroid_02",
+   "display_name": "Small Asteroid",
+   "glb": "exports/asteroids/asteroid_02.glb",
+   "root_node": "ASTEROID_02_ROOT",
+   "rock_nodes": [
+    "ASTEROID_02_BODY"
+   ],
+   "triangles": 320,
+   "material_names": [
+    "M_ASTEROID_ROCK"
+   ],
+   "light_channel": 1,
+   "display_scale": 0.32,
+   "surface_material": {
+    "material": "rock_surface",
+    "baseColorMap": "textures/planets/asteroid_rock_512.jpg",
+    "rimColor": [
+     0.6,
+     0.8,
+     1.0
+    ],
+    "rimStrength": 0.45,
+    "rimPower": 2.4,
+    "selfIllum": 0.08,
+    "back_halo": {
+     "material": "soft_glow",
+     "intensity": 0.07
+    }
+   },
+   "animation": "runtime: single rocks tumble; group rocks circle the travel axis at their own radius/speed and tumble (see test page)"
+  },
+  {
+   "id": "asteroid_03",
+   "display_name": "Asteroid Group (5 rocks)",
+   "glb": "exports/asteroids/asteroid_03.glb",
+   "root_node": "ASTEROID_03_ROOT",
+   "rock_nodes": [
+    "ASTEROID_03_ROCK_01",
+    "ASTEROID_03_ROCK_02",
+    "ASTEROID_03_ROCK_03",
+    "ASTEROID_03_ROCK_04",
+    "ASTEROID_03_ROCK_05"
+   ],
+   "triangles": 1600,
+   "material_names": [
+    "M_ASTEROID_ROCK"
+   ],
+   "light_channel": 1,
+   "display_scale": 1.0,
+   "surface_material": {
+    "material": "rock_surface",
+    "baseColorMap": "textures/planets/asteroid_rock_512.jpg",
+    "rimColor": [
+     0.6,
+     0.8,
+     1.0
+    ],
+    "rimStrength": 0.45,
+    "rimPower": 2.4,
+    "selfIllum": 0.08,
+    "back_halo": {
+     "material": "soft_glow",
+     "intensity": 0.07
+    }
+   },
+   "animation": "runtime: single rocks tumble; group rocks circle the travel axis at their own radius/speed and tumble (see test page)"
+  }
+ ],
+ "black_holes": [
+  {
+   "id": "black_hole_01",
+   "display_name": "Black Hole",
+   "glb": "exports/black_holes/black_hole_01.glb",
+   "root_node": "BLACK_HOLE_01_ROOT",
+   "quad_node": "BLACK_HOLE_01_DISK_BILLBOARD",
+   "material": "black_hole",
+   "quad_side": 10.0,
+   "offset_toward_camera": 5.0,
+   "billboard": "face camera every frame",
+   "params": {
+    "horizon": 0.14,
+    "intensity": 1.6,
+    "hotColor": [
+     1.0,
+     0.86,
+     0.6
+    ],
+    "coolColor": [
+     1.0,
+     0.36,
+     0.08
+    ],
+    "tilt": "camera elevation above the disc plane, radians, min 0.10",
+    "time": "seconds"
+   },
+   "sky_lensing": {
+    "material": "sky_equirect",
+    "bhCenter": "hole centre in screen coords -1..1",
+    "bhRadius": "shadow radius / half view height = 0.14 * quad_side / 2 / halfHeight",
+    "bhStrength": 3.0,
+    "bhTime": "seconds"
+   },
+   "cost_note": "fragment loop up to 90 steps per pixel of the quad; frame rate not measured"
+  }
+ ]
+}

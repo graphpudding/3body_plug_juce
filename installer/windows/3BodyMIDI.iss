@@ -1,12 +1,11 @@
 ; Windows installer for 3Body MIDI (Inno Setup 6).
 ;
 ; Built by CI:
-;   iscc /DAppVersion=0.2.0 /DVst3Dir=<...>\3Body MIDI.vst3 /DClapFile=<...>\3Body MIDI CLAP.clap
-;        /DOutputDir=<dir> installer\windows\3BodyMIDI.iss
+;   iscc /DAppVersion=0.3.0 /DVst3Dir=<...>\3Body MIDI.vst3 /DOutputDir=<dir> installer\windows\3BodyMIDI.iss
 ;
-; Installs both plugins into the system folders every DAW looks in:
+; Installs the plugin into the system folder every DAW looks in:
 ;   VST3  Common Files\VST3\3Body MIDI.vst3   (Ableton, Bitwig, Cubase, FL, Reaper…)
-;   CLAP  Common Files\CLAP\3Body MIDI CLAP.clap (Bitwig, Reaper, FL…)
+; There is no CLAP any more: the one older versions installed is removed ([InstallDelete]).
 ; The uninstaller and its record live in Program Files.
 
 #ifndef AppVersion
@@ -14,9 +13,6 @@
 #endif
 #ifndef Vst3Dir
   #define Vst3Dir "..\..\build\ThreeBodyMidi_artefacts\Release\VST3\3Body MIDI.vst3"
-#endif
-#ifndef ClapFile
-  #define ClapFile "..\..\build\ThreeBodyMidiClap_artefacts\Release\CLAP\3Body MIDI CLAP.clap"
 #endif
 #ifndef OutputDir
   #define OutputDir "Output"
@@ -57,4 +53,3 @@ Type: files; Name: "{commoncf64}\CLAP\3Body MIDI CLAP.clap"
 [Files]
 Source: "{#Vst3Dir}\*"; DestDir: "{commoncf64}\VST3\3Body MIDI.vst3"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#ClapFile}"; DestDir: "{commoncf64}\CLAP"; Flags: ignoreversion

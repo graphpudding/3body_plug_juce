@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Builds the macOS installer package for 3Body MIDI.
 #
-#   installer/macos/build-pkg.sh <3Body MIDI.vst3> <3Body MIDI CLAP.clap> <version> <output dir>
+#   installer/macos/build-pkg.sh <3Body MIDI.vst3> <version> <output dir>
 #
 # The package installs, for every user:
 #   VST3  /Library/Audio/Plug-Ins/VST3   (Ableton, Bitwig, Cubase, Reaper…)
-#   CLAP  /Library/Audio/Plug-Ins/CLAP   (Bitwig, Reaper…)
 #
-# CLAP may be "-" (the 3D test build ships VST3 only). PKG_NAME / PKG_TITLE / PKG_ID
-# rename the package (3Body MIDI 3D installs next to 3Body MIDI without clashing).
+# The plugin is arm64 only (3D scene: Filament has no prebuilt x86_64 macOS libraries);
+# PKG_ARCHS overrides that. PKG_NAME / PKG_TITLE / PKG_ID rename the package.
 #
 # With INSTALLER_IDENTITY set (and optionally KEYCHAIN) the package is signed
 # with that Developer ID Installer identity; CI then notarizes and staples it.
@@ -16,9 +15,9 @@
 set -euo pipefail
 
 vst3=$1
-clap=$2
-version=$3
-out_dir=$4
+version=$2
+out_dir=$3
+archs=${PKG_ARCHS:-arm64}
 
 identifier=${PKG_ID:-com.nexoramusic.threebody.installer}
 name=${PKG_NAME:-3BodyMIDI}
@@ -51,10 +50,6 @@ mkdir -p "$work/pkgs" "$out_dir"
 
 component vst3 "$vst3" /Library/Audio/Plug-Ins/VST3
 packages=(--package "$work/pkgs/vst3.pkg")
-if [[ $clap != "-" ]]; then
-    component clap "$clap" /Library/Audio/Plug-Ins/CLAP
-    packages+=(--package "$work/pkgs/clap.pkg")
-fi
 
 dist="$work/distribution.xml"
 productbuild --synthesize "${packages[@]}" "$dist"
@@ -63,17 +58,17 @@ productbuild --synthesize "${packages[@]}" "$dist"
 sed -i '' "s|<installer-gui-script minSpecVersion=\"1\">|<installer-gui-script minSpecVersion=\"1\"><title>$title $version</title>|" \
     "$dist"
 
-# The plugins are universal. Without saying so, Installer on Apple Silicon
+# Say which Macs the plugin is for. Without it, Installer on Apple Silicon
 # may take the package for Intel only and ask for Rosetta first.
 if grep -q 'hostArchitectures=' "$dist"; then
-    perl -0pi -e 's|hostArchitectures="[^"]*"|hostArchitectures="arm64,x86_64"|' "$dist"
+    perl -0pi -e "s|hostArchitectures=\"[^\"]*\"|hostArchitectures=\"$archs\"|" "$dist"
 elif grep -q '<options ' "$dist"; then
-    perl -0pi -e 's|<options |<options hostArchitectures="arm64,x86_64" |' "$dist"
+    perl -0pi -e "s|<options |<options hostArchitectures=\"$archs\" |" "$dist"
 else
-    perl -0pi -e 's|(<installer-gui-script[^>]*>)|$1\n    <options hostArchitectures="arm64,x86_64"/>|' "$dist"
+    perl -0pi -e "s|(<installer-gui-script[^>]*>)|\$1\n    <options hostArchitectures=\"$archs\"/>|" "$dist"
 fi
 
-if ! grep -q 'hostArchitectures="arm64,x86_64"' "$dist"; then
+if ! grep -q "hostArchitectures=\"$archs\"" "$dist"; then
     echo "error: could not set hostArchitectures in distribution.xml" >&2
     cat "$dist" >&2
     exit 1

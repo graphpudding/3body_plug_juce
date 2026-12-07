@@ -1,12 +1,15 @@
 #include "Celestial.h"
 #include "core/Scenarios.h"
+#include "Scene3DData.h"
+
+#include <cstdint>
 
 namespace celestial
 {
 namespace
 {
 // Вид по умолчанию (то, что «Copy values» в dev-панели Scene): вставить сюда целиком.
-const char* const kDefaults = R"json({})json";
+const char* const kDefaults = R"json({"tweaks":{"bloom":0.25,"ibl":5.5,"starLight":1.0,"term":0.419999986886978,"shipKey":220.0,"shipFill":22.0,"halo":0.119999997317791,"flame":2.400000095367432,"flameLen":0.699999988079071,"trail":3.200000047683716,"trailLen":1.0,"layers":1.0,"starK":1.0,"coronaK":1.0,"atmoK":0.0,"shipSize":2.5,"rimK":1.0,"selfIllum":0.100000001490116,"nav":9.0,"engine":1.600000023841858,"skyBrightness":1.5,"starBrightness":3.0,"starDensity":1.5,"starSize":0.070000000298023,"skyYaw":0.0,"skyPitch":0.0},"scenes":{"Figure-8 (3 equal)":{"env":"","bodies":[{"asset":"","size":2.654000043869019,"spin":1.0},{"asset":"","size":1.442999958992004,"spin":1.0},{"asset":"","size":1.189000010490417,"spin":1.0}]},"Butterfly I":{"env":"","bodies":[{"asset":"","size":3.29800009727478,"spin":1.0},{"asset":"","size":4.436999797821045,"spin":1.0},{"asset":"","size":25.0,"spin":1.0}]},"Moth I":{"env":"","bodies":[{"asset":"","size":2.292999982833862,"spin":1.0},{"asset":"","size":2.292999982833862,"spin":1.0},{"asset":"","size":4.025000095367432,"spin":1.0}]},"Moth III":{"env":"environment_03","bodies":[{"asset":"planet_11","size":1.644999980926514,"spin":1.0},{"asset":"planet_13","size":1.962000012397766,"spin":1.0},{"asset":"star_05","size":5.0,"spin":1.0}]}}})json";
 
 juce::File appDir()
 {
@@ -14,6 +17,56 @@ juce::File appDir()
 }
 
 juce::File visualsFile() { return appDir().getChildFile ("visuals.json"); }
+
+// Вшитый пакет библиотеки (assets3d/celestial, tools/make_celestial_pack.py): то, что нужно текущему облику.
+// BinaryData плоский; pack.txt — куда положить каждый файл. Раскладывается один раз в <app data>/3BodyMIDI3D/
+// celestial-<хеш пакета> (новый пакет — новая папка), дальше библиотека читается оттуда, как с диска.
+juce::File unpackEmbedded()
+{
+    const char* const kIndex = "pack.txt";
+    int indexSize = 0;
+    const char* index = nullptr;
+    std::uint64_t h = 1469598103934665603ull; // FNV-1a по всем файлам пакета
+    for (int i = 0; i < S3DData::namedResourceListSize; ++i)
+    {
+        int size = 0;
+        const auto* data = S3DData::getNamedResource (S3DData::namedResourceList[i], size);
+        if (juce::String (S3DData::originalFilenames[i]) == kIndex) { index = data; indexSize = size; }
+        for (int k = 0; k < size; ++k) h = (h ^ (unsigned char) data[k]) * 1099511628211ull;
+    }
+    if (index == nullptr) return {};
+
+    const auto dir = appDir().getChildFile ("celestial-" + juce::String::toHexString ((juce::int64) h));
+    const auto done = dir.getChildFile (".complete");
+    if (done.existsAsFile()) return dir;
+
+    auto dataOf = [] (const juce::String& name, int& size) -> const char*
+    {
+        for (int i = 0; i < S3DData::namedResourceListSize; ++i)
+            if (name == S3DData::originalFilenames[i]) return S3DData::getNamedResource (S3DData::namedResourceList[i], size);
+        return nullptr;
+    };
+    // во временную папку, потом переименовать: другой экземпляр плагина не увидит полупустую
+    const auto tmp = appDir().getNonexistentChildFile (dir.getFileName() + "-tmp", {}, false);
+    juce::StringArray rels;
+    rels.addLines (juce::String::fromUTF8 (index, indexSize));
+    for (auto rel : rels)
+    {
+        rel = rel.trim();
+        if (rel.isEmpty()) continue;
+        int size = 0;
+        const auto* data = dataOf (rel.fromLastOccurrenceOf ("/", false, false), size);
+        const auto f = tmp.getChildFile (rel);
+        if (data == nullptr || ! f.getParentDirectory().createDirectory() || ! f.replaceWithData (data, (size_t) size))
+        {
+            tmp.deleteRecursively();
+            return {};
+        }
+    }
+    tmp.getChildFile (".complete").create();
+    if (! tmp.moveFileTo (dir)) tmp.deleteRecursively(); // не вышло — значит, уже разложил другой экземпляр
+    return done.existsAsFile() ? dir : juce::File();
+}
 
 // сценарий в JSON — по имени (номера сдвинутся, если добавить сценарий), старые файлы — по номеру
 juce::String sceneName (int key)
@@ -76,6 +129,11 @@ Library& Library::get()
         else if (Visuals::get().assetRoot.isNotEmpty())
             l.rootDir = juce::File (Visuals::get().assetRoot);
         l.load();
+        if (! l.ok())   // своей папки нет (или пуста) — вшитый пакет
+        {
+            l.rootDir = unpackEmbedded();
+            l.load();
+        }
         return l;
     }();
     return lib;

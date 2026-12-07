@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs 3Body MIDI for the current user:
 #   VST3 -> ~/.vst3   (Bitwig, Reaper, Ardour)
-#   CLAP -> ~/.clap   (Bitwig, Reaper)
+# The CLAP of older versions (~/.clap/3Body MIDI CLAP.clap) is removed: there is no CLAP any more.
 #
 # ./install.sh            install
 # ./install.sh --remove   uninstall
@@ -17,12 +17,10 @@ if [[ ${1:-} == --remove ]]; then
     exit 0
 fi
 
-mkdir -p "$HOME/.vst3" "$HOME/.clap"
+mkdir -p "$HOME/.vst3"
 rm -rf "$vst3" "$clap"
 cp -R "$here/3Body MIDI.vst3" "$vst3"
-cp "$here/3Body MIDI CLAP.clap" "$clap"
 
 echo "Installed:"
 echo "  $vst3"
-echo "  $clap"
 echo "Restart your DAW and rescan plugins."

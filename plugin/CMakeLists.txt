@@ -5,23 +5,25 @@ project(ThreeBodyPad VERSION 0.3.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# ── ветка test_3d: 3D-сцена 3Body MIDI на Filament ─────────────────────────────
-# Отдельная сборка: готовый Filament под Linux собран clang + libc++ (C++20), поэтому и
-# весь плагин в этой сборке — clang + libc++. Обычная сборка (GCC) не меняется.
+# ── 3D-сцена 3Body MIDI на Filament (основная сборка, CI — на всех трёх платформах) ──────────
+# Готовый Filament: Linux — clang + libc++ (C++20), поэтому и весь плагин на Linux — clang + libc++
+# (libc++ — статически, наружу не торчит: у пользователя его нет, у DAW может быть свой); macOS —
+# Apple Clang; Windows — MSVC со статическим рантаймом (lib/x86_64/mt). Без THREEBODY_FILAMENT —
+# прежняя 2D-сборка (GCC можно), только для локальной отладки.
 #   CC=clang CXX=clang++ cmake -B build-3d -DTHREEBODY_FILAMENT=ON
 #   cmake --build build-3d --target ThreeBodyMidi_VST3 ThreeBodyMidi_Standalone
-option(THREEBODY_FILAMENT "3Body MIDI 3D: scene on Filament (clang + libc++)" OFF)
+option(THREEBODY_FILAMENT "3Body MIDI 3D: scene on Filament (clang + libc++ / MSVC)" OFF)
 if(THREEBODY_FILAMENT)
   if(NOT DEFINED FILAMENT_DIR)
     set(FILAMENT_DIR $ENV{HOME}/filament-dl/filament)
   endif()
-  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "THREEBODY_FILAMENT needs clang: CC=clang CXX=clang++ cmake ...")
   endif()
   set(CMAKE_CXX_STANDARD 20)
   if(UNIX AND NOT APPLE)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>)
-    add_link_options(-stdlib=libc++)
+    add_link_options(-stdlib=libc++ -static-libstdc++ -Wl,--exclude-libs,ALL)
   endif()
 endif()
 
@@ -229,22 +231,32 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
     target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp src/ui3d/Celestial.cpp)
     target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
     target_include_directories(${TARGET} PRIVATE ${FILAMENT_DIR}/include)
-    # готовые библиотеки Filament: macOS — только arm64 (Intel-сборок в релизе нет), Linux — x86_64
+    # готовые библиотеки Filament: macOS — только arm64 (Intel-сборок в релизе нет), Linux — x86_64,
+    # Windows — x86_64, статический рантайм MSVC (mt / mtd), как у плагина
     if(APPLE)
       set(_flib ${FILAMENT_DIR}/lib/arm64)
+    elseif(WIN32)
+      set(_flib ${FILAMENT_DIR}/lib/x86_64/$<IF:$<CONFIG:Debug>,mtd,mt>)
     else()
       set(_flib ${FILAMENT_DIR}/lib/x86_64)
     endif()
-    target_link_libraries(${TARGET} PRIVATE Scene3DData
-        # gltfio — корабли библиотеки Celestial (GLB); до filament и utils: статическая линковка по порядку
-        ${_flib}/libgltfio_core.a ${_flib}/libuberarchive.a ${_flib}/libktxreader.a ${_flib}/libbasis_transcoder.a
-        ${_flib}/libimage.a ${_flib}/libstb.a ${_flib}/libdracodec.a ${_flib}/libmeshoptimizer.a ${_flib}/libuberzlib.a
-        ${_flib}/libfilament-iblprefilter.a ${_flib}/libfilament.a ${_flib}/libbackend.a ${_flib}/libbluegl.a ${_flib}/libbluevk.a
-        ${_flib}/libfilabridge.a ${_flib}/libfilaflat.a ${_flib}/libutils.a ${_flib}/libgeometry.a
-        ${_flib}/libsmol-v.a ${_flib}/libibl.a ${_flib}/libabseil.a ${_flib}/libzstd.a)
+    # gltfio — корабли библиотеки Celestial (GLB); до filament и utils: статическая линковка по порядку
+    set(_fnames gltfio_core uberarchive ktxreader basis_transcoder image stb dracodec meshoptimizer uberzlib
+        filament-iblprefilter filament backend bluegl bluevk filabridge filaflat utils geometry smol-v ibl abseil zstd)
+    set(_flibs)
+    foreach(n ${_fnames})
+      if(WIN32)
+        list(APPEND _flibs ${_flib}/${n}.lib)
+      else()
+        list(APPEND _flibs ${_flib}/lib${n}.a)
+      endif()
+    endforeach()
+    target_link_libraries(${TARGET} PRIVATE Scene3DData ${_flibs})
     if(APPLE)
       target_link_libraries(${TARGET} PRIVATE "-framework Metal" "-framework CoreVideo" "-framework QuartzCore"
                                               "-framework IOSurface" "-framework Cocoa")
+    elseif(WIN32)
+      target_link_libraries(${TARGET} PRIVATE gdi32 user32 opengl32 shlwapi)
     else()
       target_link_libraries(${TARGET} PRIVATE ${_flib}/libwebgpu_dawn.a X11 dl pthread)
     endif()
@@ -264,7 +276,7 @@ if(THREEBODY_FILAMENT)
   foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
-        COMMAND ${FILAMENT_DIR}/bin/matc -p desktop ${S3D_MAT_API}
+        COMMAND ${FILAMENT_DIR}/bin/matc${CMAKE_EXECUTABLE_SUFFIX} -p desktop ${S3D_MAT_API}
                 -o ${S3D_MAT_OUT}/${m}.filamat ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui3d/materials/${m}.mat
         VERBATIM)
@@ -272,10 +284,15 @@ if(THREEBODY_FILAMENT)
   endforeach()
   # текстуры: Solar System Scope, CC BY 4.0 (assets3d/LICENSE.md)
   file(GLOB S3D_TEXTURES ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/*.jpg ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/*.png)
+  # пакет библиотеки Celestial для текущего облика (tools/make_celestial_pack.py; раскладывается в
+  # <app data>/3BodyMIDI3D/celestial-<версия> при первом открытии — см. Celestial.cpp)
+  file(GLOB S3D_CELESTIAL ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/celestial/*)
+  list(APPEND S3D_TEXTURES ${S3D_CELESTIAL})
   juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
   set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  # тот же плагин под другим именем и кодом — в DAW рядом с обычным 3Body MIDI
-  threebody_midi_target(ThreeBodyMidi "3Body MIDI 3D" Tb3D com.nexoramusic.threebody.midi3d VST3 Standalone)
+  # 3D — теперь основной 3Body MIDI: те же имя, код и bundle ID, что у прежнего (2D) — старые проекты в
+  # DAW открываются с ним. (Тестовая сборка «3Body MIDI 3D», Tb3D / …midi3d, больше не собирается.)
+  threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
 else()
   threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
 endif()
