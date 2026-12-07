@@ -10,8 +10,8 @@ name: Build
 #                                    x86_64 macOS libraries); signed and notarized when the
 #                                    THREEBODY_* secrets are set
 #   Linux    -> .tar.gz + install.sh clang + libc++ (as Filament; libc++ linked statically), Vulkan;
-#                                    the oldest supported Ubuntu, so no newer glibc than most users
-#                                    (and Bitwig's Flatpak) have
+#                                    Ubuntu 24.04: Filament's prebuilt matc and libraries need
+#                                    glibc 2.38, so the plugin needs glibc >= 2.38 as well
 on:
   push:
     branches: [master, main, test_3d]
@@ -46,7 +46,7 @@ jobs:
             filament: mac
             extra: '-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0'
           - name: Linux
-            os: ubuntu-22.04
+            os: ubuntu-24.04
             exe: ""
             filament: linux
             extra: ""
