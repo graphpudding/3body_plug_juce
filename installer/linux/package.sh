@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs the Linux plugin of 3Body MIDI into a tarball with an install script.
 #
-#   installer/linux/package.sh <3Body MIDI.vst3> <version> <output dir>
+#   installer/linux/package.sh <ThreeBody MIDI.vst3> <version> <output dir>
 set -euo pipefail
 
 vst3=$1

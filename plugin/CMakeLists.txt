@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ThreeBodyPad VERSION 0.3.0)
+project(ThreeBodyPad VERSION 0.3.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -290,11 +290,11 @@ if(THREEBODY_FILAMENT)
   list(APPEND S3D_TEXTURES ${S3D_CELESTIAL})
   juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
   set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  # 3D — теперь основной 3Body MIDI: те же имя, код и bundle ID, что у прежнего (2D) — старые проекты в
-  # DAW открываются с ним. (Тестовая сборка «3Body MIDI 3D», Tb3D / …midi3d, больше не собирается.)
-  threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
+  # 3D — теперь основной плагин, в DAW — «ThreeBody MIDI» (до 0.3.1 — «3Body MIDI»): код и bundle ID те же,
+  # что у прежнего (2D), — старые проекты в DAW открываются с ним. (Тестовая сборка «3Body MIDI 3D», Tb3D / …midi3d, больше не собирается.)
+  threebody_midi_target(ThreeBodyMidi "ThreeBody MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
 else()
-  threebody_midi_target(ThreeBodyMidi "3Body MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
+  threebody_midi_target(ThreeBodyMidi "ThreeBody MIDI" Tb3m com.nexoramusic.threebody.midi VST3 Standalone)
 endif()
 
 if(THREEBODY_CLAP)

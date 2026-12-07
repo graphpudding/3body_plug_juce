@@ -1,7 +1,7 @@
 name: Build
 
-# Release builds of 3Body MIDI for Windows, macOS and Linux, each packed into an installer.
-# 3Body MIDI is the 3D plugin now (VST3 only, no CLAP; 3Body Pad, the Standalone with the dev panel
+# Release builds of ThreeBody MIDI (before 0.3.1: "3Body MIDI") for Windows, macOS and Linux, each packed into an installer.
+# ThreeBody MIDI is the 3D plugin now (VST3 only, no CLAP; 3Body Pad, the Standalone with the dev panel
 # and the old 2D build are development tools, built locally): the scene on Filament and the built-in
 # synths from plugin/third_party/space_synts (THREEBODY_REQUIRE_SOUND: no synths, no build).
 #
@@ -138,7 +138,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          vst3="build/ThreeBodyMidi_artefacts/Release/VST3/3Body MIDI.vst3"
+          vst3="build/ThreeBodyMidi_artefacts/Release/VST3/ThreeBody MIDI.vst3"
           if [ ! -e "$vst3" ]; then echo "::error::missing $vst3"; ls -R build/*_artefacts | head -50; exit 1; fi
           echo "VST3=$vst3" >> "$GITHUB_ENV"
 

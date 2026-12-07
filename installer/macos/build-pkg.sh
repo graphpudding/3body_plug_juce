@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the macOS installer package for 3Body MIDI.
+# Builds the macOS installer package for ThreeBody MIDI.
 #
-#   installer/macos/build-pkg.sh <3Body MIDI.vst3> <version> <output dir>
+#   installer/macos/build-pkg.sh <ThreeBody MIDI.vst3> <version> <output dir>
 #
 # The package installs, for every user:
 #   VST3  /Library/Audio/Plug-Ins/VST3   (Ableton, Bitwig, Cubase, Reaper…)
@@ -21,7 +21,7 @@ archs=${PKG_ARCHS:-arm64}
 
 identifier=${PKG_ID:-com.nexoramusic.threebody.installer}
 name=${PKG_NAME:-3BodyMIDI}
-title=${PKG_TITLE:-3Body MIDI}
+title=${PKG_TITLE:-ThreeBody MIDI}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
