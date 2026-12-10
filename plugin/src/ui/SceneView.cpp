@@ -450,6 +450,7 @@ void SceneView::paint (juce::Graphics& g)
         else
         {
             if (showTrails) drawPaths (fg);
+            drawLensFlare (fg);
             drawSelection (fg);
         }
 #endif
@@ -925,6 +926,7 @@ bool SceneView::render3d()
             }
             b.spin = bv.spin;
             b.selfIllum = juce::jmax (0.0f, bv.glow + vis.tweaks.planetGlow);
+            b.atmo = juce::jlimit (0.0f, 3.0f, bv.atmo);
             const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
             b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f)
                       * juce::jmax (0.05f, vis.tweaks.bodyScale) * juce::jmax (0.05f, sv != nullptr ? sv->scale : 1.0f);
@@ -935,6 +937,7 @@ bool SceneView::render3d()
     for (int i = 0; i < n; ++i)
         if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
     for (int i = 0; i < tb::kMaxBodies; ++i) visRadius[i] = i < n ? bodies[i].radius : 0.0f;
+    for (int i = 0; i < tb::kMaxBodies; ++i) visStar[i] = i < n && bodies[i].kind == Scene3D::Kind::Star;
     f.bodies = bodies;
     f.bodyCount = n;
     f.distantSun = ! stars;
@@ -1461,6 +1464,90 @@ void SceneView::drawPaths (juce::Graphics& g)
     }
 }
 
+// Блики объектива от звезды (фейк, в плоскости экрана): цепочка мягких пятен и колец по оси, проходящей через
+// звезду и «оптический центр» кадра, плюс тонкая горизонтальная полоска. Тело перед звездой гасит блики.
+void SceneView::drawLensFlare (juce::Graphics& g)
+{
+    const float k = juce::jlimit (0.0f, 2.0f, celestial::Visuals::get().tweaks.lensFlare);
+    if (k <= 0.001f) return;
+    const float W = (float) frame.getWidth(), H = (float) frame.getHeight();
+    for (int i = 0; i < snap.count; ++i)
+    {
+        if (! visStar[i]) continue;
+        const auto p = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
+        if (! p.visible) continue;
+        const float R = juce::jmax (4.0f, visRadius[i] * p.scale);
+        // видимость звезды: тела ближе к камере закрывают её диск
+        float vis = 1.0f;
+        for (int j = 0; j < snap.count; ++j)
+        {
+            if (j == i || visRadius[j] <= 0) continue;
+            const auto q = project ({ snap.bodies[j].x, snap.bodies[j].y, snap.bodies[j].z });
+            if (! q.visible || q.depth >= p.depth) continue;
+            const float rq = visRadius[j] * q.scale;
+            const float dd = std::hypot (q.x - p.x, q.y - p.y);
+            vis *= juce::jlimit (0.0f, 1.0f, (dd - (rq - R)) / (2.0f * R)); // 0 — закрыта целиком, 1 — диски не касаются
+        }
+        // у края кадра звезда уходит из объектива — блики тают
+        const float inFrame = juce::jlimit (0.0f, 1.0f, juce::jmin (p.x, W - p.x, juce::jmin (p.y, H - p.y)) / (0.06f * W) + 0.5f);
+        const float a = k * vis * inFrame;
+        if (a <= 0.003f) continue;
+
+        // ось бликов: от звезды в левый нижний угол кадра — цепочка заполняет тёмное поле вокруг композиции
+        float ax = (W * 0.05f - p.x) / 4.0f, ay = (H * 0.93f - p.y) / 4.0f;
+
+        struct Ghost { float t, size; juce::uint32 rgb; float alpha; int kind; }; // kind: 0 — мягкое пятно, 1 — кольцо, 2 — шестиугольник
+        static const Ghost ghosts[] = {
+            { -1.10f, 0.026f, 0xff7a30u, 0.22f, 0 }, { -0.50f, 0.010f, 0xffc060u, 0.30f, 0 },
+            {  0.65f, 0.014f, 0x40b8ffu, 0.30f, 0 }, {  1.10f, 0.034f, 0xff8a3cu, 0.10f, 2 },
+            {  1.60f, 0.020f, 0x38e0c0u, 0.24f, 0 }, {  2.20f, 0.060f, 0x4a7cffu, 0.14f, 1 },
+            {  2.70f, 0.028f, 0xffa050u, 0.11f, 2 }, {  3.25f, 0.100f, 0x8a5cffu, 0.10f, 1 },
+            {  3.50f, 0.016f, 0xffe0a0u, 0.30f, 0 }, {  4.10f, 0.045f, 0x30a0ffu, 0.12f, 0 } };
+        for (const auto& gh : ghosts)
+        {
+            const float x = p.x + ax * gh.t, y = p.y + ay * gh.t, r = gh.size * W;
+            const auto col = juce::Colour (0xff000000u | gh.rgb);
+            const float ga = juce::jlimit (0.0f, 1.0f, gh.alpha * a);
+            if (gh.kind == 0)
+            {
+                juce::ColourGradient cg (col.withAlpha (ga), x, y, col.withAlpha (0.0f), x + r, y, true);
+                cg.addColour (0.45, col.withAlpha (ga * 0.45f));
+                g.setGradientFill (cg);
+                g.fillEllipse (x - r, y - r, 2 * r, 2 * r);
+            }
+            else if (gh.kind == 1)
+            {
+                // кольцо: слабая заливка и чуть более яркий край, размытый в обе стороны
+                juce::ColourGradient cg (col.withAlpha (ga * 0.25f), x, y, col.withAlpha (0.0f), x + r, y, true);
+                cg.addColour (0.80, col.withAlpha (ga * 0.35f));
+                cg.addColour (0.93, col.withAlpha (ga));
+                g.setGradientFill (cg);
+                g.fillEllipse (x - r, y - r, 2 * r, 2 * r);
+            }
+            else
+            {
+                juce::Path hex;
+                hex.addPolygon ({ x, y }, 6, r, 0.3f);
+                juce::ColourGradient cg (col.withAlpha (ga * 0.35f), x, y, col.withAlpha (ga), x + r, y, true);
+                g.setGradientFill (cg);
+                g.fillPath (hex);
+            }
+        }
+        // тонкая горизонтальная полоска через звезду (анаморфный блик): длинная, тает к концам
+        const float len = 0.24f * W;
+        for (int layer = 0; layer < 3; ++layer)
+        {
+            const float th = (layer == 0 ? 1.5f : layer == 1 ? 4.0f : 10.0f) * pxScale;
+            const float la = a * (layer == 0 ? 0.16f : layer == 1 ? 0.09f : 0.05f);
+            const auto col = juce::Colour (0xff9fc8ffu);
+            juce::ColourGradient sg (col.withAlpha (0.0f), p.x - len, p.y, col.withAlpha (0.0f), p.x + len, p.y, false);
+            sg.addColour (0.5, col.withAlpha (juce::jlimit (0.0f, 1.0f, la)));
+            g.setGradientFill (sg);
+            g.fillRect (juce::Rectangle<float> (p.x - len, p.y - th * 0.5f, 2 * len, th));
+        }
+    }
+}
+
 void SceneView::drawSelection (juce::Graphics& g)
 {
     const int i = selectedIndex();
@@ -1499,7 +1586,12 @@ void SceneView::drawLabels (juce::Graphics& g)
 
     // ноты колец каждого поля: подпись в середине кольца, у каждого носителя — свой луч,
     // чтобы подписи пересекающихся полей не ложились друг на друга
-    g.setFont (juce::FontOptions (10.5f));
+    // шрифт подписей нот: тонкий гротеск с разрядкой (нет в системе — шрифт по умолчанию)
+    auto noteFont = [] (float height, const char* style, float kerning)
+    {
+        return juce::Font (juce::FontOptions().withName ("Avenir Next").withStyle (style).withHeight (height).withKerningFactor (kerning));
+    };
+    g.setFont (noteFont (11.0f, "Regular", 0.10f));
     // подписи колец одного поля вдоль луча под углом ang; не в теле и не друг на друге
     auto ringLabels = [&] (V3 c, const tb::RingLayout& L, float ang, float bodyR, juce::Colour colour)
     {
@@ -1552,7 +1644,7 @@ void SceneView::drawLabels (juce::Graphics& g)
         ringLabels ({}, snap.spaceRings, 2.5f, 0.0f,
                     juce::Colour::fromFloatRGBA (0.85f, 0.85f, 0.95f, 0.55f));
 
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.setFont (noteFont (16.0f, "Medium", 0.16f));
 
     for (int i = 0; i < n; ++i)
     {
@@ -1561,32 +1653,25 @@ void SceneView::drawLabels (juce::Graphics& g)
         const auto p = project ({ b.x, b.y, b.z });
         if (! p.visible) continue;
 
+        // только имя ноты (в пересечении полей — все ноты тела через точку); молчит — подписи нет
         juce::String text;
-        if (! b.sounding) text = "-";
-        else
+        if (b.sounding)
         {
-            // в пересечении полей — все ноты тела (созвучие), ближний носитель первым; вне полей — Space
-            if (b.isVoid) text << "space ";
             const int count = juce::jmax (1, b.noteCount);
             for (int k = 0; k < count; ++k)
             {
                 const int note = juce::roundToInt (b.noteCount > 0 ? b.pitches[k] : b.pitch);
-                const int iv = note - snap.root;
-                if (k > 0) text << "  ";
-                text << names[((note % 12) + 12) % 12] << " " << (iv > 0 ? "+" : "") << iv;
-            }
-            // режим Channels: на каких каналах сейчас ноты тела
-            if (! snap.mpe && b.channelMask != 0)
-            {
-                text << "  " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << " Ch ";
-                bool first = true;
-                for (int ch = 1; ch <= 16; ++ch)
-                    if ((b.channelMask >> ch) & 1u) { text << (first ? "" : "+") << ch; first = false; }
+                if (k > 0) text << " " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << " ";
+                text << names[((note % 12) + 12) % 12];
             }
         }
 
-        const float r = juce::jmax (1.5f, bodyRadius (i) * p.scale);
-        const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 220.0f, 16.0f);
+        // над телом, по центру, с небольшим зазором (3D — по видимому размеру тела)
+        float r = juce::jmax (1.5f, bodyRadius (i) * p.scale);
+#if THREEBODY_FILAMENT
+        if (visRadius[i] > 0) r = juce::jmax (r, visRadius[i] * p.scale);
+#endif
+        const auto area = juce::Rectangle<float> (p.x - 80.0f, p.y - r - 30.0f, 160.0f, 20.0f);
         // нота сменилась — подпись «рождается» из вспышки: крупнее и ярче, за ~0.5 с садится на место
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
         if (text != labelText[i])
@@ -1609,19 +1694,19 @@ void SceneView::drawLabels (juce::Graphics& g)
         const auto tint = bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f).interpolatedWith (juce::Colour (0xffe2ecff), styleMono);
         const auto hot = juce::Colour (0xffff6a3a).interpolatedWith (juce::Colours::white, styleMono); // во время смены подпись теплеет (в моно — белеет)
         const auto shown = tint.interpolatedWith (hot, juce::jlimit (0.0f, 1.0f, noteHeat * pop));
-        if (pop > 0.002f)
+        if (pop > 0.002f && text.isNotEmpty())
         {
-            const float tw = 7.5f * (float) text.length() + 8.0f;
-            g.addTransform (juce::AffineTransform::scale (1.0f + notePop * pop, 1.0f + notePop * pop, area.getX(), area.getCentreY()));
-            const float gx = area.getX() + tw * 0.5f, gy = area.getCentreY(), gr = tw * (0.75f + 0.25f * pop);
+            const float tw = 11.0f * (float) text.length() + 14.0f;
+            g.addTransform (juce::AffineTransform::scale (1.0f + notePop * pop, 1.0f + notePop * pop, area.getCentreX(), area.getCentreY()));
+            const float gx = area.getCentreX(), gy = area.getCentreY(), gr = tw * (0.75f + 0.25f * pop);
             juce::ColourGradient glow (shown.withAlpha (noteGlow * pop), gx, gy, shown.withAlpha (0.0f), gx + gr, gy, true);
             g.setGradientFill (glow);
             g.fillEllipse (gx - gr, gy - gr * 0.5f, gr * 2.0f, gr);
         }
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.drawText (text, area.translated (1.0f, 1.0f), juce::Justification::centredLeft, false);
-        g.setColour (shown.withAlpha (b.sounding ? 1.0f : 0.45f));
-        g.drawText (text, area, juce::Justification::centredLeft, false);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.drawText (text, area.translated (0.0f, 1.0f), juce::Justification::centred, false);
+        g.setColour (shown);
+        g.drawText (text, area, juce::Justification::centred, false);
     }
 }
 

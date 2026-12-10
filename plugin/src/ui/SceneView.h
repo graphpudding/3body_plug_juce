@@ -146,6 +146,8 @@ private:
     bool render3d();
     void drawSelection (juce::Graphics&);
     void drawPaths (juce::Graphics&);           // траектории тел: пройденный путь — тонкая линия с точками
+    bool visStar[tb::kMaxBodies] {};            // тело в последнем 3D-кадре — звезда (от неё блики объектива)
+    void drawLensFlare (juce::Graphics&);
     float visRadius[tb::kMaxBodies] {};         // видимые радиусы тел в последнем 3D-кадре (траектория за телом не рисуется)
 
     // живой режим (ui3d/Celestial.h): настройки перечитываются на ходу; камера сцены — из файла;

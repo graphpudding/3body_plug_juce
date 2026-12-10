@@ -431,7 +431,7 @@ void Visuals::setList (int scene, SceneList to)
                      X (pathTone) X (pathChevron) X (pathHead) X (fog) X (fogStart) \
                      X (starContrast) X (starLift) X (pathDash) X (sunGlow) X (sunGlowSize) X (sunCore) \
                      X (atmoInner) X (atmoSoft) X (ringGlow) X (fogLum) X (wash) X (starInner) X (starLimb) X (ringBand) X (planetHalo) X (planetHaloSize) \
-                     X (starTex) X (starGain) X (starGamma) X (termSoft) X (night) X (starFlow) X (starWarm) \
+                     X (starTex) X (starGain) X (starGamma) X (termSoft) X (night) X (starFlow) X (starWarm) X (atmoBack) X (atmoEdge) X (lensFlare) \
                      X (noteTime) X (notePop) X (noteGlow) X (noteHeat)
 
 void Visuals::fromJson (const juce::var& v)
@@ -452,7 +452,7 @@ void Visuals::fromJson (const juce::var& v)
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
                                           num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
-                                          num (b, "glow", 0.0f) });
+                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
             s.scale = num (p.value, "scale", 1.0f);
             if (const auto c = p.value["cam"]; c.isObject())
@@ -505,6 +505,7 @@ juce::String Visuals::toJson() const
             if (b.field != 1.0f) bo->setProperty ("field", (double) b.field);
             if (b.orbitSize != 1.0f) bo->setProperty ("orbitSize", (double) b.orbitSize);
             if (b.orbitShape >= 0.0f) bo->setProperty ("orbitShape", (double) b.orbitShape);
+            if (b.atmo != 1.0f) bo->setProperty ("atmo", (double) b.atmo);
             if (b.glow != 0.0f) bo->setProperty ("glow", (double) b.glow);
             bodies.add (juce::var (bo));
         }

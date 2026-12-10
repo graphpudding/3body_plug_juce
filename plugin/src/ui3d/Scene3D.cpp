@@ -1161,7 +1161,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     bool shipLit = false; // свет корабля настроен (по первому кораблю)
 
     // атмосфера планеты внутри края диска: откуда свет (ближняя звезда или далёкое солнце) и цвет свечения
-    auto setPlanetAtmo = [&] (Impl::Slot& s, float3 pos, const celestial::Asset* A)
+    auto setPlanetAtmo = [&] (Impl::Slot& s, float3 pos, const celestial::Asset* A, float atmoK)
     {
         float3 toL = -normalize (mirror (f.sunDir));
         float bestL = 1e30f;
@@ -1171,7 +1171,12 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             if (dd < bestL && dd > 1e-4f) { bestL = dd; toL = (starPos[k] - pos) / dd; }
         }
         s.planet->setParameter ("lightDir", toL);
-        s.planet->setParameter ("atmoInner", tw.atmoInner);
+        // контровой свет: камера смотрит на планету навстречу свету
+        const float3 look = pos - eye;
+        const float cb = length (look) > 1e-4f ? dot (normalize (look), toL) : 0.0f;
+        const float bk = juce::jlimit (0.0f, 1.0f, (cb - 0.15f) / 0.75f);
+        s.planet->setParameter ("back", bk * bk * (3.0f - 2.0f * bk) * juce::jlimit (0.0f, 1.0f, tw.atmoBack));
+        s.planet->setParameter ("atmoInner", tw.atmoInner * atmoK);
         s.planet->setParameter ("termSoft", tw.termSoft);
         s.planet->setParameter ("night", tw.night);
         s.planet->setParameter ("atmoColor", A != nullptr ? float3 { A->glowColour[0], A->glowColour[1], A->glowColour[2] }
@@ -1407,7 +1412,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 s.planet->setParameter ("selfIllum", b.selfIllum);
                 s.planet->setParameter ("desat", juce::jlimit (0.0f, 1.0f, tw.mono));
                 s.planet->setParameter ("dim", juce::jmax (0.0f, tw.bodyDim));
-                setPlanetAtmo (s, pos, A);
+                setPlanetAtmo (s, pos, A, b.atmo);
                 s.planet->setParameter ("time", tAnim);
                 // мягкий терминатор (у друга — свет «wrap»): направление от звезды, повёрнутое на ~50° к камере
                 float3 sp { 1, 0, 0 };
@@ -1430,13 +1435,13 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 // у друга 0.42 × 1.4·10⁸ / 400 лк; в экранных единицах при его экспозиции — ≈ 2.83 × term
                 s.planet->setParameter ("wrapK", nStars > 0 ? 2.83f * tw.term : 0.0f);
             }
-            const bool hasGlow = A->glow != juce::File() && (isStar ? tw.coronaK : tw.atmoK) > 0.001f;
+            const bool hasGlow = A->glow != juce::File() && (isStar ? tw.coronaK : tw.atmoK * b.atmo) > 0.001f;
             if (hasGlow)
             {
                 const bool softHalo = ! isStar && tw.atmoSoft > 0.5f;
                 s.glowMi->setParameter ("tint", softHalo ? float3 { A->glowColour[0], A->glowColour[1], A->glowColour[2] } : float3 { 1, 1, 1 });
                 s.glowMi->setParameter ("soft", softHalo ? 1.0f : 0.0f);
-                s.glowMi->setParameter ("intensity", A->glowK * (isStar ? tw.coronaK : tw.atmoK));
+                s.glowMi->setParameter ("edge", isStar ? 0.0f : tw.atmoEdge);
                 // атмосфера планеты — только снаружи диска: текстура свечения не должна ложиться на саму планету
                 s.glowMi->setParameter ("hole", isStar ? 0.0f : 0.5f / std::max (1.0f, A->glowScale));
                 const mat4f face = faceCamera (pos);
@@ -1453,8 +1458,26 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                     }
                     const float2 inPlane { dot (toLight, face[0].xyz), dot (toLight, face[1].xyz) };
                     const float len = length (inPlane);
-                    if (len > 1e-3f) shade = float3 { inPlane.x / len, inPlane.y / len, tw.atmoShade * std::min (1.0f, len * 1.6f) };
+                    if (len > 1e-3f) shade = float3 { inPlane.x / len, inPlane.y / len, tw.atmoShade * std::min (1.0f, len * 6.0f) };
                 }
+                // контровой свет (свет за планетой): ореол горит по всему ободу и ярче; свет со стороны камеры — слабее
+                float glowBack = 0.0f, glowFront = 0.0f;
+                if (! isStar)
+                {
+                    float3 toL = -normalize (mirror (f.sunDir));
+                    float bestL = 1e30f;
+                    for (int k = 0; k < nStars; ++k)
+                    {
+                        const float dd = length (starPos[k] - pos);
+                        if (dd < bestL && dd > 1e-4f) { bestL = dd; toL = (starPos[k] - pos) / dd; }
+                    }
+                    const float3 look = pos - eye;
+                    const float cb = length (look) > 1e-4f ? dot (normalize (look), toL) : 0.0f;
+                    const float bk = juce::jlimit (0.0f, 1.0f, (cb - 0.15f) / 0.75f);
+                    glowBack = bk * bk * (3.0f - 2.0f * bk) * juce::jlimit (0.0f, 1.0f, tw.atmoBack);
+                    glowFront = juce::jlimit (0.0f, 1.0f, (-cb - 0.3f) / 0.6f) * juce::jlimit (0.0f, 1.0f, tw.atmoBack);
+                }
+                s.glowMi->setParameter ("intensity", A->glowK * (isStar ? tw.coronaK : tw.atmoK * b.atmo) * (1.0f + 0.35f * glowBack) * (1.0f - 0.5f * glowFront));
                 s.glowMi->setParameter ("shade", shade);
                 s.glowMi->setParameter ("desat", isStar ? 0.0f : juce::jlimit (0.0f, 1.0f, tw.mono));
                 tm.setTransform (tm.getInstance (s.glowQuad), mat4f::translation (pos) * face
@@ -1506,7 +1529,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             }
             d.show (s.corona, s.coronaIn, sunGlow);
             // светящийся край планеты (оболочка чуть больше тела, френель): ярче со стороны света — даёт объём
-            const bool rim = ! isStar && tw.atmoRim > 0.001f;
+            const bool rim = ! isStar && tw.atmoRim * b.atmo > 0.001f;
             if (rim)
             {
                 float3 travel = normalize (mirror (f.sunDir)); // куда летит свет
@@ -1523,7 +1546,14 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 s.atmoMi->setParameter ("color", RgbType::sRGB, rimCol);
                 s.atmoMi->setParameter ("lightDir", travel);
                 s.atmoMi->setParameter ("centre", pos);
-                s.atmoMi->setParameter ("strength", tw.atmoRim);
+                s.atmoMi->setParameter ("strength", tw.atmoRim * b.atmo);
+                {
+                    const float3 look = pos - eye;
+                    const float cb = length (look) > 1e-4f ? dot (normalize (look), -travel) : 0.0f;
+                    const float bk = juce::jlimit (0.0f, 1.0f, (cb - 0.15f) / 0.75f);
+                    s.atmoMi->setParameter ("back", bk * bk * (3.0f - 2.0f * bk) * juce::jlimit (0.0f, 1.0f, tw.atmoBack));
+                    s.atmoMi->setParameter ("edge", tw.atmoEdge);
+                }
             }
             d.show (s.atmo, s.atmoIn, rim);
             d.show (s.ring, s.ringIn, false);
@@ -1589,7 +1619,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             s.planet->setParameter ("selfIllum", b.selfIllum);
             s.planet->setParameter ("desat", juce::jlimit (0.0f, 1.0f, tw.mono));
             s.planet->setParameter ("dim", juce::jmax (0.0f, tw.bodyDim));
-            setPlanetAtmo (s, pos, A);
+            setPlanetAtmo (s, pos, A, b.atmo);
             s.planet->setParameter ("time", tAnim);
             const int ringType = lookAsset (b.look).ring;
             if (ringType == 1) // Сатурн: широкие, слегка наклонены

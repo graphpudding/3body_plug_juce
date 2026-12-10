@@ -1,0 +1,193 @@
+{
+  "tweaks": {
+    "bloom": 0.25,
+    "ibl": 0.28,
+    "starLight": 0.55,
+    "term": 0,
+    "shipKey": 220.0,
+    "shipFill": 22.0,
+    "halo": 0.0,
+    "flame": 2.400000095367432,
+    "flameLen": 0.699999988079071,
+    "trail": 3.200000047683716,
+    "trailLen": 1.0,
+    "layers": 1.0,
+    "starK": 1.0,
+    "coronaK": 0,
+    "atmoK": 0.2,
+    "shipSize": 2.5,
+    "rimK": 1.0,
+    "selfIllum": 0.100000001490116,
+    "nav": 9.0,
+    "engine": 1.600000023841858,
+    "skyBrightness": 0.9,
+    "starBrightness": 0.3,
+    "starDensity": 0.6,
+    "starSize": 0.070000000298023,
+    "skyYaw": 0.0,
+    "skyPitch": 0.0,
+    "fov": 0.800000011920929,
+    "panX": 0.0,
+    "panY": 0.0,
+    "camSpin": 0.0,
+    "bodyScale": 1.0,
+    "meteorEvery": 5,
+    "meteorK": 1,
+    "pathLen": 1.5,
+    "pathAlpha": 1.0,
+    "pathWidth": 1.0,
+    "pathDots": 30,
+    "pathDotSize": 2.4,
+    "sunSide": -0.9,
+    "sunUp": 0.3,
+    "sunFront": 0.25,
+    "ringPulse": 0.2,
+    "ringPulseRate": 0.3,
+    "atmoShade": 1.0,
+    "pathClear": 1.3,
+    "atmoRim": 0.25,
+    "flare": 0,
+    "vignette": 0.5,
+    "mono": 0,
+    "bodyDim": 1.0,
+    "haze": 0.15,
+    "shellFill": 0.25,
+    "ringTone": 0.15,
+    "ringInner": 0.6,
+    "shellLine": 0.6,
+    "ringDash": 0.4,
+    "ringNear": 0.7,
+    "ringFar": 0.55,
+    "ringFade": 0.8,
+    "pathTone": 0.8,
+    "pathChevron": 0,
+    "pathHead": 0,
+    "fog": 0,
+    "fogStart": 22,
+    "noteGlow": 0.18,
+    "ringSpin": 0.12,
+    "starContrast": 0.7,
+    "starLift": 0.45,
+    "pathDash": 0.45,
+    "sunGlow": 0.017,
+    "sunGlowSize": 10,
+    "sunCore": 18,
+    "atmoInner": 1.0,
+    "atmoSoft": 1,
+    "ringGlow": 0.15,
+    "wash": 1.0,
+    "fogLum": 1.0,
+    "starInner": 0.3,
+    "starLimb": 0,
+    "ringBand": 0,
+    "planetHalo": 0,
+    "planetHaloSize": 7,
+    "starTex": 2,
+    "starGain": 0.62,
+    "starGamma": 1.9,
+    "termSoft": 0.5,
+    "night": 0.005,
+    "starFlow": 0.15,
+    "starWarm": 0.8,
+    "atmoBack": 0.8,
+    "atmoEdge": 0.6,
+    "lensFlare": 0.8
+  },
+  "scenes": {
+    "Figure-8 (3 equal)": {
+      "env": "environment_01",
+      "bodies": [
+        {
+          "asset": "star_11",
+          "size": 2.6,
+          "spin": 1.0,
+          "glow": 0
+        },
+        {
+          "asset": "planet_01",
+          "size": 4.0,
+          "spin": 1.0,
+          "atmo": 0.3
+        },
+        {
+          "asset": "planet_05",
+          "size": 3.2,
+          "spin": 1.0
+        }
+      ],
+      "cam": {
+        "beta": 1.15,
+        "radius": 36,
+        "spin": 0.06,
+        "follow": 0
+      },
+      "skyYaw": 120,
+      "skyPitch": 25,
+      "pathFrame": 1,
+      "pathLen": 1.6,
+      "pathFade": 0.3
+    },
+    "Butterfly I": {
+      "env": "",
+      "bodies": [
+        {
+          "asset": "",
+          "size": 3.29800009727478,
+          "spin": 1.0
+        },
+        {
+          "asset": "",
+          "size": 4.436999797821045,
+          "spin": 1.0
+        },
+        {
+          "asset": "",
+          "size": 25.0,
+          "spin": 1.0
+        }
+      ]
+    },
+    "Moth I": {
+      "env": "",
+      "bodies": [
+        {
+          "asset": "",
+          "size": 2.292999982833862,
+          "spin": 1.0
+        },
+        {
+          "asset": "",
+          "size": 2.292999982833862,
+          "spin": 1.0
+        },
+        {
+          "asset": "",
+          "size": 4.025000095367432,
+          "spin": 1.0
+        }
+      ]
+    },
+    "Moth III": {
+      "env": "environment_03",
+      "bodies": [
+        {
+          "asset": "planet_11",
+          "size": 1.644999980926514,
+          "spin": 1.0
+        },
+        {
+          "asset": "planet_13",
+          "size": 1.962000012397766,
+          "spin": 1.0
+        },
+        {
+          "asset": "star_05",
+          "size": 5.0,
+          "spin": 1.0
+        }
+      ]
+    }
+  },
+  "planets": [],
+  "math": []
+}

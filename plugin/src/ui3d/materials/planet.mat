@@ -22,7 +22,8 @@ material {
         { type : float3, name : atmoColor },
         { type : float, name : atmoInner },
         { type : float, name : termSoft },
-        { type : float, name : night }
+        { type : float, name : night },
+        { type : float, name : back }
     ]
 }
 fragment {
@@ -58,7 +59,13 @@ fragment {
             float nv = clamp(dot(n, getWorldViewVector()), 0.0, 1.0);
             float lit = smoothstep(-0.25, 0.75, dot(n, materialParams.lightDir));
             float fres = pow(1.0 - nv, 2.4);
-            inner = materialParams.atmoColor * (materialParams.atmoInner * fres * (0.05 + 0.95 * lit));
+            // сильнее зависит от света: на освещённом крае — яркий френелевый блик, в тени почти гаснет
+            float glint = pow(1.0 - nv, 1.5) * pow(clamp(dot(n, materialParams.lightDir), 0.0, 1.0), 0.6);
+            // back — контровой свет: атмосфера светится на просвет по всему краю диска
+            float side = smoothstep(-0.10, 0.28, dot(n, materialParams.lightDir));
+            float lit2 = mix(lit * lit, side, materialParams.back);
+            inner = materialParams.atmoColor * (materialParams.atmoInner * (fres * (0.02 + 0.98 * lit2) + 0.55 * glint
+                                                                         + 0.35 * materialParams.back * side * pow(1.0 - nv, 5.0)));
             inner += materialParams.atmoColor * (materialParams.atmoInner * 0.06 * lit * lit); // лёгкая дымка по освещённой стороне
         }
         // мягкий терминатор: свет от того же источника заходит за границу день/ночь и плавно сходит на нет;
