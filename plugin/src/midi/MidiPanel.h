@@ -45,6 +45,9 @@ private:
     void timerCallback() override;
     void rebuildBodies();
     void refreshSystemControls();
+    void fillScenarioBox();
+    void showScenario();
+    int shownListsGen = -1;     // Visuals::listsGeneration, по которому собрано меню сцен
     void fixViewState();
     void layoutRows();
 
@@ -62,7 +65,8 @@ private:
     std::vector<std::unique_ptr<ComboAttachment>> comboAttachments;
     std::vector<Row> rows;
 
-    juce::ComboBox scenarioBox;
+    juce::ComboBox scenarioBox;            // в 3D — меню Old
+    juce::ComboBox planetsBox, mathBox;    // только в 3D
     juce::TextButton playButton { "Pause" }, resetButton { "Reset" };
     std::unique_ptr<ButtonAttachment> playAttachment;
 

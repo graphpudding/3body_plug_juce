@@ -88,4 +88,6 @@ public:
     virtual bool cameraControls() const { return false; }
     // 3Body MIDI 3D: номер сценария — по нему выбирается вид тел (dev-панель Scene); −1 — нет
     virtual int sceneKey() const { return -1; }
+    // dev-панель Scene поправила опоры сцены (поле, орбиты) — источник пересобирает систему
+    virtual void sceneBaseChanged() {}
 };

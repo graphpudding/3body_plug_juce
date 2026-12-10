@@ -61,7 +61,7 @@ public:
     bool controllable (int i) const { return i >= 0 && i < kMaxBodies && nominal[(size_t) i].valid; }
     const OrbitShape& nominalOrbit (int i) const { return nominal[(size_t) i]; }
 
-    // Ручки тела: shape — e (абсолютное), size — множитель номинальной полуоси.
+    // Ручки тела: shape — e (абсолютное), size — множитель номинальной полуоси (ручка × опора сцены).
     // Переход начинается, только если ручки повернули (цель — с пределами на этот момент).
     void setKnobs (const BodySystem& sys, int i, double shape, double size);
 

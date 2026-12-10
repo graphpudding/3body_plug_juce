@@ -1,5 +1,8 @@
 #include "MidiProcessor.h"
 #include "MidiEditor.h"
+#if THREEBODY_FILAMENT
+ #include "ui3d/Celestial.h"
+#endif
 #if THREEBODY_SOUND
  #include "SoundBank.h"
 #endif
@@ -85,8 +88,54 @@ void ThreeBodyMidiProcessor::publishConfig()
     pendingVersion.fetch_add (1, std::memory_order_release);
 }
 
+MidiSystemConfig::Base ThreeBodyMidiProcessor::loadBase (tb::Scenario s)
+{
+    MidiSystemConfig::Base b;
+#if THREEBODY_FILAMENT
+    if (const auto* sv = celestial::Visuals::get().find ((int) s))
+    {
+        for (size_t i = 0; i < sv->bodies.size() && i < (size_t) tb::kMaxBodies; ++i)
+        {
+            const auto& v = sv->bodies[i];
+            b.field[i] = juce::jmax (0.01, (double) v.field);
+            b.orbitSize[i] = juce::jmax (0.01, (double) v.orbitSize);
+            b.orbitShape[i] = v.orbitShape < 0 ? -1.0 : juce::jlimit (0.0, tb::kOrbitShapeMax, (double) v.orbitShape);
+        }
+        b.space = juce::jmax (0.01, (double) sv->space);
+    }
+#else
+    juce::ignoreUnused (s);
+#endif
+    return b;
+}
+
+void ThreeBodyMidiProcessor::sceneBaseChanged()
+{
+    config.base = loadBase (config.scenario);
+    ++config.baseId;
+    rebuildBaseSystem();
+    publishConfig();
+    sendChangeMessage(); // карточки — от новых опор
+}
+
+double ThreeBodyMidiProcessor::fieldKnob (int i) const
+{
+    if (i == kSpace) return config.space.hasField ? config.space.fieldScale : 1.0;
+    if (i < 0 || i >= tb::kMaxBodies) return 1.0;
+    const auto& e = config.edits[(size_t) i];
+    return e.hasField ? e.fieldScale : 1.0;
+}
+
+double ThreeBodyMidiProcessor::orbitShape0 (int i) const
+{
+    if (i < 0 || i >= baseSystem.count) return 0;
+    const double b = config.base.orbitShape[(size_t) i];
+    return juce::jlimit (0.0, tb::kOrbitShapeMax, b >= 0 ? b : tb::measureOrbit (baseSystem, i).e);
+}
+
 void ThreeBodyMidiProcessor::rebuildBaseSystem()
 {
+    config.base = loadBase (config.scenario);
     baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed, true);
     for (int i = 0; i < baseSystem.count; ++i)
     {
@@ -95,14 +144,14 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         if (e.hasMass)  b.mass = e.mass;
         if (e.hasRole)  b.role = e.role;
         if (e.hasScale) b.scale = e.scale;
-        if (e.hasField) b.fieldScale = e.fieldScale;
+        b.fieldScale = config.base.field[(size_t) i] * (e.hasField ? e.fieldScale : 1.0);
         if (e.hasNotes) b.notes = e.notes;
         b.splitChannels = e.split;
     }
     baseSystem.spaceMode = config.spaceMode;
     baseSystem.spaceOver = config.spaceOver;
     if (config.space.hasScale) baseSystem.space.scale = config.space.scale;
-    if (config.space.hasField) baseSystem.space.fieldScale = config.space.fieldScale;
+    baseSystem.space.fieldScale = config.base.space * (config.space.hasField ? config.space.fieldScale : 1.0);
     if (config.space.hasNotes) baseSystem.space.notes = config.space.notes;
     std::snprintf (baseSystem.space.name, sizeof (baseSystem.space.name), "Space");
 }
@@ -117,6 +166,8 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
         // камера — чтобы вся система была в кадре
         auto sys = tb::buildScenario (s, false, 1, true);
+        const auto base = loadBase (s);
+        for (int i = 0; i < sys.count; ++i) sys[i].fieldScale = base.field[(size_t) i];
         tb::fitOctaveFields (sys);
         double extent = 0;
         for (int i = 0; i < sys.count; ++i)
@@ -230,7 +281,8 @@ void ThreeBodyMidiProcessor::setBodyFieldScale (int i, double scale)
     if (i != kSpace && (i < 0 || i >= baseSystem.count)) return;
     auto& e = i == kSpace ? config.space : config.edits[(size_t) i];
     e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, scale);
-    (i == kSpace ? baseSystem.space : baseSystem[i]).fieldScale = e.fieldScale;
+    (i == kSpace ? baseSystem.space : baseSystem[i]).fieldScale
+        = (i == kSpace ? config.base.space : config.base.field[(size_t) i]) * e.fieldScale;
     publishConfig();
 }
 
@@ -289,7 +341,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasMass)  sys[i].mass = juce::jmax (1e-6, e.mass);
         if (e.hasRole)  sys[i].role = e.role;
         if (e.hasScale) sys[i].scale = e.scale;
-        if (e.hasField) sys[i].fieldScale = e.fieldScale;
+        sys[i].fieldScale = c.base.field[(size_t) i] * (e.hasField ? e.fieldScale : 1.0);
         if (e.hasNotes) sys[i].notes = e.notes;
         sys[i].splitChannels = e.split;
     }
@@ -317,7 +369,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
 void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiBuffer& midi, int sampleOffset)
 {
     const bool rebuild = ! built || c.rebuildId != applied.rebuildId || c.scenario != applied.scenario
-                      || c.randomize != applied.randomize || c.seed != applied.seed;
+                      || c.randomize != applied.randomize || c.seed != applied.seed || c.baseId != applied.baseId;
     if (rebuild)
     {
         events.clear();
@@ -359,7 +411,7 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         if (e.hasScale && (! a.hasScale || e.scale != a.scale))
             sys[i].scale = e.scale;
         if (e.hasField && (! a.hasField || differs (e.fieldScale, a.fieldScale)))
-            sys[i].fieldScale = e.fieldScale;
+            sys[i].fieldScale = c.base.field[(size_t) i] * e.fieldScale;
         if (e.hasNotes) sys[i].notes = e.notes; // ноты — без физики, просто взять
         if (e.hasOrbit && (! a.hasOrbit || differs (e.orbitShape, a.orbitShape) || differs (e.orbitSize, a.orbitSize)))
             sim.disableLoop(); // ручки орбиты увели тело с периодической траектории — пусть живёт своей жизнью
@@ -381,8 +433,9 @@ void ThreeBodyMidiProcessor::applyOrbitKnobs (const MidiSystemConfig& c)
     {
         if (! orbits.controllable (i)) continue;
         const auto& e = c.edits[(size_t) i];
-        double shape = e.hasOrbit ? e.orbitShape : orbits.nominalOrbit (i).e;
-        double size = e.hasOrbit ? e.orbitSize : 1.0;
+        const double base0 = c.base.orbitShape[(size_t) i];
+        double shape = e.hasOrbit ? e.orbitShape : (base0 >= 0 ? base0 : orbits.nominalOrbit (i).e);
+        double size = (e.hasOrbit ? e.orbitSize : 1.0) * c.base.orbitSize[(size_t) i];
         // ручки центрального тела — сдвиг для орбит вокруг него
         for (int r = 0; r < sys.count; ++r)
             if (sys[r].orbitRoot && c.edits[(size_t) r].hasOrbit && (sys[i].orbitAround & (1u << r)))
@@ -437,7 +490,7 @@ void ThreeBodyMidiProcessor::applySpace (const MidiSystemConfig& c)
     sys.spaceMode = c.spaceMode;
     sys.spaceOver = c.spaceOver;
     if (c.space.hasScale) sys.space.scale = c.space.scale;
-    if (c.space.hasField) sys.space.fieldScale = c.space.fieldScale;
+    sys.space.fieldScale = c.base.space * (c.space.hasField ? c.space.fieldScale : 1.0);
     if (c.space.hasNotes) sys.space.notes = c.space.notes;
 }
 

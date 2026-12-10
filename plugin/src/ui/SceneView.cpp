@@ -186,7 +186,17 @@ void SceneView::timerCallback()
     // камера плавно (~0.2 с) едет за телом
     {
         const int f = followIndex();
-        const V3 want = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {};
+        V3 want = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {}; // центр сцены — ноль сетки
+        if (f < 0 && follow == -4 && processor.cameraControls()) // центр масс системы
+        {
+            double m = 0, x = 0, y = 0, z = 0;
+            for (int i = 0; i < snap.count; ++i)
+            {
+                const auto& b = snap.bodies[i];
+                m += b.mass; x += b.mass * b.x; y += b.mass * b.y; z += b.mass * b.z;
+            }
+            if (m > 0) want = { (float) (x / m), (float) (y / m), (float) (z / m) };
+        }
         const float k = 1.0f - std::exp (-1.0f / (60.0f * 0.2f));
         camTarget = { camTarget.x + (want.x - camTarget.x) * k, camTarget.y + (want.y - camTarget.y) * k,
                       camTarget.z + (want.z - camTarget.z) * k };
@@ -334,7 +344,7 @@ int SceneView::followIndex() const
         const int sel = selectedIndex();
         return sel >= 0 && sel < snap.count ? sel : -1;
     }
-    return -1; // центр сцены (0, 0, 0) — и для старого «самое тяжёлое» (−1)
+    return -1; // центр сцены (0, 0, 0) — и для старого «самое тяжёлое» (−1); центр масс (−4) — не тело
 }
 
 SceneView::V3 SceneView::toCamera (V3 p) const

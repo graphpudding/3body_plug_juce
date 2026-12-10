@@ -3,6 +3,9 @@
 // 3Body MIDI 3D: dev-панель Scene — вид тел текущего сценария из библиотеки Celestial (ui3d/Celestial.h):
 // окружение сценария, у каждого тела — ассет (звезда / планета / корабль), размер, вращение; ниже — общие ручки.
 // Правки сразу видны на сцене и сохраняются в <app data>/3BodyMIDI3D/visuals.json.
+// Опоры сцены (третья строка тела, Space rings): размер нотного поля, форма и размер орбиты — от них считаются
+// ручки в карточке тела (100 % = опора). Меняют ноты и физику: правка пересобирает сцену.
+// Planets / Math — в какой список меню сцен попадает текущая сцена (нажать ещё раз — убрать: сцена — в Old).
 // «Copy values» — JSON в буфер обмена: вставить в kDefaults (Celestial.cpp) — станет видом по умолчанию.
 
 #include <JuceHeader.h>
@@ -10,6 +13,7 @@
 #include "Celestial.h"
 #include "ui/SceneSource.h"
 #include "core/Scenarios.h"
+#include "core/OrbitControl.h"
 
 class DevSceneWindow : public juce::DocumentWindow
 {
@@ -40,13 +44,29 @@ private:
             {
                 celestial::Visuals::get().scenes.erase (source.sceneKey());
                 celestial::Visuals::get().save();
+                source.sceneBaseChanged(); // опоры — снова как в сценарии
                 rebuild();
             };
+            for (auto [b, l] : { std::pair { &planetsButton, celestial::SceneList::Planets },
+                                 std::pair { &mathButton, celestial::SceneList::Math } })
+            {
+                b->setClickingTogglesState (false);
+                b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3d6fb4));
+                b->onClick = [this, b, l]
+                {
+                    const int key = source.sceneKey();
+                    if (key < 0 || key >= tb::kNumScenarios) return;
+                    celestial::Visuals::get().setList (key, b->getToggleState() ? celestial::SceneList::None : l);
+                    showList();
+                };
+            }
+            listLabel.setText ("Scene menu", juce::dontSendNotification);
             for (auto* c : { (juce::Component*) &folderButton, (juce::Component*) &folderLabel, (juce::Component*) &sceneLabel,
                              (juce::Component*) &envLabel, (juce::Component*) &envBox, (juce::Component*) &copyButton,
-                             (juce::Component*) &resetSceneButton })
+                             (juce::Component*) &resetSceneButton, (juce::Component*) &listLabel,
+                             (juce::Component*) &planetsButton, (juce::Component*) &mathButton })
                 addAndMakeVisible (c);
-            for (auto* l : { &folderLabel, &sceneLabel, &envLabel }) l->setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+            for (auto* l : { &folderLabel, &sceneLabel, &envLabel, &listLabel }) l->setColour (juce::Label::textColourId, juce::Colours::lightgrey);
             envLabel.setText ("Environment", juce::dontSendNotification);
             envBox.onChange = [this]
             {
@@ -78,6 +98,11 @@ private:
             auto env = r.removeFromTop (24);
             envLabel.setBounds (env.removeFromLeft (100));
             envBox.setBounds (env);
+            r.removeFromTop (4);
+            auto lists = r.removeFromTop (24);
+            listLabel.setBounds (lists.removeFromLeft (100));
+            planetsButton.setBounds (lists.removeFromLeft (lists.getWidth() / 2).reduced (2, 0));
+            mathButton.setBounds (lists.reduced (2, 0));
             r.removeFromTop (6);
             auto buttons = r.removeFromBottom (28);
             copyButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (2, 0));
@@ -95,21 +120,31 @@ private:
             juce::ComboBox asset;
             juce::Slider size, spin;
             juce::Label sizeLabel, spinLabel;
+            juce::Slider field, orbitE, orbitSize;            // опоры
+            juce::Label fieldLabel, orbitELabel, orbitSizeLabel;
+            std::vector<juce::Component*> all()
+            {
+                return { &pick, &label, &asset, &size, &spin, &sizeLabel, &spinLabel,
+                         &field, &orbitE, &orbitSize, &fieldLabel, &orbitELabel, &orbitSizeLabel };
+            }
         };
         struct TweakRow { juce::Label label; juce::Slider slider; float* value = nullptr; };
 
         SceneSource& source;
         std::function<void (int)> select;
         juce::TextButton folderButton { "Folder..." }, copyButton { "Copy values" }, resetSceneButton { "Reset this scene" };
-        juce::Label folderLabel, sceneLabel, envLabel;
+        juce::Label folderLabel, sceneLabel, envLabel, listLabel;
+        juce::TextButton planetsButton { "Planets" }, mathButton { "Math" };
         juce::ComboBox envBox;
         juce::Viewport viewport;
         juce::Component list;
         juce::Label tweaksHeader;
+        juce::Label spaceLabel;
+        juce::Slider spaceSlider;
         std::vector<std::unique_ptr<BodyRow>> bodies;
         std::vector<std::unique_ptr<TweakRow>> tweaks;
         std::unique_ptr<juce::FileChooser> chooser;
-        int shownKey = -2, shownCount = -1, shownGen = -1;
+        int shownKey = -2, shownCount = -1, shownGen = -1, shownListsGen = -1;
         bool building = false;
 
         void timerCallback() override
@@ -117,6 +152,21 @@ private:
             const auto& lib = celestial::Library::get();
             if (source.sceneKey() != shownKey || source.getBaseSystem().count != shownCount || lib.generation() != shownGen)
                 rebuild();
+            else if (celestial::Visuals::get().listsGeneration() != shownListsGen)
+                showList();
+        }
+
+        // Planets / Math: подсвечен список, где сейчас сцена
+        void showList()
+        {
+            const int key = source.sceneKey();
+            const bool valid = key >= 0 && key < tb::kNumScenarios;
+            const auto l = valid ? celestial::Visuals::get().listOf (key) : celestial::SceneList::None;
+            planetsButton.setToggleState (l == celestial::SceneList::Planets, juce::dontSendNotification);
+            mathButton.setToggleState (l == celestial::SceneList::Math, juce::dontSendNotification);
+            planetsButton.setEnabled (valid);
+            mathButton.setEnabled (valid);
+            shownListsGen = celestial::Visuals::get().listsGeneration();
         }
 
         void chooseFolder()
@@ -212,6 +262,7 @@ private:
                                                                     : juce::String ("Scenario: -"),
                                 juce::dontSendNotification);
             const auto* sv = celestial::Visuals::get().find (key);
+            showList();
 
             envBox.clear (juce::dontSendNotification);
             envBox.addItem ("Default", 1);
@@ -220,9 +271,7 @@ private:
             envBox.setSelectedId (env >= 0 ? 2 + env : 1, juce::dontSendNotification);
 
             for (auto& b : bodies)
-                for (auto* c : { (juce::Component*) &b->pick, (juce::Component*) &b->label, (juce::Component*) &b->asset,
-                                 (juce::Component*) &b->size, (juce::Component*) &b->spin, (juce::Component*) &b->sizeLabel,
-                                 (juce::Component*) &b->spinLabel })
+                for (auto* c : b->all())
                     list.removeChildComponent (c);
             bodies.clear();
             for (int i = 0; i < base.count; ++i)
@@ -276,14 +325,65 @@ private:
                     v.bodies[(size_t) i].spin = (float) s->getValue();
                     celestial::Visuals::get().save();
                 };
-                for (auto* c : { (juce::Component*) &row->pick, (juce::Component*) &row->label, (juce::Component*) &row->asset,
-                                 (juce::Component*) &row->size, (juce::Component*) &row->spin, (juce::Component*) &row->sizeLabel,
-                                 (juce::Component*) &row->spinLabel })
+                buildBase (*row, i, bv, base);
+                for (auto* c : row->all())
                     list.addAndMakeVisible (c);
                 bodies.push_back (std::move (row));
             }
+            // опора колец Space
+            spaceLabel.setText ("Space rings x (reference)", juce::dontSendNotification);
+            spaceLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+            slider (spaceSlider, 0.1, 20.0, sv != nullptr ? sv->space : 1.0f, 1.0);
+            spaceSlider.setSkewFactorFromMidPoint (1.0);
+            baseKnob (spaceSlider, [this] (double v) { celestial::Visuals::get().edit (source.sceneKey(), 0).space = (float) v; });
+            list.addAndMakeVisible (spaceLabel);
+            list.addAndMakeVisible (spaceSlider);
             building = false;
             layoutList();
+        }
+
+        // опора: значение пишется сразу, сцена пересобирается по отпусканию (или сразу — клавиатура, двойной клик)
+        void baseKnob (juce::Slider& s, std::function<void (double)> write)
+        {
+            auto apply = [this] { celestial::Visuals::get().save(); source.sceneBaseChanged(); };
+            s.onValueChange = [this, &s, write, apply]
+            {
+                if (building) return;
+                write (s.getValue());
+                if (! s.isMouseButtonDown()) apply();
+            };
+            s.onDragEnd = apply;
+        }
+
+        // третья строка тела: опоры поля (носитель) и орбиты (тело с ручками орбиты)
+        void buildBase (BodyRow& row, int i, const celestial::BodyVis& bv, const tb::BodySystem& base)
+        {
+            row.fieldLabel.setText ("field", juce::dontSendNotification);
+            row.orbitELabel.setText ("orb e", juce::dontSendNotification);
+            row.orbitSizeLabel.setText ("orb x", juce::dontSendNotification);
+            for (auto* l : { &row.fieldLabel, &row.orbitELabel, &row.orbitSizeLabel })
+                l->setColour (juce::Label::textColourId, juce::Colour (0xff8fb3e0));
+            const bool carrier = base[i].role == tb::Role::Carrier;
+            const auto orbit = tb::measureOrbit (base, i);
+            const bool hasOrbit = orbit.valid && ! base[i].orbitRoot;
+            const double e0 = juce::jlimit (0.0, tb::kOrbitShapeMax, orbit.e);
+
+            slider (row.field, 0.1, 20.0, bv.field, 1.0);
+            row.field.setSkewFactorFromMidPoint (1.0);
+            row.field.setTooltip ("Reference size of this note field (x auto). The Rings knob of the body card is x this");
+            slider (row.orbitE, 0.0, tb::kOrbitShapeMax, bv.orbitShape >= 0 ? bv.orbitShape : e0, e0);
+            row.orbitE.setTooltip ("Reference orbit shape (e): where the Shape knob starts. Double-click: as in the scenario");
+            slider (row.orbitSize, 0.25, 8.0, bv.orbitSize, 1.0);
+            row.orbitSize.setSkewFactorFromMidPoint (1.0);
+            row.orbitSize.setTooltip ("Reference orbit size (x the scenario's). The Size knob of the body card is x this");
+            row.field.setEnabled (carrier);
+            row.orbitE.setEnabled (hasOrbit);
+            row.orbitSize.setEnabled (hasOrbit);
+
+            auto body = [this, i] () -> celestial::BodyVis& { return celestial::Visuals::get().edit (source.sceneKey(), i + 1).bodies[(size_t) i]; };
+            baseKnob (row.field, [body] (double v) { body().field = (float) v; });
+            baseKnob (row.orbitE, [body, e0] (double v) { body().orbitShape = std::abs (v - e0) < 1e-4 ? -1.0f : (float) v; });
+            baseKnob (row.orbitSize, [body] (double v) { body().orbitSize = (float) v; });
         }
 
         void layoutList()
@@ -303,8 +403,20 @@ private:
                 b->size.setBounds (left);
                 b->spinLabel.setBounds (r2.removeFromLeft (36));
                 b->spin.setBounds (r2);
-                y += 54;
+                auto r3 = juce::Rectangle<int> (24, y + 48, w - 24, 22);
+                const int third = r3.getWidth() / 3;
+                for (auto [l, sl] : { std::pair { &b->fieldLabel, &b->field }, std::pair { &b->orbitELabel, &b->orbitE },
+                                      std::pair { &b->orbitSizeLabel, &b->orbitSize } })
+                {
+                    auto c = r3.removeFromLeft (third);
+                    l->setBounds (c.removeFromLeft (40));
+                    sl->setBounds (c);
+                }
+                y += 78;
             }
+            spaceLabel.setBounds (0, y, 170, 22);
+            spaceSlider.setBounds (170, y, w - 170, 22);
+            y += 26;
             y += 8;
             tweaksHeader.setBounds (0, y, w, 22);
             y += 24;

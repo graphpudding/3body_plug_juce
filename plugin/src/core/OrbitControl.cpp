@@ -237,14 +237,15 @@ void OrbitControl::setKnobs (const BodySystem& sys, int i, double shape, double 
     // сравниваем сами ручки, а не цель после пределов: смена F или движение звёзд
     // орбиту не трогают — только поворот ручки
     if (shape == knobShape[u] && size == knobSize[u]) return;
-    const double wantA = nominal[u].a * std::clamp (size, kOrbitSizeMin, kOrbitSizeMax);
+    // size — уже ручка × опора сцены (ручку ограничивает setBodyOrbit); дальше — пределы устойчивости и полей
+    const double wantA = nominal[u].a * std::max (size, 0.01);
     const double wantE = std::clamp (shape, 0.0, kOrbitShapeMax);
     if (! active[u]) { shapeMoved[u] = sizeMoved[u] = false; }
     shapeMoved[u] = shapeMoved[u] || shape != knobShape[u];
     sizeMoved[u] = sizeMoved[u] || size != knobSize[u];
     knobShape[u] = shape;
     knobSize[u] = size;
-    double a = nominal[u].a * std::clamp (size, kOrbitSizeMin, kOrbitSizeMax);
+    double a = nominal[u].a * std::max (size, 0.01);
     double e = shape;
     double peri, apo;
     orbitLimits (sys, i, peri, apo, nominal[u].a * (1 - nominal[u].e));

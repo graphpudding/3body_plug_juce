@@ -43,6 +43,17 @@ struct MidiSystemConfig
     tb::SpaceMode spaceMode = tb::SpaceMode::Off; // Space: Off / Fill / Sequence, с центром в центре сцены
     bool spaceOver = false;          // Space звучит и поверх полей носителей
     BodyEdit space;                  // его лад / ноты / аккорд / размер колец
+
+    // Опоры сцены (3D: dev-панель Scene, visuals.json / kDefaults; в проект не сохраняются): ручки тел —
+    // множители к ним. Поле = field × ручка Rings, полуось = orbitSize × ручка Size; e — старт ручки Shape.
+    struct Base
+    {
+        std::array<double, tb::kMaxBodies> field, orbitSize, orbitShape; // orbitShape < 0 — как в сценарии
+        double space = 1;
+        Base() { field.fill (1); orbitSize.fill (1); orbitShape.fill (-1); }
+    };
+    Base base;
+    std::uint32_t baseId = 0;        // растёт при смене опор — аудио пересобирает систему
 };
 
 #if THREEBODY_SOUND
@@ -127,8 +138,11 @@ public:
     bool canSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true) <= 16; }
     int channelsIfSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true); }
 
-    // Ручки орбиты тела: shape — эксцентриситет, size — × номинальной полуоси.
+    // Ручки орбиты тела: shape — эксцентриситет, size — × опорной полуоси (опора — × номинальной).
     void setBodyOrbit (int i, double shape, double size);
+    // Ручки в карточке: поле (× опоры; i = kSpace — Space) и старт ручки Shape (опора или сценарий).
+    double fieldKnob (int i) const;
+    double orbitShape0 (int i) const;
     // Номинальная орбита тела (как задал сценарий); valid = false — у тела ручек нет.
     tb::OrbitShape nominalOrbit (int i) const;
     bool hasOrbitKnobs() const;
@@ -147,6 +161,7 @@ public:
     double trailSimTime() const override { return baseSystem.trailTime > 0 ? baseSystem.trailTime : 20.0; }
     bool cameraControls() const override { return true; }
     int sceneKey() const override { return (int) config.scenario; }
+    void sceneBaseChanged() override;        // dev-панель поправила опоры — пересобрать сцену
 
     tb::MidiOutMode outputMode() const { return (tb::MidiOutMode) juce::jlimit (0, 1, (int) pOutMode->load()); }
 
@@ -157,6 +172,7 @@ public:
 
 private:
     void rebuildBaseSystem();
+    static MidiSystemConfig::Base loadBase (tb::Scenario s); // опоры сцены из visuals (в 2D — единицы)
     void publishConfig();                    // config → аудиопоток
     void applyConfig (const MidiSystemConfig& c, juce::MidiBuffer& midi, int sampleOffset);
     void buildSystem (const MidiSystemConfig& c);

@@ -1,6 +1,7 @@
 #include "MidiPanel.h"
 #include "ui/Theme.h"
 #include "FieldWidgets.h"
+#include <algorithm>
 #if THREEBODY_SOUND
  #include "SoundBank.h"
 #endif
@@ -83,15 +84,15 @@ public:
             }
             else
             {
-                const double shape0 = juce::jlimit (0.0, tb::kOrbitShapeMax, nominal.e);
+                const double shape0 = p.orbitShape0 (index); // опора сцены (dev-панель) или как в сценарии
                 shape.setRange (0.0, tb::kOrbitShapeMax, 0.01);
                 shape.setValue (cfg.hasOrbit ? cfg.orbitShape : shape0, juce::dontSendNotification);
                 shape.setDoubleClickReturnValue (true, shape0);
                 shape.setNumDecimalPlacesToDisplay (2);
                 shape.setTooltip ("Orbit shape: 0 = circle (1-2 rings, one note), right = long ellipse (the whole octave). "
-                                  "The dashed line on the scene shows the new orbit. Double-click: as in the scenario");
+                                  "The dashed line on the scene shows the new orbit. Double-click: back to the scene's reference");
                 size.setTooltip ("Orbit size: smaller = closer to its centre, lower rings. Limited by the field edge (F) "
-                                 "and by stability. Double-click: 100 %");
+                                 "and by stability. 100 %: the scene's reference orbit. Double-click: 100 %");
             }
             shape.updateText();
             size.setRange (tb::kOrbitSizeMin, tb::kOrbitSizeMax, 0.01);
@@ -530,17 +531,17 @@ private:
         directionBox.onChange = [this] { notes.inverted = directionBox.getSelectedId() == 2; pushNotes(); };
         rows.push_back ({ "Order", &directionBox });
 
-        // размер поля: 100 % — авто под конструкцию (Scenario / Reset), дальше — вручную
+        // размер поля: 100 % — опора сцены (авто под конструкцию × опора из dev-панели), дальше — вручную
         styleSlider (field);
         field.setRange (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, 0.01);
         field.setSkewFactorFromMidPoint (1.0);
-        field.setValue (base.fieldScale, juce::dontSendNotification);
+        field.setValue (processor.fieldKnob (idx), juce::dontSendNotification);
         field.setDoubleClickReturnValue (true, 1.0);
         field.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
         field.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
         field.updateText();
         field.onValueChange = [this] { processor.setBodyFieldScale (idx, field.getValue()); };
-        field.setTooltip ("Rings: size of this note field (all its rings). 100 %: fitted to the construction (Scenario / Reset). "
+        field.setTooltip ("Rings: size of this note field (all its rings). 100 %: the scene's reference size. "
                           "Double-click: back to 100 %");
         rows.push_back ({ "Rings", &field });
 
@@ -647,23 +648,29 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
 
     // ── система ──
     header ("3-Body MIDI");
-    for (int i = 0; i < tb::kNumScenarios; ++i)
+    fillScenarioBox();
+    for (auto* box : { &planetsBox, &mathBox, &scenarioBox })
     {
-        if (i == 0)                scenarioBox.addSectionHeading ("Classic");
-        if (i == tb::kFirstFigure) scenarioBox.addSectionHeading ("Three-body figures");
-        if (i == tb::kFirstMusic)  scenarioBox.addSectionHeading ("Music systems");
-        if (i == tb::kFirstBetween) scenarioBox.addSectionHeading ("Between stars");
-        if (i == tb::kFirstCosmic) scenarioBox.addSectionHeading ("Cosmic figures");
-        scenarioBox.addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
+        box->onChange = [this, box]
+        {
+            const int id = box->getSelectedId();
+            if (id > 0 && id - 1 != (int) processor.getConfig().scenario)
+                processor.loadScenario ((tb::Scenario) (id - 1), false);
+            showScenario(); // выбранная сцена — в своём меню, в двух других «—»
+        };
     }
-    scenarioBox.onChange = [this]
-    {
-        const int id = scenarioBox.getSelectedId();
-        if (id > 0 && id - 1 != (int) processor.getConfig().scenario)
-            processor.loadScenario ((tb::Scenario) (id - 1), false);
-    };
+#if THREEBODY_FILAMENT
+    // три меню сцен: списки Planets и Math (раскладывает dev-панель Scene) и Old — всё остальное
+    addAndMakeVisible (planetsBox);
+    rows.push_back ({ Row::Labelled, "Planets", &planetsBox });
+    addAndMakeVisible (mathBox);
+    rows.push_back ({ Row::Labelled, "Math", &mathBox });
+    addAndMakeVisible (scenarioBox);
+    rows.push_back ({ Row::Labelled, "Old", &scenarioBox });
+#else
     addAndMakeVisible (scenarioBox);
     rows.push_back ({ Row::Labelled, "Scenario", &scenarioBox });
+#endif
 
     playButton.setClickingTogglesState (true);
     playButton.onStateChange = [this] { playButton.setButtonText (playButton.getToggleState() ? "Pause" : "Play"); };
@@ -681,10 +688,10 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     {
         const int id = cameraBox.getSelectedId();
         if (id <= 0) return;
-        processor.getViewState().setProperty ("follow", id == 2 ? -3 : -2, nullptr); // −2 центр сцены, −3 выделенное тело
+        processor.getViewState().setProperty ("follow", id == 2 ? -3 : id == 3 ? -4 : -2, nullptr); // −2 центр сцены, −3 выделенное тело, −4 центр масс
         if (onViewChanged) onViewChanged();
     };
-    cameraBox.setTooltip ("Camera: the scene centre or the selected body");
+    cameraBox.setTooltip ("Camera: the scene centre (fixed, grid origin), the centre of mass of the system or the selected body");
     addAndMakeVisible (cameraBox);
     rows.push_back ({ Row::Labelled, "Camera", &cameraBox });
     // кольца нот на сцене: вкл / выкл (вместе с подписями нот колец)
@@ -819,9 +826,60 @@ void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*)
     rebuildBodies();
 }
 
+// Меню сцен. В 3D — три: Planets и Math (списки dev-панели Scene) и scenarioBox — Old, остальные сцены со
+// старыми разделами; в 2D — одно scenarioBox со всеми. Номер пункта — номер сценария + 1; сцена — в одном меню.
+void MidiPanel::fillScenarioBox()
+{
+    std::vector<bool> listed ((size_t) tb::kNumScenarios, false);
+#if THREEBODY_FILAMENT
+    const auto& vis = celestial::Visuals::get();
+    for (const auto& [box, l] : { std::pair { &planetsBox, &vis.planets }, std::pair { &mathBox, &vis.math } })
+    {
+        box->clear (juce::dontSendNotification);
+        for (const int i : *l)
+            if (i >= 0 && i < tb::kNumScenarios && ! listed[(size_t) i])
+            {
+                box->addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
+                listed[(size_t) i] = true;
+            }
+    }
+    shownListsGen = vis.listsGeneration();
+#endif
+    scenarioBox.clear (juce::dontSendNotification);
+    juce::String head;   // заголовок раздела — перед первой его сценой (раздел, где всё разобрано, не показывается)
+    for (int i = 0; i < tb::kNumScenarios; ++i)
+    {
+        if (i == 0)                 head = "Classic";
+        if (i == tb::kFirstFigure)  head = "Three-body figures";
+        if (i == tb::kFirstMusic)   head = "Music systems";
+        if (i == tb::kFirstBetween) head = "Between stars";
+        if (i == tb::kFirstCosmic)  head = "Cosmic figures";
+        if (listed[(size_t) i]) continue;
+        if (head.isNotEmpty()) { scenarioBox.addSectionHeading (head); head = {}; }
+        scenarioBox.addItem (tb::scenarioLabel ((tb::Scenario) i), i + 1);
+    }
+    showScenario();
+}
+
+// текущая сцена — выбрана в том меню, где она есть; в остальных — «—» (пустое меню — «empty» и неактивно)
+void MidiPanel::showScenario()
+{
+    const int id = (int) processor.getConfig().scenario + 1;
+    for (auto* box : { &planetsBox, &mathBox, &scenarioBox })
+    {
+        const bool has = box->indexOfItemId (id) >= 0;
+        box->setSelectedId (has ? id : 0, juce::dontSendNotification);
+        box->setTextWhenNothingSelected (box->getNumItems() > 0 ? "-" : "empty");
+        box->setEnabled (box->getNumItems() > 0);
+    }
+}
+
 void MidiPanel::timerCallback()
 {
     processor.copySnapshot (snap);
+#if THREEBODY_FILAMENT
+    if (celestial::Visuals::get().listsGeneration() != shownListsGen) fillScenarioBox(); // списки правят в dev-панели
+#endif
     // клик по телу на сцене выделяет его — показать его карточку
     if (processor.selectedBody() != shownBody)
     {
@@ -861,8 +919,7 @@ void MidiPanel::fixViewState()
 
 void MidiPanel::refreshSystemControls()
 {
-    const auto& cfg = processor.getConfig();
-    scenarioBox.setSelectedId ((int) cfg.scenario + 1, juce::dontSendNotification);
+    showScenario();
 
     fixViewState();
     if (onViewChanged) onViewChanged();
@@ -872,9 +929,10 @@ void MidiPanel::refreshCameraBox()
 {
     cameraBox.clear (juce::dontSendNotification);
     cameraBox.addItem ("Scene centre", 1);
+    cameraBox.addItem ("Centre of mass", 3);
     cameraBox.addItem ("Selected body", 2);
     const int follow = processor.getViewState().getProperty ("follow", -2);
-    cameraBox.setSelectedId (follow == -3 ? 2 : 1, juce::dontSendNotification);
+    cameraBox.setSelectedId (follow == -3 ? 2 : follow == -4 ? 3 : 1, juce::dontSendNotification);
 }
 
 void MidiPanel::rebuildBodies()

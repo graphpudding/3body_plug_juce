@@ -2,6 +2,7 @@
 #include "core/Scenarios.h"
 #include "Scene3DData.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace celestial
@@ -292,6 +293,9 @@ void Visuals::resetToDefaults()
     const auto root = assetRoot;
     scenes.clear();
     tweaks = {};
+    planets.clear();
+    math.clear();
+    ++listsGen;
     fromJson (juce::JSON::parse (juce::String (kDefaults)));
     assetRoot = root;
     save();
@@ -308,6 +312,23 @@ SceneVis& Visuals::edit (int scene, int bodies)
     auto& s = scenes[scene];
     if ((int) s.bodies.size() < bodies) s.bodies.resize ((size_t) bodies);
     return s;
+}
+
+SceneList Visuals::listOf (int scene) const
+{
+    if (std::find (planets.begin(), planets.end(), scene) != planets.end()) return SceneList::Planets;
+    if (std::find (math.begin(), math.end(), scene) != math.end()) return SceneList::Math;
+    return SceneList::None;
+}
+
+void Visuals::setList (int scene, SceneList to)
+{
+    if (listOf (scene) == to) return;
+    for (auto* l : { &planets, &math }) l->erase (std::remove (l->begin(), l->end(), scene), l->end());
+    if (to == SceneList::Planets) planets.push_back (scene);
+    if (to == SceneList::Math) math.push_back (scene);
+    ++listsGen;
+    save();
 }
 
 #define TB_TWEAKS(X) X (bloom) X (ibl) X (starLight) X (term) X (shipKey) X (shipFill) X (halo) X (flame) X (flameLen) \
@@ -330,9 +351,25 @@ void Visuals::fromJson (const juce::var& v)
             s.env = p.value["env"].toString();
             if (auto* bodies = p.value["bodies"].getArray())
                 for (const auto& b : *bodies)
-                    s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f) });
+                    s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
+                                          num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f) });
+            s.space = num (p.value, "space", 1.0f);
             if (const int key = sceneFromName (p.name.toString()); key >= 0) scenes[key] = s;
         }
+    // списки меню: есть в JSON — заменяют прежние целиком (файл этого компьютера — поверх kDefaults)
+    const auto readList = [&v] (const char* name, std::vector<int>& to)
+    {
+        auto* arr = v[name].getArray();
+        if (arr == nullptr) return;
+        to.clear();
+        for (const auto& n : *arr)
+            if (const int key = sceneFromName (n.toString()); key >= 0 && std::find (to.begin(), to.end(), key) == to.end())
+                to.push_back (key);
+    };
+    readList ("planets", planets);
+    readList ("math", math);
+    for (const int k : planets) math.erase (std::remove (math.begin(), math.end(), k), math.end()); // сцена — в одном списке
+    ++listsGen;
 }
 
 juce::String Visuals::toJson() const
@@ -353,14 +390,25 @@ juce::String Visuals::toJson() const
             bo->setProperty ("asset", b.asset);
             bo->setProperty ("size", (double) b.size);
             bo->setProperty ("spin", (double) b.spin);
+            // опоры — только заданные (в JSON нет — как в сценарии)
+            if (b.field != 1.0f) bo->setProperty ("field", (double) b.field);
+            if (b.orbitSize != 1.0f) bo->setProperty ("orbitSize", (double) b.orbitSize);
+            if (b.orbitShape >= 0.0f) bo->setProperty ("orbitShape", (double) b.orbitShape);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);
+        if (s.space != 1.0f) o->setProperty ("space", (double) s.space);
         sc->setProperty (sceneName (key), juce::var (o));
     }
     auto* root = new juce::DynamicObject();
     root->setProperty ("tweaks", juce::var (t));
     root->setProperty ("scenes", juce::var (sc));
+    for (const auto& [name, l] : { std::pair { "planets", &planets }, std::pair { "math", &math } })
+    {
+        juce::Array<juce::var> names;
+        for (const int k : *l) names.add (sceneName (k));
+        root->setProperty (name, names);
+    }
     return juce::JSON::toString (juce::var (root), true);
 }
 

@@ -85,12 +85,17 @@ struct BodyVis
     juce::String asset;     // id ассета; пусто — по умолчанию
     float size = 1.0f;      // множитель видимого размера (физика не меняется)
     float spin = 1.0f;      // множитель скорости вращения
+    // опоры сцены (не вид: меняют ноты и физику) — ручки в карточке тела считаются от них
+    float field = 1.0f;      // носитель: размер нотного поля × авто
+    float orbitSize = 1.0f;  // полуось орбиты × сценарий
+    float orbitShape = -1.0f; // e орбиты; < 0 — как в сценарии
 };
 
 struct SceneVis
 {
     juce::String env;       // id окружения; пусто — по умолчанию
     std::vector<BodyVis> bodies; // по номеру тела в сценарии
+    float space = 1.0f;     // опора: размер колец Space × авто
 };
 
 // Общие ручки вида (все сценарии). Значения по умолчанию — из эталонной сцены друга (previews/filament_test/index.html).
@@ -105,6 +110,9 @@ struct Tweaks
     float skyBrightness = 1.5f, starBrightness = 3.0f, starDensity = 1.5f, starSize = 0.07f, skyYaw = 0.0f, skyPitch = 0.0f;
 };
 
+// Списки меню сцен (dev-панель Scene): сцена — в одном из них или ни в одном (тогда — в разделе Old).
+enum class SceneList { None, Planets, Math };
+
 class Visuals
 {
 public:
@@ -113,9 +121,13 @@ public:
     std::map<int, SceneVis> scenes; // ключ — номер сценария
     Tweaks tweaks;
     juce::String assetRoot;         // папка библиотеки (только этот компьютер; в kDefaults не идёт)
+    std::vector<int> planets, math; // номера сценариев в порядке добавления
 
     const SceneVis* find (int scene) const;
     SceneVis& edit (int scene, int bodies); // создать запись, если нет; не меньше bodies тел
+    SceneList listOf (int scene) const;
+    void setList (int scene, SceneList);    // убирает из другого списка; сохраняет файл
+    int listsGeneration() const { return listsGen; } // меняется при правке списков — меню сцен перестраивается
     void save();                            // в visuals.json
     void resetToDefaults();
     juce::String toJson() const;            // как в файле — вставить в kDefaults (Celestial.cpp)
@@ -123,5 +135,6 @@ public:
 private:
     Visuals();
     void fromJson (const juce::var&);
+    int listsGen = 0;
 };
 } // namespace celestial
