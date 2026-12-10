@@ -295,6 +295,9 @@ if(THREEBODY_FILAMENT)
   # <app data>/3BodyMIDI3D/celestial-<версия> при первом открытии — см. Celestial.cpp)
   file(GLOB S3D_CELESTIAL ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/celestial/*)
   list(APPEND S3D_TEXTURES ${S3D_CELESTIAL})
+  # шрифт интерфейса (Quicksand, OFL) — src/ui/Fonts.h
+  file(GLOB S3D_FONTS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/fonts/*.ttf)
+  list(APPEND S3D_TEXTURES ${S3D_FONTS})
   juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
   set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # 3D — теперь основной плагин, в DAW — «ThreeBody MIDI» (до 0.3.1 — «3Body MIDI»): код и bundle ID те же,

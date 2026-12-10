@@ -3,6 +3,10 @@
 #include "MidiProcessor.h"
 #include "MidiPanel.h"
 #include "BodyStrip.h"
+#include "BodyDrum.h"
+#include "SystemPicker.h"
+#include "Hud.h"
+#include "SynthCorner.h"
 #include "ui/Theme.h"
 #include "ui/SceneView.h"
 
@@ -40,12 +44,19 @@ private:
         }
     } fakeAudio;
     juce::Component* sceneDev = nullptr; // dev-хук THREEBODY_SCENE_DEV
-    BodyStrip strip;
+    BodyDrum strip; // тела — барабаном вдоль левого края (прежняя полоса плашек — BodyStrip.h)
+    SystemButton systemButton;   // слева сверху: текущая система, клик — меню систем поверх сцены
+    TimeStrip timeStrip;         // сверху по центру: скорость времени
+    Transport transport;         // под сценой по центру: play / pause, reset
+    ViewIcons viewIcons;         // справа сверху: кольца нот, 3D, камера, dev-окна
+    juce::TooltipWindow tooltips { this, 600 };
+    SynthCorner synthCorner;     // правый нижний угол: синт выделенного извлекателя
+    SystemPicker systemPicker;
     juce::Viewport viewport;
     juce::OpenGLContext glContext;
 
     static constexpr int kPanelWidth = 270;
-    static constexpr int kDockHeight = 208; // панель — док внизу окна: сцена сверху целиком
+    static constexpr int kDockHeight = 150; // панель — док внизу окна: сцена сверху целиком
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThreeBodyMidiEditor)
 };

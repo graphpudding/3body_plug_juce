@@ -46,6 +46,11 @@ public:
 
 private:
     struct V3 { float x = 0, y = 0, z = 0; };
+public:
+    // ассет библиотеки, которым тело i нарисовано в последнем 3D-кадре (для иконок в интерфейсе); −1 — нет
+    int bodyAssetIndex (int i) const { return i >= 0 && i < tb::kMaxBodies ? visAsset[i] : -1; }
+private:
+    int visAsset[tb::kMaxBodies];
     struct Projected { float x = 0, y = 0, depth = 0, scale = 0; bool visible = false; };
 
     void timerCallback() override;

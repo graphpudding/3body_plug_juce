@@ -14,12 +14,12 @@ namespace {
 constexpr int kPad = 14;
 constexpr int kLabelH = 15;
 constexpr int kCtrlH = 22;
-constexpr int kLabelW = 46; // подписи строк карточки — словами (Shape, Size, Rings…)
+constexpr int kLabelW = 58; // подписи строк карточки — словами (Shape, Size, Rings…)
 
 void styleSlider (juce::Slider& s)
 {
     s.setSliderStyle (juce::Slider::LinearHorizontal);
-    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, kCtrlH);
+    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, kCtrlH);
 }
 } // namespace
 
@@ -28,6 +28,8 @@ void styleSlider (juce::Slider& s)
 class MidiPanel::BodyCard : public juce::Component
 {
 public:
+    struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; juce::String group;
+                 bool breakBefore = false; int span = 1; int labelW = -1; };
     BodyCard (ThreeBodyMidiProcessor& p, int index, const tb::Body& pristine, bool advanced)
         : processor (p), idx (index)
     {
@@ -103,8 +105,8 @@ public:
             size.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
             size.updateText();
             shape.onValueChange = size.onValueChange = [this] { processor.setBodyOrbit (idx, shape.getValue(), size.getValue()); };
-            rows.push_back ({ "Shape", &shape });
-            rows.push_back ({ "Size", &size });
+            rows.push_back ({ MidiPanel::kHud ? "Orbit" : "Shape", &shape });
+            rows.push_back ({ MidiPanel::kHud ? "Distance" : "Size", &size });
         }
 
         // масса и скорость ломают орбиты — только в режиме «Mass & speed (risky)»
@@ -115,7 +117,7 @@ public:
             rows.push_back ({ "Mass", &mass });
             rows.push_back ({ "Speed", &speed });
         }
-        if (! isCentre) rows.push_back ({ "Role", &role });
+        if (! isCentre && ! MidiPanel::kHud) rows.push_back ({ "Role", &role }); // в HUD роль — в барабане тел
 
         if (isCentre)
         {
@@ -131,7 +133,7 @@ public:
                 processor.setSpaceMode ((tb::SpaceMode) juce::jlimit (0, 2, spaceModeBox.getSelectedId() - 1));
                 if (onStructureChanged) onStructureChanged();
             };
-            rows.push_back ({ "Mode", &spaceModeBox });
+            if (! MidiPanel::kHud) rows.push_back ({ "Mode", &spaceModeBox }); // в HUD режим Space — в барабане тел
 
             overButton.setToggleState (p.spaceOver(), juce::dontSendNotification);
             overButton.setTooltip ("Off: Space plays only outside the carrier fields. On: also over them, as one more note. "
@@ -165,7 +167,7 @@ public:
                 processor.setBodySplit (idx, splitButton.getToggleState());
                 if (onStructureChanged) onStructureChanged();
             };
-            rows.push_back ({ "", &splitButton, kCtrlH, true });
+            if (! MidiPanel::kHud) rows.push_back ({ "", &splitButton, kCtrlH, true });
 
             muteButton.setClickingTogglesState (true);
             muteButton.setToggleState (cfg.mute, juce::dontSendNotification);
@@ -178,9 +180,45 @@ public:
 #endif
         }
 
+        if (MidiPanel::kHud)
+        {
+            // Разделы рядом: гармония (лад, тоника, октавы, сдвиг, клавиши, порядок), физика (форма орбиты, расстояние,
+            // предел колец, их шаг; у извлекателя — ещё то, как полёт управляет звуком), синт (выбор и ручки).
+            auto ord = [this] (const Row& r)
+            {
+                static const char* const harmony[] { "Scale", "Root", "Octaves", "Shift", "Keys", "Order" };
+                for (int k = 0; k < 6; ++k) if (r.label == harmony[k]) return k;
+                if (r.label == "Orbit") return 10;
+                if (r.label == "Distance") return 11;
+                if (r.comp == &mass) return 12;
+                if (r.comp == &speed) return 13;
+                if (r.label == "Rings") return 14;
+                if (r.label == "Spacing") return 15;
+#if THREEBODY_SOUND
+                for (size_t k = 0; k < soundKnobs.size(); ++k) if (r.comp == &soundKnobs[k]) return 16 + (int) k;
+#endif
+                return 30;
+            };
+            std::stable_sort (rows.begin(), rows.end(), [&] (const Row& a, const Row& b) { return ord (a) < ord (b); });
+            // синт извлекателя — отдельный блок в правом нижнем углу окна (SynthCorner.h)
+            int last = -1;
+            for (auto& r : rows)
+            {
+                const int o = ord (r);
+                const int gr = o < 10 ? 0 : o < 30 ? 1 : 2;
+                if (gr != last) r.group = gr == 0 ? "HARMONY" : gr == 1 ? "PHYSICS" : extractor ? "SYNTH" : "SPACE";
+                else if (r.label == "Keys") { r.breakBefore = true; }
+                if (r.label == "Keys") r.h = 64;
+                if (r.label == "Spacing") { r.breakBefore = true; r.labelW = 116; r.h = 100; }
+                else if (gr == 1) r.labelW = 118; // значок + название словами
+                last = gr;
+            }
+            muteButton.setVisible (false); // Mute — роль в барабане тел
+        }
         for (auto& r : rows)
             addAndMakeVisible (r.comp);
         buildRoutes (p.outputMode() == tb::MidiOutMode::Mpe);
+        if (MidiPanel::kHud) routes.clear(); // разводка MIDI — не в панели
     }
 
     // строка извлекателя: канал и что играет сейчас
@@ -193,27 +231,103 @@ public:
     // Док внизу окна: содержимое карточки идёт колонками высотой wrapH (0 — одной колонкой, как в боковой панели)
     int wrapH = 0;
     static constexpr int kCardColW = 212;
-    struct Flow { std::vector<juce::Point<int>> rows; juce::Point<int> orbit, routes, live; int cols = 1; };
+    int colWidth = kCardColW; // в HUD колонки растягиваются на всю ширину панели (fitWidth)
+    void fitWidth (int avail)
+    {
+        colWidth = kCardColW;
+        // Space — компактный блок слева (нота или аккорд), на всю ширину не растягивается
+        const bool compact = isCentre && processor.spaceMode() == tb::SpaceMode::Fill; // Space Fill: нота или аккорд
+        colWidth = compact ? 300 : juce::jmax (kCardColW, avail / juce::jmax (1, flow().cols));
+    }
+    // Появление карточки: строки всплывают веером — по колонкам слева направо и сверху вниз (reveal 0…1)
+    float reveal = 1.0f;
+    static constexpr float kRevealSec = 0.62f;
+    float appearAt (int x, int y) const
+    {
+        if (reveal >= 1.0f) return 1.0f;
+        const float delay = 0.05f * (float) (x / juce::jmax (1, colWidth)) + 0.028f * (float) juce::jmax (0, (y - kTop0) / 27);
+        const float e = juce::jlimit (0.0f, 1.0f, (reveal * kRevealSec - delay) / 0.24f);
+        return e * e * (3.0f - 2.0f * e);
+    }
+    void applyReveal()
+    {
+        const auto fl = flow();
+        for (size_t k = 0; k < rows.size(); ++k)
+        {
+            const float e = appearAt (fl.rows[k].x, fl.rows[k].y);
+            rows[k].comp->setAlpha (e);
+            rows[k].comp->setTransform (e < 1.0f ? juce::AffineTransform::translation (0.0f, (1.0f - e) * 9.0f) : juce::AffineTransform());
+        }
+        repaint();
+    }
+    void startReveal() { reveal = 0.0f; applyReveal(); }
+    bool advanceReveal (float dt) // true — ещё идёт
+    {
+        if (reveal >= 1.0f) return false;
+        reveal = juce::jmin (1.0f, reveal + dt / kRevealSec);
+        applyReveal();
+        return reveal < 1.0f;
+    }
+
+    static int gap() { return MidiPanel::kHud ? 5 : 4; }
+    int labelWOf (const Row& r) const { return r.labelW > 0 ? r.labelW : kLabelW; }
+    juce::String shownLabel (const Row& row) const
+    {
+        return row.label == "Orbit" ? "Orbit shape" : row.label == "Distance" ? "Ellipse distance"
+             : row.label == "Rings" ? "Max distance" : row.label == "Speed" && row.comp != &speed ? "By speed"
+             : row.label == "Turns" ? "By turns" : row.label == "Pan" ? "By position" : row.label;
+    }
+    // HUD, строки со значком: подпись — по самой длинной в своей колонке, чтобы подпись, ползунок и число шли ровной
+    // сеткой без пустот (у графика Spacing — своя ширина)
+    template <typename FlowT> int gridLabelW (const FlowT& fl, size_t k) const
+    {
+        const auto& row = rows[k];
+        if (! MidiPanel::kHud || row.labelW <= 0 || row.label == "Spacing") return labelWOf (row);
+        float w = 0;
+        for (size_t q = 0; q < rows.size(); ++q)
+            if (rows[q].labelW > 0 && rows[q].label != "Spacing" && fl.rows[q].x == fl.rows[k].x)
+                w = juce::jmax (w, juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (11.5f)), shownLabel (rows[q])));
+        return juce::roundToInt (w) + 24 + 14;
+    }
+    bool hasSpacingRow() const { for (const auto& r : rows) if (r.label == "Spacing") return true; return false; }
+    struct Flow { std::vector<juce::Point<int>> rows; juce::Point<int> orbit, routes, live; int cols = 1;
+                  std::vector<std::pair<juce::Point<int>, juce::String>> heads; };
+    static constexpr int kTop0 = MidiPanel::kHud ? 6 : 26; // в HUD у карточки нет строки с именем (оно — в барабане)
     Flow flow() const
     {
         Flow f;
-        int col = 0, y = 26;
+        int col = 0, y = kTop0, maxCol = 0;
+        bool grouped = false;
         auto put = [&] (int h)
         {
-            if (wrapH > 0 && y > 26 && y + h > wrapH) { ++col; y = 26; }
-            const juce::Point<int> p (col * kCardColW, y);
+            if (wrapH > 0 && y > kTop0 + (grouped ? 18 : 0) && y + h > wrapH) { ++col; y = kTop0 + (grouped ? 18 : 0); }
+            const juce::Point<int> p (col * colWidth, y);
             y += h;
+            maxCol = juce::jmax (maxCol, col);
             return p;
         };
-        for (const auto& r : rows) f.rows.push_back (put (r.h + 4));
-        if (orbits) f.orbit = put (orbitHeight());
+        for (const auto& r : rows)
+        {
+            if (r.group.isNotEmpty()) // новый раздел — с новой колонки, с заголовком
+            {
+                if (&r != &rows.front()) ++col;
+                y = kTop0;
+                f.heads.push_back ({ { col * colWidth, y }, r.group });
+                y += 18;
+                grouped = true;
+            }
+            else if (r.breakBefore && y > kTop0 + (grouped ? 18 : 0)) { ++col; y = kTop0 + (grouped ? 18 : 0); }
+            f.rows.push_back (put (r.h + gap()));
+            maxCol = juce::jmax (maxCol, col + r.span - 1);
+        }
+        if (orbits && ! MidiPanel::kHud) f.orbit = put (orbitHeight());
         if (! routes.empty()) f.routes = put (routesHeight());
-        if (extractor) f.live = put (liveHeight());
-        f.cols = col + 1;
+        if (extractor && ! MidiPanel::kHud) f.live = put (liveHeight());
+        f.cols = maxCol + 1;
         return f;
     }
-    int colW() const { return wrapH > 0 ? kCardColW : getWidth(); }
-    int getIdealWidth() const { return flow().cols * kCardColW; }
+    int colW() const { return wrapH > 0 ? colWidth : getWidth(); }
+    int getIdealWidth() const { return flow().cols * colWidth; }
 
     // Разводка MIDI: какой извлекатель из какого поля на какой канал (режим Channels; в MPE — каналы на лету).
     void buildRoutes (bool mpe)
@@ -269,7 +383,7 @@ public:
         const auto& b = snap.bodies[idx];
         juce::String text;
         bool warn = false;
-        if (isRoot) text = "Shape / Size: every orbit around this body";
+        if (isRoot) text = MidiPanel::kHud ? "Orbit shape and ellipse distance change every orbit around this body" : "Shape / Size: every orbit around this body";
         else if (b.orbitLoose) text = "Shape: swirl (0) or dive (right) between stars";
         else if (b.targetA > 0 && b.ringCarrier >= 0 && b.ringCarrier < snap.count)
         {
@@ -331,33 +445,72 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (theme::control.withAlpha (0.6f));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (extractor ? colour.withAlpha (0.45f) : theme::line);
-        g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
-
-        g.setColour (colour.withAlpha (0.4f));
-        g.fillEllipse (8.0f, 6.0f, 14.0f, 14.0f);
-        g.setColour (colour);
-        g.fillEllipse (11.0f, 9.0f, 8.0f, 8.0f);
-        g.setColour (theme::text);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         const int cw = colW();
         const auto fl = flow();
-        g.drawText (name, 28, 4, cw - (extractor ? 96 : 36), 18, juce::Justification::centredLeft);
+        if (! MidiPanel::kHud)
+        {
+            g.setColour (theme::control.withAlpha (0.6f));
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (extractor ? colour.withAlpha (0.45f) : theme::line);
+            g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+
+            g.setColour (colour.withAlpha (0.4f));
+            g.fillEllipse (8.0f, 6.0f, 14.0f, 14.0f);
+            g.setColour (colour);
+            g.fillEllipse (11.0f, 9.0f, 8.0f, 8.0f);
+            g.setColour (theme::text);
+            g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            g.drawText (name, 28, 4, cw - (extractor ? 96 : 36), 18, juce::Justification::centredLeft);
+        }
+        // заголовки разделов (HUD): короткая цветная метка и название
+        for (const auto& h : fl.heads)
+        {
+            const float e = appearAt (h.first.x, h.first.y);
+            const FadeScope fade (g, e);
+            g.setColour (colour.withAlpha (0.9f));
+            g.fillRoundedRectangle ((float) h.first.x + 8.0f, (float) h.first.y + 4.0f, 3.0f, 9.0f, 1.5f);
+            g.setColour (theme::text.withAlpha (0.85f));
+            g.setFont (theme::font (10.5f, theme::Weight::Bold, 0.22f));
+            g.drawText (h.second, h.first.x + 17, h.first.y, cw - 24, 16, juce::Justification::centredLeft);
+        }
 
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
         for (size_t k = 0; k < rows.size(); ++k)
-            g.drawText (rows[k].label, fl.rows[k].x + 8, fl.rows[k].y, kLabelW - 4, kCtrlH, juce::Justification::centredLeft);
+        {
+            const auto& row = rows[k];
+            if (MidiPanel::kHud && row.wide) continue;
+            const int lx = fl.rows[k].x + 8, ly = fl.rows[k].y, lw = gridLabelW (fl, k);
+            const float e = appearAt (fl.rows[k].x, fl.rows[k].y);
+            const FadeScope fade (g, e);
+            if (! MidiPanel::kHud || row.labelW <= 0)
+            {
+                g.setColour (theme::dim);
+                g.setFont (juce::FontOptions (12.0f));
+                g.drawText (row.label, lx, ly, lw - 4, kCtrlH, juce::Justification::centredLeft);
+                continue;
+            }
+            // физика: значок и название словами — три «расстояния» читаются по-разному
+            const juce::String shown = shownLabel (row);
+            drawRowIcon (g, row, juce::Rectangle<float> ((float) lx, (float) ly + 2.0f, 18.0f, 18.0f));
+            g.setColour (theme::dim);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawText (shown, lx + 24, ly, lw - 26, kCtrlH, juce::Justification::centredLeft);
+            if (row.label == "Spacing" && orbits)
+            {
+                g.setColour (orbitWarn ? juce::Colour (0xffe0a050) : theme::dim.withAlpha (0.75f));
+                g.setFont (juce::FontOptions (10.5f));
+                g.drawFittedText (orbitText, lx, ly + kCtrlH + 4, lw - 8, row.h - kCtrlH - 6, juce::Justification::topLeft, 5, 0.9f);
+            }
+        }
 
-        if (orbits)
+        if (orbits && ! MidiPanel::kHud)
         {
             g.setColour (orbitWarn ? juce::Colour (0xffe0a050) : theme::dim);
             g.setFont (juce::FontOptions (11.5f));
             g.drawFittedText (orbitText, fl.orbit.x + 8, fl.orbit.y, cw - 16, 16, juce::Justification::centredLeft, 1, 0.7f);
         }
-        if (pinned)
+        if (pinned && ! MidiPanel::kHud)
         {
             g.setColour (theme::dim);
             g.setFont (juce::FontOptions (11.0f));
@@ -381,7 +534,7 @@ public:
                 y += 16;
             }
         }
-        if (extractor)
+        if (extractor && ! MidiPanel::kHud)
         {
             const int x = fl.live.x, y = fl.live.y;
             g.setColour (theme::dim);
@@ -400,16 +553,81 @@ public:
         muteButton.setBounds (cw - 60, 4, 52, 18);
         for (size_t k = 0; k < rows.size(); ++k)
         {
-            const juce::Rectangle<int> line (fl.rows[k].x + 8, fl.rows[k].y, cw - 16, rows[k].h);
-            rows[k].comp->setBounds (rows[k].wide ? line : line.withTrimmedLeft (kLabelW));
+            const juce::Rectangle<int> line (fl.rows[k].x + 8, fl.rows[k].y, cw * rows[k].span - 16, rows[k].h);
+            rows[k].comp->setBounds (rows[k].wide ? line : line.withTrimmedLeft (gridLabelW (fl, k)));
         }
     }
 
     std::function<void()> onStructureChanged;
     int bodyIndex() const { return idx; }
 
+    // значки строк раздела «Физика»: что именно меняет ручка
+    void drawRowIcon (juce::Graphics& g, const Row& row, juce::Rectangle<float> r) const
+    {
+        const auto c = r.getCentre();
+        const juce::PathStrokeType pen (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        g.setColour (colour.interpolatedWith (theme::text, 0.45f).withAlpha (0.9f));
+        if (row.label == "Orbit") // форма орбиты: вытянутый эллипс и тело в фокусе
+        {
+            g.drawEllipse (c.x - 8.5f, c.y - 4.5f, 17.0f, 9.0f, 1.2f);
+            g.fillEllipse (c.x - 6.0f, c.y - 1.8f, 3.6f, 3.6f);
+        }
+        else if (row.label == "Distance") // расстояние по эллипсу: две вложенные орбиты и стрелки между ними
+        {
+            g.drawEllipse (c.x - 8.5f, c.y - 6.0f, 17.0f, 12.0f, 1.2f);
+            g.drawEllipse (c.x - 4.0f, c.y - 2.8f, 8.0f, 5.6f, 1.0f);
+            g.drawLine (c.x + 4.6f, c.y, c.x + 7.6f, c.y, 1.2f);
+        }
+        else if (row.label == "Rings") // предел: круг-граница, радиус до неё
+        {
+            juce::Path circle; circle.addEllipse (c.x - 8.0f, c.y - 8.0f, 16.0f, 16.0f);
+            juce::Path dashed; const float d[] { 2.5f, 2.5f };
+            pen.createDashedStroke (dashed, circle, d, 2);
+            g.fillPath (dashed);
+            g.fillEllipse (c.x - 1.6f, c.y - 1.6f, 3.2f, 3.2f);
+            g.drawLine (c.x, c.y, c.x + 7.5f, c.y, 1.2f);
+        }
+        else if (row.label == "Spacing") // шаг колец: линии сгущаются
+        {
+            for (float dy : { -7.0f, -2.0f, 2.0f, 5.0f, 7.0f }) g.drawLine (c.x - 7.0f, c.y + dy, c.x + 7.0f, c.y + dy, 1.0f);
+        }
+        else if (row.label == "Bright" || row.label == "Gas") // яркость: точка с лучами
+        {
+            g.fillEllipse (c.x - 2.5f, c.y - 2.5f, 5.0f, 5.0f);
+            for (int q = 0; q < 8; ++q)
+            {
+                const float a = (float) q * juce::MathConstants<float>::pi / 4.0f;
+                g.drawLine (c.x + std::cos (a) * 5.0f, c.y + std::sin (a) * 5.0f, c.x + std::cos (a) * 8.0f, c.y + std::sin (a) * 8.0f, 1.1f);
+            }
+        }
+        else if (row.label == "Level") // громкость: столбики
+        {
+            for (int q = 0; q < 4; ++q) g.fillRoundedRectangle (c.x - 7.5f + (float) q * 4.2f, c.y + 6.0f - (float) (q + 1) * 3.2f, 2.6f, (float) (q + 1) * 3.2f, 1.0f);
+        }
+        else if (row.label == "Speed") // скорость: шевроны
+        {
+            juce::Path ch;
+            for (float dx : { -6.0f, -1.0f, 4.0f }) { ch.startNewSubPath (c.x + dx, c.y - 5.0f); ch.lineTo (c.x + dx + 4.0f, c.y); ch.lineTo (c.x + dx, c.y + 5.0f); }
+            g.strokePath (ch, pen);
+        }
+        else if (row.label == "Turns") // повороты: дуга со стрелкой
+        {
+            juce::Path arc; arc.addCentredArc (c.x, c.y + 1.0f, 6.5f, 6.5f, 0.0f, -2.2f, 1.2f, true);
+            g.strokePath (arc, pen);
+            g.fillEllipse (c.x + 4.6f, c.y - 5.2f, 3.4f, 3.4f);
+        }
+        else if (row.label == "Pan") // положение: лево — право
+        {
+            g.drawLine (c.x - 8.0f, c.y, c.x + 8.0f, c.y, 1.2f);
+            juce::Path ar; ar.startNewSubPath (c.x - 5.0f, c.y - 3.0f); ar.lineTo (c.x - 8.0f, c.y); ar.lineTo (c.x - 5.0f, c.y + 3.0f);
+            ar.startNewSubPath (c.x + 5.0f, c.y - 3.0f); ar.lineTo (c.x + 8.0f, c.y); ar.lineTo (c.x + 5.0f, c.y + 3.0f);
+            g.strokePath (ar, pen);
+            g.fillEllipse (c.x - 1.8f, c.y - 1.8f, 3.6f, 3.6f);
+        }
+        else g.fillEllipse (c.x - 2.0f, c.y - 2.0f, 4.0f, 4.0f);
+    }
+
 private:
-    struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; };
 
 #if THREEBODY_SOUND
     // встроенный звук: синт пары «этот извлекатель + поле» — поле, тип, пресет, главные ручки, сколько физики
@@ -436,7 +654,7 @@ private:
             processor.getViewState().setProperty (fieldKey, soundField.getSelectedId() - 1, nullptr);
             restructureLater();
         };
-        rows.push_back ({ "In", &soundField });
+        if (! MidiPanel::kHud) rows.push_back ({ "In", &soundField });
 
         const int t = bank.typeOf (idx, field);
         synthType.addItem ("Space VA", SoundBank::VA + 1);
@@ -449,13 +667,16 @@ private:
             processor.soundBank().setType (idx, field, synthType.getSelectedId() - 1);
             restructureLater();
         };
-        rows.push_back ({ "Synth", &synthType });
+        if (! MidiPanel::kHud) rows.push_back ({ "Synth", &synthType });
+        // HUD: синт выбирается плашкой с цветной иконкой в блоке ручек (SynthMock); скрытый список — носитель действия
+        synthMock.setSynth (t);
+        synthMock.onPickSynth = [this] (int type) { synthType.setSelectedId (type + 1, juce::sendNotificationAsync); };
 
         for (int i = 0; i < bank.numPresets (t); ++i) soundPreset.addItem (bank.presetName (t, i), i + 1);
         soundPreset.setSelectedId (bank.presetOf (idx, field, t) + 1, juce::dontSendNotification);
         soundPreset.setTooltip ("Preset of this synth. Plays when Sound is on");
         soundPreset.onChange = [this, field, t] { processor.soundBank().applyPreset (idx, field, t, soundPreset.getSelectedId() - 1); };
-        rows.push_back ({ "Preset", &soundPreset });
+        if (! MidiPanel::kHud) rows.push_back ({ "Preset", &soundPreset });
 
         auto& st = bank.params (idx, field, t);
         const juce::String pre = t == SoundBank::VA ? SoundBank::kVAPrefix : SoundBank::kNoisePrefix;
@@ -466,6 +687,11 @@ private:
             styleSlider (sl);
             sl.setTooltip (tip);
             soundAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (st, pre + id, sl));
+            if (juce::String (id) == "gain")
+            {
+                sl.textFromValueFunction = [] (double v) { return juce::String (v, 1) + " dB"; };
+                sl.updateText();
+            }
             rows.push_back ({ label, &sl });
         };
         if (t == SoundBank::Noise)
@@ -527,7 +753,7 @@ private:
             refreshNotes();
         };
         keys.setTooltip ("Notes of the scale from the tonic. Click a key: a custom scale (any key can be off, but not all)");
-        rows.push_back ({ "Keys", &keys, 20 });
+        rows.push_back ({ "Keys", &keys, MidiPanel::kHud ? 46 : 20, MidiPanel::kHud });
 
         rootBox.addItem ("Default", 1);
         for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
@@ -582,7 +808,7 @@ private:
         chordMode = true;
         keys.onChange = [this] (std::uint16_t m) { notes.chordMask = m; pushNotes(); };
         keys.setTooltip ("Notes of the chord from the tonic: every key that is on sounds together. One key: one note");
-        rows.push_back ({ "Keys", &keys, 20 });
+        rows.push_back ({ "Keys", &keys, MidiPanel::kHud ? 46 : 20, MidiPanel::kHud });
 
         rootBox.addItem ("Default", 1);
         for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
@@ -658,6 +884,7 @@ private:
     juce::Slider mass, speed, field, shape, size;
     juce::ComboBox role, scale;
     juce::TextButton muteButton { "Mute" };
+    SynthMock synthMock;
     std::vector<Row> rows;
 };
 
@@ -670,7 +897,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     fixViewState();
 
     // ── система ──
-    header ("3-Body MIDI");
+    if (! kHud) header ("3-Body MIDI");
     fillScenarioBox();
     for (auto* box : { &planetsBox, &mathBox, &scenarioBox })
     {
@@ -682,6 +909,8 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
             showScenario(); // выбранная сцена — в своём меню, в двух других «—»
         };
     }
+    if (! kHud)
+    {
 #if THREEBODY_FILAMENT
     // три меню сцен: списки Planets и Math (раскладывает dev-панель Scene) и Old — всё остальное
     addAndMakeVisible (planetsBox);
@@ -695,17 +924,21 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     rows.push_back ({ Row::Labelled, "Scenario", &scenarioBox });
 #endif
 
+    }
     playButton.setClickingTogglesState (true);
     playButton.onStateChange = [this] { playButton.setButtonText (playButton.getToggleState() ? "Pause" : "Play"); };
     playAttachment = std::make_unique<ButtonAttachment> (processor.getAPVTS(), mid::run, playButton);
     resetButton.onClick = [this] { processor.resetSystem(); };
-    addAndMakeVisible (playButton);
-    addAndMakeVisible (resetButton);
-    rows.push_back ({ Row::Pair, {}, &playButton, &resetButton, 28 });
+    if (! kHud)
+    {
+        addAndMakeVisible (playButton);
+        addAndMakeVisible (resetButton);
+        rows.push_back ({ Row::Pair, {}, &playButton, &resetButton, 28 });
+        makeSlider (mid::timeSpeed, "Time speed");
+    }
 
-    makeSlider (mid::timeSpeed, "Time speed");
-
-    // ── вид ──
+    // ── вид ── (в HUD — значки справа сверху; кнопки остаются невидимыми носителями действий dev-окон)
+    const size_t viewFrom = rows.size();
     header ("View");
     cameraBox.onChange = [this]
     {
@@ -762,9 +995,15 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     addAndMakeVisible (sceneDevButton);
     rows.push_back ({ Row::Single, {}, &sceneDevButton });
 #endif
+    if (kHud)
+    {
+        for (size_t i = viewFrom; i < rows.size(); ++i)
+            for (auto* c : { rows[i].a, rows[i].b }) if (c != nullptr) c->setVisible (false);
+        rows.resize (viewFrom);
+    }
 
-
-    // ── ноты ──
+    // ── ноты, звук, Mass & speed ── (в HUD — в окне общих настроек: значок-шестерёнка справа сверху, Hud.h)
+    const size_t globalsFrom = rows.size();
     header ("Notes");
     makeCombo (mid::scale, "Scale");
     makeSlider (mid::root, "Root");
@@ -789,6 +1028,12 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     };
     addAndMakeVisible (advancedButton);
     rows.push_back ({ Row::Single, {}, &advancedButton });
+    if (kHud)
+    {
+        for (size_t i = globalsFrom; i < rows.size(); ++i)
+            for (auto* c : { rows[i].a, rows[i].b }) if (c != nullptr) c->setVisible (false);
+        rows.resize (globalsFrom);
+    }
 
     processor.addChangeListener (this);
     refreshSystemControls();
@@ -961,6 +1206,21 @@ void MidiPanel::refreshCameraBox()
 void MidiPanel::rebuildBodies()
 {
     refreshCameraBox();
+    // сменилось тело или его роль — прежний вид панели плавно гаснет поверх нового, новый всплывает веером
+    int key = processor.selectedBody() * 16;
+    {
+        const auto& sys = processor.getBaseSystem();
+        const int sel = processor.selectedBody();
+        key += sel == ThreeBodyMidiProcessor::kSpace ? 8 + (int) processor.spaceMode() : sel >= 0 && sel < sys.count ? (int) sys[sel].role : 0;
+        key += 4096 * (int) processor.getConfig().scenario;
+    }
+    const bool animate = kHud && animKey != -1 && key != animKey && isShowing() && getWidth() > 0;
+    if (animate)
+    {
+        ghost = createComponentSnapshot (getLocalBounds(), true, 1.0f);
+        ghostAlpha = 1.0f;
+    }
+    animKey = key;
     cards.clear();
     const auto& cfg = processor.getConfig();
     const auto pristine = tb::buildScenario (cfg.scenario, cfg.randomize, cfg.seed, true);
@@ -973,7 +1233,8 @@ void MidiPanel::rebuildBodies()
 
     for (int i : order)
     {
-        auto card = std::make_unique<BodyCard> (processor, i, i < pristine.count ? pristine[i] : pristine.space, advancedButton.getToggleState());
+        auto card = std::make_unique<BodyCard> (processor, i, i < pristine.count ? pristine[i] : pristine.space,
+                                                kHud ? (bool) processor.getViewState().getProperty ("advanced", false) : advancedButton.getToggleState());
         card->onStructureChanged = [this]
         {
             juce::Component::SafePointer<MidiPanel> self (this);
@@ -983,6 +1244,32 @@ void MidiPanel::rebuildBodies()
         cards.push_back (std::move (card));
     }
     layoutRows();
+    if (animate)
+    {
+        for (auto& c : cards) c->startReveal();
+        anim.last = juce::Time::getMillisecondCounterHiRes();
+        anim.tick = [this]
+        {
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const float dt = (float) juce::jlimit (0.0, 0.05, (now - anim.last) / 1000.0);
+            anim.last = now;
+            bool busy = false;
+            if (ghostAlpha > 0.0f) { ghostAlpha = juce::jmax (0.0f, ghostAlpha - dt / 0.20f); busy = busy || ghostAlpha > 0.0f; if (ghostAlpha <= 0.0f) ghost = {}; }
+            for (auto& c : cards) busy = c->advanceReveal (dt) || busy;
+            repaint();
+            if (! busy) anim.stopTimer();
+        };
+        anim.startTimerHz (60);
+    }
+}
+
+void MidiPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (ghostAlpha > 0.0f && ghost.isValid())
+    {
+        g.setOpacity (ghostAlpha);
+        g.drawImageAt (ghost, 0, 0);
+    }
 }
 
 // Док внизу окна: каждая группа (от заголовка до заголовка) — своя колонка, слева направо; группа, которая
@@ -1043,12 +1330,19 @@ void MidiPanel::layoutDock()
         }
         y += rowH (r);
     }
-    const int cardTop = top + 28;
+    const int cardTop = kHud ? top - 4 : top + 28;
     int right = x + kDockColW;
     for (auto& c : cards)
     {
         c->wrapH = bottom - cardTop;
+        if (kHud)
+        {
+            int avail = getWidth();
+            if (auto* vp = findParentComponentOfClass<juce::Viewport>(); vp != nullptr && vp->getWidth() > 0) avail = vp->getWidth();
+            c->fitWidth (avail - 2 * kPad);
+        }
         c->setBounds (x, cardTop, c->getIdealWidth(), bottom - cardTop);
+        c->resized();
         x += c->getWidth() + 8;
         right = juce::jmax (right, c->getRight());
     }
@@ -1123,7 +1417,7 @@ void MidiPanel::paint (juce::Graphics& g)
         {
             if (r.kind == Row::Header)
             {
-                const bool title = &r == &rows.front();
+                const bool title = ! kHud && &r == &rows.front();
                 g.setColour (title ? theme::text : theme::accent);
                 g.setFont (juce::FontOptions (title ? 16.0f : 12.0f, juce::Font::bold));
                 g.drawText (title ? r.text : r.text.toUpperCase(), r.x, r.y, r.w, 20, juce::Justification::centredLeft);

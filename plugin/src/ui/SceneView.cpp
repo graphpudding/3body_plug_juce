@@ -60,6 +60,7 @@ juce::Colour bodyColour (const tb::Body& b, float factor = 1.0f)
 SceneView::SceneView (SceneSource& p) : processor (p)
 {
     setOpaque (true);
+    std::fill (std::begin (visAsset), std::end (visAsset), -1);
     clearTrails();
     syncFromViewState();
     // 3Body MIDI: кадр — в такт монитору. Таймер на 60 Гц не попадает в кадры экрана, и окно
@@ -938,6 +939,7 @@ bool SceneView::render3d()
     for (int i = 0; i < n; ++i)
         if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
     for (int i = 0; i < tb::kMaxBodies; ++i) visRadius[i] = i < n ? bodies[i].radius : 0.0f;
+    for (int i = 0; i < tb::kMaxBodies; ++i) visAsset[i] = i < n ? bodies[i].asset : -1;
     for (int i = 0; i < tb::kMaxBodies; ++i) visStar[i] = i < n && bodies[i].kind == Scene3D::Kind::Star;
     f.bodies = bodies;
     f.bodyCount = n;
@@ -1590,7 +1592,7 @@ void SceneView::drawLabels (juce::Graphics& g)
     // шрифт подписей нот: тонкий гротеск с разрядкой (нет в системе — шрифт по умолчанию)
     auto noteFont = [] (float height, const char* style, float kerning)
     {
-        return juce::Font (juce::FontOptions().withName ("Avenir Next").withStyle (style).withHeight (height).withKerningFactor (kerning));
+        return theme::font (height, juce::String (style) == "Medium" ? theme::Weight::Bold : theme::Weight::Medium, kerning);
     };
     g.setFont (noteFont (11.0f, "Regular", 0.10f));
     // подписи колец одного поля вдоль луча под углом ang; не в теле и не друг на друге

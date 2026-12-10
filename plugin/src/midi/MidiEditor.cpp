@@ -5,9 +5,16 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
       processorRef (p),
       scene (p),
       panel (p, [this] { scene.syncFromViewState(); }),
-      strip (p)
+      strip (p, scene),
+      systemButton (p),
+      timeStrip (p),
+      transport (p),
+      viewIcons (p, p.wrapperType == juce::AudioProcessor::wrapperType_Standalone),
+      synthCorner (p),
+      systemPicker (p)
 {
     setLookAndFeel (&lnf);
+    juce::LookAndFeel::setDefaultLookAndFeel (&lnf); // шрифт интерфейса — всему тексту (Font берёт гарнитуру у LookAndFeel по умолчанию)
 
     addAndMakeVisible (scene);
     panel.setDock (true);
@@ -15,8 +22,40 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     viewport.setScrollBarsShown (false, true);
     viewport.setScrollBarThickness (8);
     addAndMakeVisible (viewport);
-    strip.onSelect = [this] { panel.selectionChanged(); };
+    strip.onSelect = [this] { panel.selectionChanged(); resized(); };
     addAndMakeVisible (strip);
+    addAndMakeVisible (systemButton);
+    addAndMakeVisible (timeStrip);
+    addAndMakeVisible (transport);
+    addAndMakeVisible (viewIcons);
+    viewIcons.onViewChanged = [this] { scene.syncFromViewState(); };
+    viewIcons.onDev = [this] (ViewIcons::Icon i)
+    {
+        if (i == ViewIcons::Settings)
+        {
+            auto box = std::make_unique<GlobalSettings> (processorRef, [this] { panel.selectionChanged(); });
+            box->setLookAndFeel (&lnf);
+            juce::CallOutBox::launchAsynchronously (std::move (box), viewIcons.iconBounds (i) + viewIcons.getPosition(), this);
+            return;
+        }
+#if THREEBODY_FILAMENT
+        if (i == ViewIcons::SceneDev) panel.openSceneDev(); else panel.openStarLook();
+#else
+        juce::ignoreUnused (i);
+#endif
+    };
+    addChildComponent (synthCorner);
+    synthCorner.onShownChanged = [this] { resized(); };
+    synthCorner.onSynthChanged = [this] { panel.selectionChanged(); };
+    addChildComponent (systemPicker);
+    systemButton.onClick = [this] { systemPicker.open(); };
+    systemPicker.onOpenChanged = [this] (bool open) { viewport.setVisible (! open); synthCorner.setSuppressed (open); }; // в меню систем нижняя панель не нужна
+    systemButton.onSystemChanged = [this] { resized(); };
+    systemPicker.onChoose = [this] (int s)
+    {
+        if (s != (int) processorRef.getConfig().scenario) processorRef.loadScenario ((tb::Scenario) s, false);
+        panel.selectionChanged();
+    };
 
     setResizable (true, true);
     setResizeLimits (960, 540, 2560, 1600);
@@ -102,6 +141,7 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
 ThreeBodyMidiEditor::~ThreeBodyMidiEditor()
 {
     glContext.detach();
+    if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lnf) juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
 
@@ -121,8 +161,7 @@ void ThreeBodyMidiEditor::paint (juce::Graphics& g)
 void ThreeBodyMidiEditor::paintOverChildren (juce::Graphics& g)
 {
     auto r = viewport.getBounds().toFloat();
-    g.setColour (theme::line);
-    g.drawRoundedRectangle (r.expanded (0.5f), 10.0f, 1.0f);
+    juce::ignoreUnused (g, r); // рамка вокруг панели убрана: интерфейс — заливками
 }
 
 void ThreeBodyMidiEditor::resized()
@@ -131,9 +170,30 @@ void ThreeBodyMidiEditor::resized()
     if (panel.isDock())
     {
         auto panelArea = getLocalBounds().reduced (10).removeFromBottom (kDockHeight);
+        // у извлекателя правый нижний угол занят блоком синта — панель короче, транспорт — по центру оставшейся сцены
+        // блок синта — колонка у правого края: под значками вида, над нижней панелью; панель и транспорт не двигаются
+        // колонка идёт до самого низа окна; нижняя панель при выбранном извлекателе короче на её ширину
+        synthCorner.setFooterHeight (kDockHeight + 2);
+        synthCorner.setTarget ({ getWidth() - SynthCorner::kW - 14, 58, SynthCorner::kW, juce::jmax (160, getHeight() - 58 - 10) });
+        if (synthCorner.wanted()) panelArea.removeFromRight (SynthCorner::kW + 12);
+        // Space — компактный блок слева (нота или аккорд), а не полоса на всю ширину; выключен — панели нет
+        const bool spaceSel = processorRef.selectedBody() == ThreeBodyMidiProcessor::kSpace;
+        if (spaceSel && processorRef.spaceMode() != tb::SpaceMode::Sequence) // Rings — полная панель, как у носителя
+        {
+            viewport.setBounds (panelArea);
+            panel.relayout();
+            panelArea.setWidth (processorRef.spaceMode() == tb::SpaceMode::Off ? 0 : juce::jmin (panelArea.getWidth(), panel.getIdealWidth()));
+        }
         viewport.setBounds (panelArea);
-        strip.setBounds (14, 14, getWidth() - 28, 34);
+        strip.setBounds (0, 0, BodyDrum::kWidth, panelArea.getY());
+        systemButton.setBounds (14, 12, systemButton.idealWidth(), 44);
+        timeStrip.setBounds ((getWidth() - 420) / 2, 18, 420, 30);
+        transport.setBounds (getWidth() / 2 - 52, panelArea.getY() - Transport::kH - 10, Transport::kW, Transport::kH);
+        viewIcons.setBounds (getWidth() - viewIcons.idealWidth() - 16, 18, viewIcons.idealWidth(), ViewIcons::kSize);
+        systemPicker.setBounds (getLocalBounds()); // на всё окно: нижняя панель на время выбора скрыта
+        panel.relayout();
         panel.setSize (juce::jmax (panel.getIdealWidth(), panelArea.getWidth()), panelArea.getHeight() - viewport.getScrollBarThickness());
+        panel.relayout();
         scene.setPanelBounds (panelArea);
         return;
     }

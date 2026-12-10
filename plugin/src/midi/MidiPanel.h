@@ -18,6 +18,7 @@ public:
     ~MidiPanel() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
     int getIdealHeight() const { return idealHeight; }
@@ -58,6 +59,17 @@ private:
     void layoutDock();
     bool dock = false;
     int idealWidth = 260;
+    // система, транспорт, скорость времени и вид вынесены на сцену (SystemPicker.h, Hud.h, BodyDrum.h) — в панели их нет
+    static constexpr bool kHud = true;
+    // переход между карточками: снимок прежнего вида гаснет, новая карточка всплывает
+    juce::Image ghost;
+    float ghostAlpha = 0.0f;
+    int animKey = -1;
+    struct Anim : juce::Timer { std::function<void()> tick; double last = 0; void timerCallback() override { if (tick) tick(); } } anim;
+public:
+    void relayout() { layoutRows(); } // ширина панели в окне изменилась (блок синта в углу) — разложить заново
+    void openStarLook() { if (starLookButton.onClick) starLookButton.onClick(); }
+private:
     static constexpr int kDockColW = 182, kDockGap = 14, kDockLabelW = 58;
 
     juce::Slider& makeSlider (const char* paramId, const juce::String& label);
