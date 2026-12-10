@@ -17,7 +17,10 @@ material {
         { type : float3, name : rampDark },
         { type : float3, name : rampCell },
         { type : float3, name : rampBright },
-        { type : float3, name : rampHot }
+        { type : float3, name : rampHot },
+        { type : float, name : inner },
+        { type : float3, name : texMix },
+        { type : float, name : warm }
     ]
 }
 fragment {
@@ -42,7 +45,21 @@ fragment {
         vec3 ramp = mix(materialParams.rampDark, materialParams.rampCell, smoothstep(0.0, 0.30, k));
         ramp = mix(ramp, materialParams.rampBright, smoothstep(0.25, 0.65, k));
         ramp = mix(ramp, materialParams.rampHot, smoothstep(0.65, 1.0, k));
-        c = ramp * (0.30 + 0.95 * k);
+        // texMix.x — вместо шкалы цвет самой текстуры: .y — яркость, .z — гамма (контраст прожилок и ядер)
+        // контраст — по яркости текстуры (не по каналам: иначе оранжевый уходит в красный), цвет — золотая шкала:
+        // тёмно-янтарные пятна → оранжевая основа → золотые ячейки → жёлто-белые нити
+        float lc = dot(c, vec3(0.30, 0.59, 0.11));
+        float kk = pow(smoothstep(0.12, 0.88, lc), materialParams.texMix.z);
+        vec3 gold = mix(vec3(0.26, 0.075, 0.008), vec3(0.80, 0.31, 0.03), smoothstep(0.0, 0.45, kk));
+        gold = mix(gold, vec3(1.0, 0.56, 0.11), smoothstep(0.35, 0.80, kk));
+        gold = mix(gold, vec3(1.0, 0.84, 0.46), smoothstep(0.80, 1.0, kk));
+        vec3 direct = gold * materialParams.texMix.y;
+        // texMix.x = 2 — цвет самой текстуры как есть (гамма — по яркости, оттенок не меняется)
+        vec3 raw = c * (pow(max(lc, 1e-3), materialParams.texMix.z - 1.0) * materialParams.texMix.y);
+        // warm — насыщеннее и рыжее: светлые места не уходят в кремовый
+        float lr = dot(raw, vec3(0.30, 0.59, 0.11));
+        raw = max(mix(vec3(lr), raw, 1.0 + 0.45 * materialParams.warm), vec3(0.0)) * mix(vec3(1.0), vec3(1.0, 0.80, 0.52), materialParams.warm);
+        c = materialParams.texMix.x > 1.5 ? raw : mix(ramp * (0.30 + 0.95 * k), direct, materialParams.texMix.x);
         // slow brightness pulsation of the convection cells
         float pulse = 0.70 + 0.75 * f1.x * f2.y + 0.22 * sin(t * 1.3 + f2.x * 11.0 + f1.y * 7.0);
         // limb darkening toward the silhouette
@@ -51,6 +68,12 @@ fragment {
         float cmax = max(max(materialParams.rampCell.r, materialParams.rampCell.g), materialParams.rampCell.b);
         vec3 rimTint = materialParams.rampCell * (1.0 / max(cmax, 0.001));
         vec3 tint = mix(rimTint, vec3(1.0), pow(nov, 0.7));
-        material.baseColor = vec4(c * tint * (materialParams.intensity * pulse * lim), 1.0);
+        tint = mix(vec3(1.0), tint, clamp(materialParams.limb * 2.0, 0.0, 1.0)); // без потемнения к краю — и без тёмной каймы
+        // свечение внутри края диска: насыщенный яркий ободок, плавно сходящий к центру
+        float fr = 1.0 - nov;
+        // по френелю, широкой полосой от края к центру
+        vec3 innerGlow = (materialParams.texMix.x > 0.5 ? vec3(1.0, 0.55, 0.13) : rimTint * materialParams.rampBright)
+                       * (materialParams.inner * (0.75 * pow(fr, 1.7) + 0.25 * fr));
+        material.baseColor = vec4(c * tint * (materialParams.intensity * pulse * lim) + innerGlow * materialParams.intensity, 1.0);
     }
 }

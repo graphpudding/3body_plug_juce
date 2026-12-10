@@ -13,7 +13,16 @@ material {
         { type : float, name : albedo },
         { type : float3, name : wrapDir },
         { type : float3, name : wrapColor },
-        { type : float, name : wrapK }
+        { type : float, name : wrapK },
+        { type : float, name : selfIllum },
+        { type : float, name : time },
+        { type : float, name : desat },
+        { type : float, name : dim },
+        { type : float3, name : lightDir },
+        { type : float3, name : atmoColor },
+        { type : float, name : atmoInner },
+        { type : float, name : termSoft },
+        { type : float, name : night }
     ]
 }
 fragment {
@@ -21,13 +30,46 @@ fragment {
         prepareMaterial(material);
         vec2 uv = getUV0();
         // albedo < 1 — у самой звезды: свет падает как 1/d², а планета не должна светиться ярче звезды
-        material.baseColor.rgb = texture(materialParams_map, uv).rgb * materialParams.albedo;
+        vec3 tex = texture(materialParams_map, uv).rgb;
+        // стиль: desat — цвет текстуры уходит в холодный серо-синий, dim — тёмное тело
+        float lum = dot(tex, vec3(0.299, 0.587, 0.114));
+        tex = mix(tex, lum * vec3(0.78, 0.88, 1.0), materialParams.desat);
+        material.baseColor.rgb = tex * materialParams.albedo * materialParams.dim;
         material.roughness = materialParams.roughness;
         material.metallic = 0.0;
         // Celestial: мягкий терминатор — второй слабый свет, повёрнутый к камере (у друга — направленный свет «wrap»;
         // у нас у каждой планеты своё направление, поэтому — здесь, как экранная добавка; wrapK = 0 — выкл)
         float wrapL = max(dot(getWorldNormalVector(), -materialParams.wrapDir), 0.0);
         vec3 wrap = material.baseColor.rgb * materialParams.wrapColor * (wrapL * materialParams.wrapK);
-        material.emissive = vec4(texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength + wrap, 0.0);
+        // собственное свечение: поверхность слегка светится сама, полосами, которые медленно плывут по долготе, —
+        // планета живая и не проваливается в чёрное с ночной стороны
+        vec3 self = vec3(0.0);
+        if (materialParams.selfIllum > 0.0) {
+            float t = materialParams.time;
+            float band = sin(uv.y * 31.0 + 2.2 * sin(uv.x * 12.566 + t * 0.07) + t * 0.11);
+            float cell = sin(uv.x * 25.13 - t * 0.19 + 3.0 * sin(uv.y * 9.0 + t * 0.05));
+            float n = 0.5 + 0.3 * band + 0.2 * band * cell;
+            self = material.baseColor.rgb * (materialParams.selfIllum * (0.45 + 0.9 * n));
+        }
+        // атмосфера внутри края диска: светится у лимба и сильнее там, куда падает свет (lightDir — на источник)
+        vec3 inner = vec3(0.0);
+        if (materialParams.atmoInner > 0.0) {
+            vec3 n = getWorldNormalVector();
+            float nv = clamp(dot(n, getWorldViewVector()), 0.0, 1.0);
+            float lit = smoothstep(-0.25, 0.75, dot(n, materialParams.lightDir));
+            float fres = pow(1.0 - nv, 2.4);
+            inner = materialParams.atmoColor * (materialParams.atmoInner * fres * (0.05 + 0.95 * lit));
+            inner += materialParams.atmoColor * (materialParams.atmoInner * 0.06 * lit * lit); // лёгкая дымка по освещённой стороне
+        }
+        // мягкий терминатор: свет от того же источника заходит за границу день/ночь и плавно сходит на нет;
+        // night — слабая ровная подсветка, чтобы ночная сторона читалась
+        vec3 soft = vec3(0.0);
+        if (materialParams.termSoft > 0.0 || materialParams.night > 0.0) {
+            float ndl = dot(getWorldNormalVector(), materialParams.lightDir);
+            float wrapped = clamp((ndl + 0.55) / 1.55, 0.0, 1.0);
+            float extra = max(wrapped * wrapped - clamp(ndl, 0.0, 1.0), 0.0);
+            soft = material.baseColor.rgb * (materialParams.termSoft * extra + materialParams.night);
+        }
+        material.emissive = vec4(texture(materialParams_emissiveMap, uv).rgb * materialParams.emissiveStrength + wrap + self + inner + soft, 0.0);
     }
 }

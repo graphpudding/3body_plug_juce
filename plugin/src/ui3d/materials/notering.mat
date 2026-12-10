@@ -8,7 +8,10 @@ material {
     depthWrite : false,
     requires : [ uv0, uv1, color ],
     parameters : [
-        { type : float, name : time }
+        { type : float, name : time },
+        { type : float, name : dash },
+        { type : float, name : spread },
+        { type : float, name : halo }
     ]
 }
 fragment {
@@ -19,14 +22,39 @@ fragment {
         float t = materialParams.time;
         float s = getUV1().x;
         vec4 c = getColor();
+        if (s > 150.0) {
+            // ровная полоса-заливка между кольцами (диск поля): мягкие края, лёгкая неоднородность по кругу
+            float vb = uv.y;
+            float angb = a2 + t * getUV1().y;
+            float tex = 0.82 + 0.18 * sin(angb * 2.0 + (s - 200.0) * 7.0);
+            float edge = smoothstep(0.0, 0.06, vb) * smoothstep(1.0, 0.94, vb);
+            float ab = c.a * tex * edge;
+            material.baseColor = vec4(c.rgb * ab, ab);
+            return;
+        }
+        if (s > 50.0) {
+            // диск дымки: v — от центра (0) к краю (1); плотнее к телу, медленные завихрения
+            float v = 1.0 - uv.y; // Filament переворачивает v
+            float ang = a2 + t * getUV1().y;
+            float swirl = 0.72 + 0.28 * sin(ang * 3.0 + v * 9.0 - t * 0.15) * sin(ang * 5.0 - v * 6.0 + t * 0.1);
+            float dens = pow(1.0 - v, 1.7) * swirl * c.a;
+            material.baseColor = vec4(c.rgb * dens, dens);
+            return;
+        }
         float n1 = sin(a2 * 3.0 + t * 0.45 + s * 5.0);
         float n2 = sin(a2 * 8.0 - t * 0.70 + s * 9.0);
-        float width = 0.60 * (1.0 + 0.09 * n1 + 0.05 * n2);
+        float width = 0.60 / max(materialParams.spread, 1.0) * (1.0 + 0.09 * n1 + 0.05 * n2);
         float d = abs(uv.y * 2.0 - 1.0);
         float aa = fwidth(d) * 1.2 + 1e-4;
         float line = 1.0 - smoothstep(width - aa, width + aa, d);
         float glow = 0.55 + 0.45 * (0.5 + 0.5 * sin(a2 * 2.0 + t * 0.30 + s));
-        float a = line * glow * c.a;
+        // рисунок кольца: 2…4 тёмные дуги, которые вращаются (скорость — uv1.y, у соседних колец — в разные стороны)
+        float ar = a2 + t * getUV1().y;
+        float arcs = 2.0 + floor(fract(s * 3.7) * 3.0);
+        float seg = smoothstep(-0.35, 0.35, sin(ar * arcs + s * 20.0));
+        // мягкое свечение вокруг линии (лента шире линии в spread раз) — у кольца появляется объём
+        float soft = materialParams.halo * (0.55 * exp(-d * d * 9.0) + 0.25 * exp(-d * 2.2)) * (1.0 - d * d);
+        float a = (line + soft) * glow * c.a * (1.0 - materialParams.dash * (1.0 - seg));
         material.baseColor = vec4(c.rgb * a, a);
     }
 }

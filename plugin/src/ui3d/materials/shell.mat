@@ -11,7 +11,8 @@ material {
     requires : [ uv0, uv1, color ],
     parameters : [
         { type : float, name : time },
-        { type : float, name : rim }
+        { type : float, name : rim },
+        { type : float, name : fill }
     ]
 }
 fragment {
@@ -32,7 +33,7 @@ fragment {
         float d = r - materialParams.rim;
         float rimA = exp(-(d * d) / (w * w)) * 0.34 * hl;
         float inner = d < 0.0 ? (0.010 + 0.075 * exp(d / 0.16) * (0.7 + 0.3 * n1)) : 0.05 * exp(-d / 0.010);
-        float a = (rimA + inner) * c.a;
+        float a = (rimA + inner * materialParams.fill) * c.a;
         material.baseColor = vec4(c.rgb * a, a);
     }
 }

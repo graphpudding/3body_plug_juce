@@ -190,6 +190,31 @@ public:
     int routesHeight() const { return routes.empty() ? 0 : 18 + 16 * (int) routes.size() + 4; }
     int getIdealHeight() const { return 26 + rowsHeight() + orbitHeight() + routesHeight() + liveHeight() + 4; }
 
+    // Док внизу окна: содержимое карточки идёт колонками высотой wrapH (0 — одной колонкой, как в боковой панели)
+    int wrapH = 0;
+    static constexpr int kCardColW = 212;
+    struct Flow { std::vector<juce::Point<int>> rows; juce::Point<int> orbit, routes, live; int cols = 1; };
+    Flow flow() const
+    {
+        Flow f;
+        int col = 0, y = 26;
+        auto put = [&] (int h)
+        {
+            if (wrapH > 0 && y > 26 && y + h > wrapH) { ++col; y = 26; }
+            const juce::Point<int> p (col * kCardColW, y);
+            y += h;
+            return p;
+        };
+        for (const auto& r : rows) f.rows.push_back (put (r.h + 4));
+        if (orbits) f.orbit = put (orbitHeight());
+        if (! routes.empty()) f.routes = put (routesHeight());
+        if (extractor) f.live = put (liveHeight());
+        f.cols = col + 1;
+        return f;
+    }
+    int colW() const { return wrapH > 0 ? kCardColW : getWidth(); }
+    int getIdealWidth() const { return flow().cols * kCardColW; }
+
     // Разводка MIDI: какой извлекатель из какого поля на какой канал (режим Channels; в MPE — каналы на лету).
     void buildRoutes (bool mpe)
     {
@@ -317,68 +342,66 @@ public:
         g.fillEllipse (11.0f, 9.0f, 8.0f, 8.0f);
         g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (name, 28, 4, getWidth() - (extractor ? 96 : 36), 18, juce::Justification::centredLeft);
+        const int cw = colW();
+        const auto fl = flow();
+        g.drawText (name, 28, 4, cw - (extractor ? 96 : 36), 18, juce::Justification::centredLeft);
 
         g.setColour (theme::dim);
         g.setFont (juce::FontOptions (12.0f));
-        int ly = 26;
-        for (const auto& row : rows)
-        {
-            g.drawText (row.label, 8, ly, kLabelW - 4, kCtrlH, juce::Justification::centredLeft);
-            ly += row.h + 4;
-        }
+        for (size_t k = 0; k < rows.size(); ++k)
+            g.drawText (rows[k].label, fl.rows[k].x + 8, fl.rows[k].y, kLabelW - 4, kCtrlH, juce::Justification::centredLeft);
 
         if (orbits)
         {
-            const int y = 26 + rowsHeight();
             g.setColour (orbitWarn ? juce::Colour (0xffe0a050) : theme::dim);
             g.setFont (juce::FontOptions (11.5f));
-            g.drawFittedText (orbitText, 8, y, getWidth() - 16, 16, juce::Justification::centredLeft, 1, 0.7f);
+            g.drawFittedText (orbitText, fl.orbit.x + 8, fl.orbit.y, cw - 16, 16, juce::Justification::centredLeft, 1, 0.7f);
         }
         if (pinned)
         {
             g.setColour (theme::dim);
             g.setFont (juce::FontOptions (11.0f));
-            g.drawText ("pinned", getWidth() - 60, 4, 52, 18, juce::Justification::centredRight);
+            g.drawText ("pinned", cw - 60, 4, 52, 18, juce::Justification::centredRight);
         }
         if (! routes.empty())
         {
-            int y = 26 + rowsHeight() + orbitHeight();
+            const int x = fl.routes.x;
+            int y = fl.routes.y;
             g.setColour (theme::dim);
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.drawText (routesTitle.toUpperCase(), 8, y, getWidth() - 16, 16, juce::Justification::centredLeft);
+            g.drawText (routesTitle.toUpperCase(), x + 8, y, cw - 16, 16, juce::Justification::centredLeft);
             y += 18;
             for (const auto& r : routes)
             {
                 g.setColour (r.dot.withAlpha (r.active ? 1.0f : 0.5f));
-                g.fillEllipse (10.0f, (float) y + 4.0f, 8.0f, 8.0f);
+                g.fillEllipse ((float) x + 10.0f, (float) y + 4.0f, 8.0f, 8.0f);
                 g.setColour (r.active ? theme::text : theme::dim);
                 g.setFont (juce::FontOptions (12.0f, r.active ? juce::Font::bold : juce::Font::plain));
-                g.drawFittedText (r.text, 24, y, getWidth() - 32, 16, juce::Justification::centredLeft, 1, 0.7f);
+                g.drawFittedText (r.text, x + 24, y, cw - 32, 16, juce::Justification::centredLeft, 1, 0.7f);
                 y += 16;
             }
         }
         if (extractor)
         {
-            const int y = 26 + rowsHeight() + orbitHeight() + routesHeight();
+            const int x = fl.live.x, y = fl.live.y;
             g.setColour (theme::dim);
             g.setFont (juce::FontOptions (12.0f));
-            g.drawFittedText (channelText, 8, y, 90, 22, juce::Justification::centredLeft, 1, 0.6f);
+            g.drawFittedText (channelText, x + 8, y, 90, 22, juce::Justification::centredLeft, 1, 0.6f);
             g.setColour (colour.interpolatedWith (juce::Colours::white, 0.5f));
             g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-            g.drawFittedText (noteText, 90, y, getWidth() - 98, 22, juce::Justification::centredRight, 1, 0.6f);
+            g.drawFittedText (noteText, x + 90, y, cw - 98, 22, juce::Justification::centredRight, 1, 0.6f);
         }
     }
 
     void resized() override
     {
-        muteButton.setBounds (getWidth() - 60, 4, 52, 18);
-        auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (26);
-        for (auto& row : rows)
+        const int cw = colW();
+        const auto fl = flow();
+        muteButton.setBounds (cw - 60, 4, 52, 18);
+        for (size_t k = 0; k < rows.size(); ++k)
         {
-            auto line = r.removeFromTop (row.h);
-            row.comp->setBounds (row.wide ? line : line.withTrimmedLeft (kLabelW));
-            r.removeFromTop (4);
+            const juce::Rectangle<int> line (fl.rows[k].x + 8, fl.rows[k].y, cw - 16, rows[k].h);
+            rows[k].comp->setBounds (rows[k].wide ? line : line.withTrimmedLeft (kLabelW));
         }
     }
 
@@ -962,14 +985,93 @@ void MidiPanel::rebuildBodies()
     layoutRows();
 }
 
+// Док внизу окна: каждая группа (от заголовка до заголовка) — своя колонка, слева направо; группа, которая
+// целиком помещается под предыдущей, встаёт под неё. Подпись строки — слева от ручки. Справа — карточка
+// выделенного тела, её строки идут колонками. Не помещается по ширине — горизонтальная прокрутка.
+void MidiPanel::layoutDock()
+{
+    const int H = getHeight() > 0 ? getHeight() : 192;
+    const int top = 8, bottom = H - 6;
+    int x = kPad, y = top;
+    auto rowH = [] (const Row& r)
+    {
+        switch (r.kind)
+        {
+            case Row::Header:   return 24;
+            case Row::Labelled: return kCtrlH + 4;
+            case Row::Single:   return kCtrlH + 4;
+            case Row::Pair:     return r.height + 6;
+        }
+        return 0;
+    };
+    const int n = (int) rows.size();
+    int cardsHeader = -1; // заголовок последней группы — над карточкой тела
+    for (int i = 0; i < n; ++i)
+        if (rows[(size_t) i].kind == Row::Header) cardsHeader = i;
+
+    for (int i = 0; i < n; ++i)
+    {
+        auto& r = rows[(size_t) i];
+        if (r.kind == Row::Header && i > 0)
+        {
+            int group = 0;
+            for (int k = i; k < n && (k == i || rows[(size_t) k].kind != Row::Header); ++k) group += rowH (rows[(size_t) k]);
+            if (i == cardsHeader || y + 4 + group > bottom) { x += kDockColW + kDockGap; y = top; }
+            else y += 4;
+        }
+        else if (y + rowH (r) > bottom) { x += kDockColW + kDockGap; y = top; }
+        r.x = x; r.y = y; r.w = kDockColW;
+        if (i > cardsHeader && cardsHeader >= 0)
+        {
+            // строки группы тела (Mass & speed) — в строке её заголовка, справа
+            r.y = top;
+            r.a->setBounds (x + 108, top - 1, 170, kCtrlH);
+            continue;
+        }
+        switch (r.kind)
+        {
+            case Row::Header: break;
+            case Row::Labelled: r.a->setBounds (x + kDockLabelW, y, kDockColW - kDockLabelW, kCtrlH); break;
+            case Row::Single:   r.a->setBounds (x - 4, y, kDockColW + 4, kCtrlH); break;
+            case Row::Pair:
+            {
+                const int half = (kDockColW - 8) / 2;
+                r.a->setBounds (x, y, half, r.height);
+                r.b->setBounds (x + half + 8, y, kDockColW - half - 8, r.height);
+                break;
+            }
+        }
+        y += rowH (r);
+    }
+    const int cardTop = top + 28;
+    int right = x + kDockColW;
+    for (auto& c : cards)
+    {
+        c->wrapH = bottom - cardTop;
+        c->setBounds (x, cardTop, c->getIdealWidth(), bottom - cardTop);
+        x += c->getWidth() + 8;
+        right = juce::jmax (right, c->getRight());
+    }
+    idealWidth = right + kPad;
+    idealHeight = H;
+    int w = idealWidth;
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>()) w = juce::jmax (w, vp->getWidth());
+    if (getWidth() != w)
+        setSize (w, H);
+    repaint();
+}
+
 void MidiPanel::layoutRows()
 {
+    if (dock) { layoutDock(); return; }
     const int w = getWidth() > 0 ? getWidth() : 260;
     const int inner = w - 2 * kPad;
     int y = kPad - 6;
     auto place = [&] (Row& r)
     {
         r.y = y;
+        r.x = kPad;
+        r.w = inner;
         switch (r.kind)
         {
             case Row::Header:
@@ -997,6 +1099,7 @@ void MidiPanel::layoutRows()
     for (int i = 0; i < tail; ++i) place (rows[(size_t) i]);
     for (auto& c : cards)
     {
+        c->wrapH = 0;
         const int h = c->getIdealHeight();
         c->setBounds (kPad, y, w - 2 * kPad, h);
         y += h + 8;
@@ -1014,6 +1117,31 @@ void MidiPanel::layoutRows()
 void MidiPanel::paint (juce::Graphics& g)
 {
     g.fillAll (theme::panelSolid);
+    if (dock)
+    {
+        for (const auto& r : rows)
+        {
+            if (r.kind == Row::Header)
+            {
+                const bool title = &r == &rows.front();
+                g.setColour (title ? theme::text : theme::accent);
+                g.setFont (juce::FontOptions (title ? 16.0f : 12.0f, juce::Font::bold));
+                g.drawText (title ? r.text : r.text.toUpperCase(), r.x, r.y, r.w, 20, juce::Justification::centredLeft);
+                if (r.y < 12 && r.x > kPad) // новая колонка — тонкая черта слева
+                {
+                    g.setColour (theme::line);
+                    g.drawVerticalLine (r.x - kDockGap / 2, 10.0f, (float) getHeight() - 10.0f);
+                }
+            }
+            else if (r.kind == Row::Labelled)
+            {
+                g.setColour (theme::dim);
+                g.setFont (juce::FontOptions (12.0f));
+                g.drawFittedText (r.text, r.x, r.y, kDockLabelW - 4, kCtrlH, juce::Justification::centredLeft, 1, 0.8f);
+            }
+        }
+        return;
+    }
     for (const auto& r : rows)
     {
         const int y = r.y;

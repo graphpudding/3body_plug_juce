@@ -45,6 +45,7 @@ private:
     juce::OpenGLContext glContext;
 
     static constexpr int kPanelWidth = 270;
+    static constexpr int kDockHeight = 208; // панель — док внизу окна: сцена сверху целиком
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThreeBodyMidiEditor)
 };

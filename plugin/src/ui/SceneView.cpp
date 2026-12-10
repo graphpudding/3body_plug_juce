@@ -4,10 +4,10 @@
 #include "core/Music.h"
 #if THREEBODY_FILAMENT
  #include "ui3d/Celestial.h"
+ #include "core/Scenarios.h"
 #endif
 
 namespace {
-constexpr float kFov = 0.8f;        // вертикальный угол обзора, как у Babylon по умолчанию
 constexpr float kNear = 0.1f;
 constexpr float kBetaMin = 0.01f;
 constexpr float kBloomScale = 0.25f;
@@ -132,6 +132,9 @@ void SceneView::timerCallback()
     }
     if (processor.cameraControls()) interpolateSnapshot();
     else processor.copySnapshot (snap);
+#if THREEBODY_FILAMENT
+    if (processor.cameraControls()) liveTick();
+#endif
 
     if (snap.generation != lastGeneration)
     {
@@ -183,24 +186,7 @@ void SceneView::timerCallback()
         }
     }
 
-    // камера плавно (~0.2 с) едет за телом
-    {
-        const int f = followIndex();
-        V3 want = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {}; // центр сцены — ноль сетки
-        if (f < 0 && follow == -4 && processor.cameraControls()) // центр масс системы
-        {
-            double m = 0, x = 0, y = 0, z = 0;
-            for (int i = 0; i < snap.count; ++i)
-            {
-                const auto& b = snap.bodies[i];
-                m += b.mass; x += b.mass * b.x; y += b.mass * b.y; z += b.mass * b.z;
-            }
-            if (m > 0) want = { (float) (x / m), (float) (y / m), (float) (z / m) };
-        }
-        const float k = 1.0f - std::exp (-1.0f / (60.0f * 0.2f));
-        camTarget = { camTarget.x + (want.x - camTarget.x) * k, camTarget.y + (want.y - camTarget.y) * k,
-                      camTarget.z + (want.z - camTarget.z) * k };
-    }
+    updateCamTarget();
 
     // всё, кроме прямоугольника под непрозрачной панелью. 3Body MIDI — одной областью: на Linux JUCE
     // ждёт, пока X выведет каждый прямоугольник, и четыре отдельных вывода съедали каждый второй кадр.
@@ -216,6 +202,37 @@ void SceneView::timerCallback()
         repaint (all.withRight (panelBounds.getRight()).withTop (panelBounds.getBottom()));
         repaint (all.withRight (panelBounds.getX()));
     }
+}
+
+// Камера смотрит точно на свою цель (тело, центр масс, центр сцены) — по тем же положениям тел, что рисуются в кадре.
+// Плавно (~0.2 с, по часам, а не по числу вызовов) — только переход при смене цели: к цели добавляется затухающий
+// сдвиг. Раньше камера догоняла тело с запаздыванием, которое зависело от частоты вызовов: когда она менялась
+// (например, от движения мыши над окном), весь кадр дёргался.
+void SceneView::updateCamTarget()
+{
+    const int f = followIndex();
+    V3 want = f >= 0 ? V3 { snap.bodies[f].x, snap.bodies[f].y, snap.bodies[f].z } : V3 {}; // центр сцены — ноль сетки
+    if (f < 0 && follow == -4 && processor.cameraControls()) // центр масс системы
+    {
+        double m = 0, x = 0, y = 0, z = 0;
+        for (int i = 0; i < snap.count; ++i)
+        {
+            const auto& b = snap.bodies[i];
+            m += b.mass; x += b.mass * b.x; y += b.mass * b.y; z += b.mass * b.z;
+        }
+        if (m > 0) want = { (float) (x / m), (float) (y / m), (float) (z / m) };
+    }
+    const int key = f >= 0 ? f : follow;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (camKey != key || camAtMs <= 0)
+    {
+        camOffset = camAtMs > 0 ? V3 { camTarget.x - want.x, camTarget.y - want.y, camTarget.z - want.z } : V3 {};
+        camKey = key;
+    }
+    const float decay = camAtMs > 0 ? (float) std::exp (-juce::jlimit (0.0, 1.0, (now - camAtMs) / 1000.0) / 0.2) : 1.0f;
+    camAtMs = now;
+    camOffset = { camOffset.x * decay, camOffset.y * decay, camOffset.z * decay };
+    camTarget = { want.x + camOffset.x, want.y + camOffset.y, want.z + camOffset.z };
 }
 
 void SceneView::interpolateSnapshot()
@@ -299,7 +316,7 @@ void SceneView::resized()
 void SceneView::updateCamera()
 {
     const float b = topView ? kBetaMin : juce::jlimit (kBetaMin, juce::MathConstants<float>::pi - kBetaMin, beta);
-    const float a = topView ? -juce::MathConstants<float>::halfPi : alpha;
+    const float a = topView ? -juce::MathConstants<float>::halfPi : alpha + swayOffset;
     camPos = { radius * std::cos (a) * std::sin (b), radius * std::cos (b), radius * std::sin (a) * std::sin (b) };
 
     // левосторонняя система, как в Babylon: right = up × fwd
@@ -311,10 +328,10 @@ void SceneView::updateCamera()
     right = { right.x / rl, right.y / rl, right.z / rl };
     up = { fwd.y * right.z - fwd.z * right.y, fwd.z * right.x - fwd.x * right.z, fwd.x * right.y - fwd.y * right.x };
 
-    focal = (float) getHeight() * 0.5f / std::tan (kFov * 0.5f) * pxScale;
-    // центр кадра — посередине свободной от панели области
-    cx = ((float) leftInset + (float) (getWidth() - leftInset) * 0.5f) * pxScale;
-    cy = (float) getHeight() * 0.5f * pxScale;
+    focal = (float) getHeight() * 0.5f / std::tan (fov * 0.5f) * pxScale;
+    // центр кадра — посередине свободной от панели области (+ сдвиг композиции сцены)
+    cx = ((float) leftInset + (float) (getWidth() - leftInset) * 0.5f + panX * (float) getHeight()) * pxScale;
+    cy = ((float) (getHeight() - bottomInset) * 0.5f + panY * (float) getHeight()) * pxScale;
 }
 
 int SceneView::selectedIndex() const
@@ -378,7 +395,7 @@ void SceneView::paint (juce::Graphics& g)
 {
     const double paintStart = juce::Time::getMillisecondCounterHiRes();
     // 3Body MIDI: положения — на момент самой перерисовки (она реже и неровнее, чем VBlank)
-    if (processor.cameraControls()) interpolateSnapshot();
+    if (processor.cameraControls()) { interpolateSnapshot(); updateCamTarget(); }
 #if THREEBODY_DEV_HOOKS
     const double t0 = juce::Time::getMillisecondCounterHiRes();
     double tp = t0;
@@ -430,7 +447,11 @@ void SceneView::paint (juce::Graphics& g)
         lap (2);
         if (! in3d) drawBodies (fg, false);
 #if THREEBODY_FILAMENT
-        else drawSelection (fg);
+        else
+        {
+            if (showTrails) drawPaths (fg);
+            drawSelection (fg);
+        }
 #endif
         lap (3);
     }
@@ -447,6 +468,13 @@ void SceneView::paint (juce::Graphics& g)
     drawLabels (g);
     drawReadout (g);
     lap (5);
+#if THREEBODY_FILAMENT
+    if (liveSnapIn > 0 && in3d && --liveSnapIn == 0)
+    {
+        saveLiveFrame();
+        writeLiveStatus();
+    }
+#endif
 
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
@@ -863,6 +891,9 @@ bool SceneView::render3d()
         const auto* sv = vis.find (processor.sceneKey());
         const int env = sv != nullptr ? lib.findEnv (sv->env) : -1;
         f.env = env >= 0 ? env : 0;
+        f.skyYaw = sv != nullptr ? sv->skyYaw.or_ (vis.tweaks.skyYaw) : vis.tweaks.skyYaw;
+        f.skyPitch = sv != nullptr ? sv->skyPitch.or_ (vis.tweaks.skyPitch) : vis.tweaks.skyPitch;
+        f.skyBrightness = sv != nullptr ? sv->skyBrightness.or_ (vis.tweaks.skyBrightness) : vis.tweaks.skyBrightness;
         static const char* const giants[] { "planet_07", "planet_08", "planet_10", "planet_03", "planet_02", "planet_05" };
         static const char* const rocky[] { "planet_01", "planet_04", "planet_06", "planet_09", "planet_11", "planet_12",
                                            "planet_13", "planet_14", "planet_02", "planet_05", "planet_03", "planet_10" };
@@ -886,26 +917,38 @@ bool SceneView::render3d()
                                             heavierAmong (i, isRocky) + (int) (sceneHash % (std::uint32_t) std::size (rocky)));
             if (isStar (i)) ++starNo;
             b.asset = a;
+            // тело выглядит звездой (ассет-звезда) — оно и светит: планеты освещены от него, с настоящим терминатором
+            if (a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Star && b.kind != Scene3D::Kind::Star)
+            {
+                b.kind = Scene3D::Kind::Star;
+                stars = true;
+            }
             b.spin = bv.spin;
+            b.selfIllum = juce::jmax (0.0f, bv.glow + vis.tweaks.planetGlow);
             const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
-            b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f);
+            b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f)
+                      * juce::jmax (0.05f, vis.tweaks.bodyScale) * juce::jmax (0.05f, sv != nullptr ? sv->scale : 1.0f);
             for (int k = 0; k < 3; ++k) b.dir[k] = heading[(size_t) i][(size_t) k];
         }
     }
     // не меньше ~10 px — после размера из dev-панели (иначе при отдалении камеры тело росло бы от его множителя)
     for (int i = 0; i < n; ++i)
         if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
+    for (int i = 0; i < tb::kMaxBodies; ++i) visRadius[i] = i < n ? bodies[i].radius : 0.0f;
     f.bodies = bodies;
     f.bodyCount = n;
     f.distantSun = ! stars;
     // далёкое солнце — как студийный свет: привязано к камере, сверху-слева со стороны зрителя. Планеты
     // всегда освещены с видимой стороны, а диск солнца никогда не встаёт за системой в центре кадра.
     {
-        const V3 toSun { -0.45f * fwd.x - 0.7f * right.x + 0.55f * up.x,
-                         -0.45f * fwd.y - 0.7f * right.y + 0.55f * up.y,
-                         -0.45f * fwd.z - 0.7f * right.z + 0.55f * up.z };
+        const auto& st = celestial::Visuals::get().tweaks;
+        const float sf = -st.sunFront, ss = st.sunSide, su = st.sunUp;
+        const V3 toSun { sf * fwd.x + ss * right.x + su * up.x,
+                         sf * fwd.y + ss * right.y + su * up.y,
+                         sf * fwd.z + ss * right.z + su * up.z };
         const float l = std::sqrt (toSun.x * toSun.x + toSun.y * toSun.y + toSun.z * toSun.z);
         f.sunDir[0] = -toSun.x / l; f.sunDir[1] = -toSun.y / l; f.sunDir[2] = -toSun.z / l;
+        if (l < 1e-4f) { f.sunDir[0] = fwd.x; f.sunDir[1] = fwd.y; f.sunDir[2] = fwd.z; }
     }
     f.time = juce::Time::getMillisecondCounterHiRes() / 1000.0;
 
@@ -922,6 +965,7 @@ bool SceneView::render3d()
             return c;
         };
         const std::array<float, 3> farC { 0.50f, 0.58f, 0.90f };
+        const auto& rt = celestial::Visuals::get().tweaks;
         auto lay = [&] (V3 c, const std::vector<float>& radii, std::array<float, 3> col, bool star, float seed0)
         {
             const int count = (int) radii.size();
@@ -932,8 +976,20 @@ bool SceneView::render3d()
                 ring.centre[0] = c.x; ring.centre[1] = c.y; ring.centre[2] = c.z;
                 ring.radius = radii[(size_t) j];
                 for (int k = 0; k < 3; ++k) ring.tint[k] = col[(size_t) k] + (farC[(size_t) k] - col[(size_t) k]) * fr * 0.55f;
-                ring.shellK = (star ? 0.85f : 1.0f) * (1.0f - 0.66f * fr);
-                ring.ringK = (star ? 0.60f : 0.75f) * (1.0f - 0.66f * fr);
+                const float fade = 1.0f - juce::jlimit (0.0f, 1.0f, rt.ringFade) * fr;
+                ring.shellK = (star ? 0.85f : 1.0f) * fade;
+                ring.ringK = (star ? 0.60f : 0.75f) * fade;
+                ring.shellK *= rt.shellLine;
+                if (j < count - 1) ring.ringK *= rt.ringInner; // внутренние плоские кольца; последнее — край поля
+                ring.width = rt.ringNear + (rt.ringFar - rt.ringNear) * fr;
+                ring.spin = rt.ringSpin * ((j % 2) != 0 ? -1.0f : 1.0f) * (1.0f - 0.5f * fr);
+                if (rt.ringPulse != 0.0f) // лёгкая волна яркости, бегущая от тела наружу
+                {
+                    const float wave = (float) std::sin (juce::MathConstants<double>::twoPi * (double) rt.ringPulseRate * f.time - 0.9 * j);
+                    const float k = 1.0f + rt.ringPulse * wave;
+                    ring.shellK *= k;
+                    ring.ringK *= k;
+                }
                 ring.seed = seed0 + (float) j * 0.37f;
                 rings.push_back (ring);
             }
@@ -951,7 +1007,51 @@ bool SceneView::render3d()
             if (a >= 0 && a < (int) lib.assets.size())
                 for (int k = 0; k < 3; ++k) col[(size_t) k] = lib.assets[(size_t) a].glowColour[k];
             const bool star = isStar (i);
+            // стиль: цвет колец — к одному холодному тону
+            const float mono = juce::jlimit (0.0f, 1.0f, rt.mono);
+            const std::array<float, 3> cold { 0.62f, 0.76f, 1.0f };
+            for (int k = 0; k < 3; ++k) col[(size_t) k] += (cold[(size_t) k] - col[(size_t) k]) * mono;
+            const std::array<float, 3> neutral { 0.84f, 0.86f, 0.94f };
+            const float tone = juce::jlimit (0.0f, 1.0f, rt.ringTone);
+            for (int k = 0; k < 3; ++k) col[(size_t) k] += (neutral[(size_t) k] - col[(size_t) k]) * tone;
             lay ({ b.x, b.y, b.z }, radii, sat (col, star ? 1.6f : 1.4f), star, 0.13f + (float) i * 0.71f);
+            if (rt.ringBand > 0.001f) // поле — диск: полосы между кольцами залиты, каждая своей плотности
+            {
+                float from = juce::jmax (b.fieldInner, 0.0f);
+                for (int j = 0; j < (int) radii.size(); ++j)
+                {
+                    const float fr = (float) j / (float) juce::jmax ((int) radii.size() - 1, 1);
+                    const float dens[] { 0.55f, 1.0f, 0.4f, 0.8f, 0.3f, 0.65f, 0.45f, 0.9f };
+                    Scene3D::Ring band;
+                    band.centre[0] = b.x; band.centre[1] = b.y; band.centre[2] = b.z;
+                    band.inner = from;
+                    band.radius = radii[(size_t) j];
+                    for (int k = 0; k < 3; ++k) band.tint[k] = col[(size_t) k];
+                    band.shellK = 0.0f;
+                    band.ringK = 0.10f * rt.ringBand * dens[j % 8] * (1.0f - 0.55f * fr);
+                    band.seed = 0.17f * (float) j;
+                    band.spin = 0.03f * ((j % 2) != 0 ? -1.0f : 1.0f);
+                    rings.push_back (band);
+                    from = radii[(size_t) j];
+                }
+            }
+            if (rt.haze > 0.001f) // дымка: диск пыли в плоскости орбит — связывает тела и кольца в одно пространство
+            {
+                Scene3D::Ring disc;
+                // диск — чуть ниже плоскости орбит, под телами: иначе он проходил сквозь планеты и вуалировал их
+                // нижнюю половину (тело выглядело разрезанным по экватору)
+                float below = 0.0f;
+                for (int q = 0; q < n; ++q) below = juce::jmax (below, visRadius[q]);
+                disc.centre[0] = b.x; disc.centre[1] = b.y - 1.15f * below; disc.centre[2] = b.z;
+                disc.radius = b.fieldRadius * 1.25f;
+                for (int k = 0; k < 3; ++k) disc.tint[k] = col[(size_t) k];
+                disc.shellK = 0.0f;
+                disc.ringK = 0.22f * rt.haze;
+                disc.seed = 0.31f + (float) i * 0.53f;
+                disc.spin = 0.04f;
+                disc.disc = true;
+                rings.push_back (disc);
+            }
         }
         if (snap.spaceMode == tb::SpaceMode::Sequence && snap.spaceRings.valid())
         {
@@ -997,6 +1097,368 @@ bool SceneView::render3d()
         }
     }
     return scene3d->render (f, frame);
+}
+
+// ── живой режим ──────────────────────────────────────────────────────────────
+
+void SceneView::liveTick()
+{
+    auto& vis = celestial::Visuals::get();
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const float dt = liveLastMs > 0 ? (float) juce::jlimit (0.0, 0.1, (nowMs - liveLastMs) / 1000.0) : 0.0f;
+    liveLastMs = nowMs;
+
+    const int key = processor.sceneKey();
+    const bool slow = (liveTicks++ % 8) == 0; // файл и опоры — ~8 раз в секунду, остальное — каждый кадр
+    if (slow) vis.pollLive();
+    const auto* sv = vis.find (key);
+
+    // опоры сцены (поле, орбиты, Space) изменились в файле — пересобрать систему, как ручки опор dev-панели
+    if (slow)
+    {
+        juce::String base;
+        if (sv != nullptr)
+        {
+            base << sv->space;
+            for (const auto& b : sv->bodies) base << "|" << b.field << "," << b.orbitSize << "," << b.orbitShape;
+        }
+        if (liveInit && key == liveScene && vis.generation() != liveGen && base != liveBase) processor.sceneBaseChanged();
+        liveBase = base;
+        if (vis.generation() != liveGen || vis.liveError != liveErr || snap.count != liveCount) liveStatusDue = true;
+        liveGen = vis.generation();
+        liveErr = vis.liveError;
+        liveCount = snap.count;
+    }
+
+    // камера сцены: вошли в сцену или её камеру поправили в файле — встать, как записано
+    const celestial::SceneCam cam = sv != nullptr ? sv->cam : celestial::SceneCam {};
+    if (! liveInit || key != liveScene || cam != liveCam)
+    {
+        if (cam.alpha.set) alpha = cam.alpha.v;
+        if (cam.beta.set) beta = juce::jlimit (kBetaMin, juce::MathConstants<float>::pi - kBetaMin, cam.beta.v);
+        if (cam.radius.set) radius = juce::jlimit (2.0f, 2000.0f, cam.radius.v);
+        if (cam.alpha.set || cam.beta.set || cam.radius.set) saveCamera();
+        liveCam = cam;
+        liveStatusDue = true;
+    }
+    fov = juce::jlimit (0.1f, 2.4f, cam.fov.or_ (vis.tweaks.fov));
+    panX = juce::jlimit (-1.0f, 1.0f, cam.panX.or_ (vis.tweaks.panX));
+    panY = juce::jlimit (-1.0f, 1.0f, cam.panY.or_ (vis.tweaks.panY));
+    camSpin = cam.spin.or_ (vis.tweaks.camSpin);
+    if (camSpin != 0.0f && ! topView && ! isMouseButtonDown()) alpha += camSpin * dt;
+    camSway = cam.sway.or_ (0.0f);
+    camSwayPeriod = juce::jmax (1.0f, cam.swayPeriod.or_ (20.0f));
+    swayOffset = camSway != 0.0f ? camSway * (float) std::sin (juce::MathConstants<double>::twoPi * nowMs / 1000.0 / (double) camSwayPeriod) : 0.0f;
+    // за чем смотрит камера: записано у сцены — так, иначе — как выбрано в панели (Camera)
+    follow = cam.follow.set ? juce::roundToInt (cam.follow.v) : (int) processor.getViewState().getProperty ("follow", -2);
+
+    // кадр по запросу: в файле поменяли "snap"
+    if (! liveInit) liveSnap = vis.snap;
+    else if (vis.snap != liveSnap) { liveSnap = vis.snap; liveSnapIn = 40; }
+
+    liveScene = key;
+    liveInit = true;
+    if (slow && liveStatusDue) writeLiveStatus();
+}
+
+void SceneView::writeLiveStatus()
+{
+    liveStatusDue = false;
+    const auto dir = celestial::Visuals::liveDir();
+    if (dir == juce::File()) return;
+    const auto& vis = celestial::Visuals::get();
+    const auto& lib = celestial::Library::get();
+    const auto& base = processor.getBaseSystem();
+    const int key = processor.sceneKey();
+
+    auto* o = new juce::DynamicObject();
+    const juce::var root (o);
+    o->setProperty ("scene", key >= 0 && key < tb::kNumScenarios ? juce::String (tb::scenarioLabel ((tb::Scenario) key)) : juce::String());
+    o->setProperty ("sceneKey", key);
+    o->setProperty ("snap", liveSnap);
+    o->setProperty ("error", vis.liveError);
+    o->setProperty ("written", juce::Time::getCurrentTime().toISO8601 (true));
+    juce::Array<juce::var> bodies;
+    for (int i = 0; i < juce::jmin (snap.count, base.count); ++i)
+    {
+        auto* b = new juce::DynamicObject();
+        b->setProperty ("name", juce::String (base[i].name));
+        b->setProperty ("role", base[i].star ? "star" : snap.bodies[i].role == tb::Role::Carrier ? "carrier" : "extractor");
+        b->setProperty ("mass", (double) base[i].mass);
+        b->setProperty ("radius", (double) base[i].radius);
+        b->setProperty ("field", (double) snap.bodies[i].fieldRadius);
+        b->setProperty ("orbitA", (double) snap.bodies[i].orbitA);
+        b->setProperty ("orbitE", (double) snap.bodies[i].orbitE);
+        juce::Array<juce::var> pos { (double) snap.bodies[i].x, (double) snap.bodies[i].y, (double) snap.bodies[i].z };
+        b->setProperty ("pos", pos);
+        bodies.add (juce::var (b));
+    }
+    o->setProperty ("bodies", bodies);
+    auto* c = new juce::DynamicObject();
+    c->setProperty ("alpha", (double) alpha);
+    c->setProperty ("beta", (double) beta);
+    c->setProperty ("radius", (double) radius);
+    c->setProperty ("fov", (double) fov);
+    c->setProperty ("panX", (double) panX);
+    c->setProperty ("panY", (double) panY);
+    c->setProperty ("spin", (double) camSpin);
+    c->setProperty ("follow", follow);
+    o->setProperty ("camera", juce::var (c));
+    juce::Array<juce::var> size { getWidth(), getHeight() };
+    o->setProperty ("window", size);
+    o->setProperty ("panelRight", leftInset);
+    o->setProperty ("panelBottom", bottomInset);
+    o->setProperty ("fps", paintsPerSec);
+    o->setProperty ("assets", lib.root().getFullPathName());
+    dir.getChildFile ("status.json").replaceWithText (juce::JSON::toString (root, false), false, false, "\n");
+}
+
+void SceneView::saveLiveFrame()
+{
+    const auto dir = celestial::Visuals::liveDir();
+    if (dir == juce::File() || ! frame.isValid() || getWidth() <= 0) return;
+    // кадр сцены с подписями, не шире 1600 px
+    const float ps = (float) frame.getWidth() / (float) getWidth();
+    const float k = juce::jmin (ps, 1600.0f / (float) getWidth());
+    juce::Image shot (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * k)),
+                      juce::jmax (1, juce::roundToInt ((float) getHeight() * k)), false, juce::SoftwareImageType());
+    {
+        juce::Graphics sg (shot);
+        sg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        sg.drawImageTransformed (frame, juce::AffineTransform::scale (k / ps));
+        sg.addTransform (juce::AffineTransform::scale (k));
+        drawLabels (sg);
+        drawReadout (sg);
+    }
+    const auto tmp = dir.getChildFile ("frame.tmp.jpg");
+    tmp.deleteFile();
+    {
+        juce::FileOutputStream out (tmp);
+        if (! out.openedOk()) return;
+        juce::JPEGImageFormat jpeg;
+        jpeg.setQuality (0.9f);
+        if (! jpeg.writeImageToStream (shot, out)) return;
+    }
+    tmp.moveFileTo (dir.getChildFile ("frame.jpg"));
+
+    // всё окно плагина (с панелью) — window.jpg: после этого кадра, не из paint
+    juce::Component::SafePointer<juce::Component> top (getParentComponent());
+    juce::MessageManager::callAsync ([top, dir]
+    {
+        if (top == nullptr) return;
+        const auto img = top->createComponentSnapshot (top->getLocalBounds(), true, 1.0f);
+        const auto t = dir.getChildFile ("window.tmp.jpg");
+        t.deleteFile();
+        {
+            juce::FileOutputStream out (t);
+            if (! out.openedOk()) return;
+            juce::JPEGImageFormat jpeg;
+            jpeg.setQuality (0.9f);
+            if (! jpeg.writeImageToStream (img, out)) return;
+        }
+        t.moveFileTo (dir.getChildFile ("window.jpg"));
+    });
+}
+
+// Траектории: пройденный путь каждого тела — точно по его положениям в мире. Тонкая линия, гаснущая к хвосту,
+// и точки через равные промежутки времени (чаще — где тело летит медленнее). За телами линия не рисуется.
+void SceneView::drawPaths (juce::Graphics& g)
+{
+    const auto& tw = celestial::Visuals::get().tweaks;
+    const auto* sv = celestial::Visuals::get().find (processor.sceneKey());
+    const float pathLen = sv != nullptr ? sv->pathLen.or_ (tw.pathLen) : tw.pathLen;
+    const float pathFade = sv != nullptr ? sv->pathFade.or_ (tw.pathFade) : tw.pathFade;
+    const bool worldFrame = sv != nullptr && sv->pathFrame.set && sv->pathFrame.v < 0.5f;
+    const double span = processor.trailSimTime() * trailScale * (double) pathLen;
+    if (span <= 0 || tw.pathAlpha <= 0.001f) return;
+    const auto& base = processor.getBaseSystem();
+    const int n = juce::jmin (snap.count, base.count, (int) trails.size());
+    const V3 eye { camTarget.x + camPos.x, camTarget.y + camPos.y, camTarget.z + camPos.z };
+
+    auto hidden = [&] (V3 p)
+    {
+        const V3 d { p.x - eye.x, p.y - eye.y, p.z - eye.z };
+        const float dd = d.x * d.x + d.y * d.y + d.z * d.z;
+        for (int j = 0; j < n; ++j)
+        {
+            const float R = visRadius[j];
+            if (R <= 0) continue;
+            const V3 c { snap.bodies[j].x - eye.x, snap.bodies[j].y - eye.y, snap.bodies[j].z - eye.z };
+            const V3 in { d.x - c.x, d.y - c.y, d.z - c.z };
+            if (in.x * in.x + in.y * in.y + in.z * in.z < R * R) return true; // внутри тела
+            if (dd < 1e-6f) continue;
+            const float t = (c.x * d.x + c.y * d.y + c.z * d.z) / dd;
+            if (t <= 0.0f || t >= 1.0f) continue;
+            const V3 q { c.x - d.x * t, c.y - d.y * t, c.z - d.z * t };
+            if (q.x * q.x + q.y * q.y + q.z * q.z < R * R) return true;       // за телом
+        }
+        return false;
+    };
+
+    // носители на экране: траектории других тел не заходят на их диск (ни перед ним, ни за ним)
+    struct Disc { float x, y, r; int body; };
+    std::vector<Disc> discs;
+    if (tw.pathClear > 0.0f)
+        for (int j = 0; j < n; ++j)
+        {
+            if (snap.bodies[j].role != tb::Role::Carrier || visRadius[j] <= 0) continue;
+            const auto pr = project ({ snap.bodies[j].x, snap.bodies[j].y, snap.bodies[j].z });
+            if (pr.visible) discs.push_back ({ pr.x, pr.y, visRadius[j] * pr.scale * tw.pathClear, j });
+        }
+    // 0 — на диске носителя, 1 — далеко от него; между — плавно (линия у диска тает, а не обрывается)
+    auto clearOf = [&] (float x, float y, int self)
+    {
+        float k = 1.0f;
+        for (const auto& dc : discs)
+        {
+            if (dc.body == self) continue;
+            const float dist = std::sqrt ((x - dc.x) * (x - dc.x) + (y - dc.y) * (y - dc.y));
+            const float t = juce::jlimit (0.0f, 1.0f, (dist - dc.r) / (0.9f * dc.r));
+            k = juce::jmin (k, t * t * (3.0f - 2.0f * t));
+        }
+        return k;
+    };
+
+    struct Pt { float x, y, age; double time; bool ok; float k; };
+    std::vector<Pt> pts;
+    const double dotEvery = span / (double) juce::jmax (4.0f, tw.pathDots);
+    const float lineW = juce::jmax (0.5f, tw.pathWidth * pxScale);
+    constexpr int kBuckets = 28;
+    const float fadeK = juce::jlimit (0.0f, 1.0f, pathFade);
+
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& buf = trails[(size_t) i];
+        const auto& times = trailTimes[(size_t) i];
+        const int cap = (int) buf.size(), head = trailHead[(size_t) i], size = trailSize[(size_t) i];
+        if ((int) times.size() != cap || size < 2) continue;
+        // от старых точек к новым; последняя — само тело сейчас
+        pts.clear();
+        int count = 0;
+        while (count < size && snap.simTime - times[(size_t) ((head - 1 - count + 2 * cap) % cap)] <= span) ++count;
+        // Траектория — относительно того, вокруг чего тело летит (центр его орбиты: носитель или пара тел): это сама
+        // орбита — замкнутая линия вокруг центра, по которой тело идёт. В мире центр сам движется, и путь тела
+        // получался бы растянутой петлёй, уходящей от носителя.
+        std::uint32_t around = snap.bodies[i].orbitAround & ~(1u << i);
+        if (around == 0 && snap.bodies[i].ringCarrier >= 0 && snap.bodies[i].ringCarrier != i) around = 1u << snap.bodies[i].ringCarrier;
+        auto centre = [&] (int j, V3& out) // j — номер точки в буфере, −1 — сейчас
+        {
+            double mSum = 0, x = 0, y = 0, z = 0;
+            for (int b = 0; b < n; ++b)
+            {
+                if (((around >> b) & 1u) == 0) continue;
+                const V3 q = j >= 0 ? trails[(size_t) b][(size_t) j] : V3 { snap.bodies[b].x, snap.bodies[b].y, snap.bodies[b].z };
+                const double mb = juce::jmax (1e-9, (double) snap.bodies[b].mass);
+                mSum += mb; x += mb * q.x; y += mb * q.y; z += mb * q.z;
+            }
+            if (mSum <= 0) return false;
+            out = { (float) (x / mSum), (float) (y / mSum), (float) (z / mSum) };
+            return true;
+        };
+        V3 cNow;
+        const bool relative = ! worldFrame && around != 0 && centre (-1, cNow);
+        if (! worldFrame && ! relative) continue; // у тела нет центра орбиты (сам носитель): в этом режиме траектории нет
+        for (int k = count - 1; k >= -1; --k)
+        {
+            V3 p;
+            double tm;
+            if (k >= 0)
+            {
+                const int j = (head - 1 - k + 2 * cap) % cap;
+                p = buf[(size_t) j]; tm = times[(size_t) j];
+                V3 c;
+                if (relative && centre (j, c)) p = { p.x - c.x + cNow.x, p.y - c.y + cNow.y, p.z - c.z + cNow.z };
+            }
+            else { p = { snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z }; tm = snap.simTime; }
+            const auto pr = project (p);
+            const float age = (float) juce::jlimit (0.0, 1.0, 1.0 - (snap.simTime - tm) / span); // 0 — хвост, 1 — тело
+            pts.push_back ({ pr.x, pr.y, age, tm, pr.visible && ! hidden (p), k >= 0 ? clearOf (pr.x, pr.y, i) : 1.0f });
+        }
+        if (pts.size() < 2) continue;
+        // у диска носителя линия тает; что старше места, где она растаяла, — не рисуется (без оторванных кусков)
+        {
+            float k = 1.0f;
+            for (int q = (int) pts.size() - 1; q >= 0; --q)
+            {
+                k = juce::jmin (k, pts[(size_t) q].k);
+                pts[(size_t) q].k = k;
+                if (k <= 0.001f) pts[(size_t) q].ok = false;
+            }
+        }
+
+        const bool carrier = snap.bodies[i].role == tb::Role::Carrier;
+        const auto col = bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.45f)
+                             .interpolatedWith (juce::Colour (0xffd6e4ff), juce::jlimit (0.0f, 1.0f, tw.mono))
+                             .interpolatedWith (juce::Colours::white, juce::jlimit (0.0f, 1.0f, tw.pathTone));
+        const auto headCol = juce::Colour (0xff7fe9ff); // «голова» линии у тела — светящийся циан
+        const float alphaK = tw.pathAlpha * (carrier ? 0.6f : 1.0f);
+
+        // линия — группами по возрасту (своя прозрачность у каждой)
+        const int m = (int) pts.size();
+        for (int bucket = 0; bucket < kBuckets; ++bucket)
+        {
+            const int from = bucket * (m - 1) / kBuckets, to = (bucket + 1) * (m - 1) / kBuckets;
+            if (to <= from) continue;
+            juce::Path path;
+            bool drawing = false;
+            for (int k = from; k <= to; ++k)
+            {
+                const auto& p = pts[(size_t) k];
+                const double ph = p.time / dotEvery;
+                if (! p.ok || (tw.pathDash > 0.0f && ph - std::floor (ph) < (double) tw.pathDash)) { drawing = false; continue; }
+                if (! drawing) { path.startNewSubPath (p.x, p.y); drawing = true; }
+                else path.lineTo (p.x, p.y);
+            }
+            const float age = ((float) bucket + 0.5f) / (float) kBuckets;
+            const float clearK = pts[(size_t) ((from + to) / 2)].k;
+            const float head = tw.pathHead > 0.0f ? tw.pathHead * juce::jlimit (0.0f, 1.0f, (age - 0.82f) / 0.18f) : 0.0f;
+            g.setColour (col.interpolatedWith (headCol, head)
+                            .withAlpha (juce::jlimit (0.0f, 1.0f, clearK * alphaK * (0.55f + 0.45f * head) * (1.0f - fadeK * (1.0f - std::pow (age, 1.3f))))));
+            g.strokePath (path, juce::PathStrokeType (lineW * (1.0f + 1.2f * head), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        // точки — через равные промежутки времени симуляции (стоят на месте в пространстве); каждая пятая — крупнее
+        // там, где тело летит медленно, отметки сбиваются в кучу — не ближе нескольких пикселей друг к другу
+        float lastDotX = -1e9f, lastDotY = -1e9f, lastChevX = -1e9f, lastChevY = -1e9f;
+        const float dotGap = 5.0f * pxScale, chevGap = 34.0f * pxScale;
+        for (int k = 1; k < m; ++k)
+        {
+            const auto& p = pts[(size_t) k];
+            const auto tick = (juce::int64) std::floor (p.time / dotEvery);
+            if (! p.ok || tick == (juce::int64) std::floor (pts[(size_t) k - 1].time / dotEvery)) continue;
+            if (std::hypot (p.x - lastDotX, p.y - lastDotY) < dotGap) continue;
+            lastDotX = p.x; lastDotY = p.y;
+            const bool major = tick % 5 == 0 && std::hypot (p.x - lastChevX, p.y - lastChevY) >= chevGap;
+            if (major) { lastChevX = p.x; lastChevY = p.y; }
+            if (major && tw.pathChevron > 0.5f)
+            {
+                // стрелки направления: две «галочки» остриём по ходу тела
+                const auto& q = pts[(size_t) k - 1];
+                float dx = p.x - q.x, dy = p.y - q.y;
+                const float len = std::sqrt (dx * dx + dy * dy);
+                if (len > 1e-3f)
+                {
+                    dx /= len; dy /= len;
+                    const float sz = 3.2f * tw.pathDotSize * pxScale * 0.5f;
+                    g.setColour (col.interpolatedWith (juce::Colours::white, 0.5f)
+                                    .withAlpha (juce::jlimit (0.0f, 1.0f, p.k * alphaK * (1.0f - fadeK * (1.0f - std::pow (p.age, 0.8f))))));
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const float tx = p.x - dx * sz * 1.1f * (float) c, ty = p.y - dy * sz * 1.1f * (float) c;
+                        juce::Path chev;
+                        chev.startNewSubPath (tx - dx * sz - dy * sz * 0.8f, ty - dy * sz + dx * sz * 0.8f);
+                        chev.lineTo (tx, ty);
+                        chev.lineTo (tx - dx * sz + dy * sz * 0.8f, ty - dy * sz - dx * sz * 0.8f);
+                        g.strokePath (chev, juce::PathStrokeType (juce::jmax (1.0f, lineW), juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+                    }
+                }
+                continue;
+            }
+            const float r = tw.pathDotSize * pxScale * 0.5f * (major ? 1.7f : 1.0f) * (0.6f + 0.4f * p.age);
+            g.setColour (col.interpolatedWith (juce::Colours::white, major ? 0.5f : 0.2f)
+                            .withAlpha (juce::jlimit (0.0f, 1.0f, p.k * alphaK * (major ? 1.0f : 0.8f) * (1.0f - fadeK * (1.0f - std::pow (p.age, 0.8f))))));
+            g.fillEllipse (p.x - r, p.y - r, 2.0f * r, 2.0f * r);
+        }
+    }
 }
 
 void SceneView::drawSelection (juce::Graphics& g)
@@ -1074,13 +1536,17 @@ void SceneView::drawLabels (juce::Graphics& g)
         }
     };
 
+    float styleMono = 0.0f;
+#if THREEBODY_FILAMENT
+    styleMono = juce::jlimit (0.0f, 1.0f, celestial::Visuals::get().tweaks.mono);
+#endif
     int carrierNo = 0;
     for (int i = 0; i < n && showRings; ++i)
     {
         const auto& b = snap.bodies[i];
         if (b.role != tb::Role::Carrier || b.fieldRadius <= 0) continue;
         ringLabels ({ b.x, b.y, b.z }, b.rings, -0.6f + 1.9f * (float) carrierNo++, bodyRadius (i),
-                    bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.6f).withAlpha (0.7f));
+                    bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.6f).interpolatedWith (juce::Colour (0xffd6e4ff), styleMono).withAlpha (0.7f));
     }
     if (showRings && snap.spaceMode == tb::SpaceMode::Sequence)
         ringLabels ({}, snap.spaceRings, 2.5f, 0.0f,
@@ -1121,10 +1587,40 @@ void SceneView::drawLabels (juce::Graphics& g)
 
         const float r = juce::jmax (1.5f, bodyRadius (i) * p.scale);
         const auto area = juce::Rectangle<float> (p.x + r + 4.0f, p.y - r - 16.0f, 220.0f, 16.0f);
+        // нота сменилась — подпись «рождается» из вспышки: крупнее и ярче, за ~0.5 с садится на место
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (text != labelText[i])
+        {
+            labelText[i] = text;
+            labelAt[i] = b.sounding ? nowMs : 0.0;
+        }
+        float noteTime = 1.6f, notePop = 0.22f, noteGlow = 0.35f, noteHeat = 0.8f;
+#if THREEBODY_FILAMENT
+        {
+            const auto& nt = celestial::Visuals::get().tweaks;
+            noteTime = nt.noteTime; notePop = nt.notePop; noteGlow = nt.noteGlow; noteHeat = nt.noteHeat;
+        }
+#endif
+        const float age = labelAt[i] > 0 ? (float) juce::jlimit (0.0, 1.0, (nowMs - labelAt[i]) / (1000.0 * juce::jmax (0.05f, noteTime))) : 1.0f;
+        // мягкая волна: плавно поднимается (пик — на трети времени) и плавно сходит; начинается и кончается с нуля
+        const float wave = std::sin (juce::MathConstants<float>::pi * std::pow (age, 0.6f));
+        const float pop = age < 1.0f ? wave * wave : 0.0f;
+        const juce::Graphics::ScopedSaveState state (g);
+        const auto tint = bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f).interpolatedWith (juce::Colour (0xffe2ecff), styleMono);
+        const auto hot = juce::Colour (0xffff6a3a).interpolatedWith (juce::Colours::white, styleMono); // во время смены подпись теплеет (в моно — белеет)
+        const auto shown = tint.interpolatedWith (hot, juce::jlimit (0.0f, 1.0f, noteHeat * pop));
+        if (pop > 0.002f)
+        {
+            const float tw = 7.5f * (float) text.length() + 8.0f;
+            g.addTransform (juce::AffineTransform::scale (1.0f + notePop * pop, 1.0f + notePop * pop, area.getX(), area.getCentreY()));
+            const float gx = area.getX() + tw * 0.5f, gy = area.getCentreY(), gr = tw * (0.75f + 0.25f * pop);
+            juce::ColourGradient glow (shown.withAlpha (noteGlow * pop), gx, gy, shown.withAlpha (0.0f), gx + gr, gy, true);
+            g.setGradientFill (glow);
+            g.fillEllipse (gx - gr, gy - gr * 0.5f, gr * 2.0f, gr);
+        }
         g.setColour (juce::Colours::black.withAlpha (0.6f));
         g.drawText (text, area.translated (1.0f, 1.0f), juce::Justification::centredLeft, false);
-        g.setColour (bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f)
-                         .withAlpha (b.sounding ? 1.0f : 0.45f));
+        g.setColour (shown.withAlpha (b.sounding ? 1.0f : 0.45f));
         g.drawText (text, area, juce::Justification::centredLeft, false);
     }
 }
@@ -1156,7 +1652,7 @@ void SceneView::drawReadout (juce::Graphics& g)
 #endif
 
 #if THREEBODY_FILAMENT
-    auto area = getLocalBounds().removeFromBottom (122).removeFromRight (190).reduced (10);
+    auto area = getLocalBounds().withTrimmedBottom (bottomInset).removeFromBottom (122).removeFromRight (190).reduced (10);
 #else
     auto area = processor.cameraControls() ? getLocalBounds().removeFromBottom (106).removeFromRight (170).reduced (10)
                                            : getLocalBounds().removeFromBottom (90).removeFromRight (170).reduced (10);
@@ -1186,6 +1682,9 @@ void SceneView::mouseDrag (const juce::MouseEvent& e)
 void SceneView::mouseUp (const juce::MouseEvent& e)
 {
     saveCamera();
+#if THREEBODY_FILAMENT
+    liveStatusDue = true;
+#endif
     if (! processor.cameraControls() || e.position.getDistanceFrom (downMouse) > 4.0f) return;
 
     // клик (без перетаскивания) по телу — камера следит за ним
@@ -1215,4 +1714,7 @@ void SceneView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelD
 {
     radius = juce::jlimit (8.0f, 400.0f, radius * (1.0f - w.deltaY * 0.25f));
     saveCamera();
+#if THREEBODY_FILAMENT
+    liveStatusDue = true;
+#endif
 }

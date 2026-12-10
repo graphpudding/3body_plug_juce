@@ -10,16 +10,17 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     setLookAndFeel (&lnf);
 
     addAndMakeVisible (scene);
+    panel.setDock (true);
     viewport.setViewedComponent (&panel, false);
-    viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarsShown (false, true);
     viewport.setScrollBarThickness (8);
     addAndMakeVisible (viewport);
     strip.onSelect = [this] { panel.selectionChanged(); };
     addAndMakeVisible (strip);
 
     setResizable (true, true);
-    setResizeLimits (820, 560, 2560, 1600);
-    setSize (1180, 780);
+    setResizeLimits (960, 540, 2560, 1600);
+    setSize (1280, 720); // 16:9
 
     setGpu (processorRef.getViewState().getProperty ("gpu", false));
 
@@ -127,6 +128,15 @@ void ThreeBodyMidiEditor::paintOverChildren (juce::Graphics& g)
 void ThreeBodyMidiEditor::resized()
 {
     scene.setBounds (getLocalBounds());
+    if (panel.isDock())
+    {
+        auto panelArea = getLocalBounds().reduced (10).removeFromBottom (kDockHeight);
+        viewport.setBounds (panelArea);
+        strip.setBounds (14, 14, getWidth() - 28, 34);
+        panel.setSize (juce::jmax (panel.getIdealWidth(), panelArea.getWidth()), panelArea.getHeight() - viewport.getScrollBarThickness());
+        scene.setPanelBounds (panelArea);
+        return;
+    }
     auto panelArea = getLocalBounds().reduced (14).removeFromLeft (kPanelWidth);
     viewport.setBounds (panelArea);
     strip.setBounds (panelArea.getRight() + 12, 14, getWidth() - panelArea.getRight() - 26, 34);

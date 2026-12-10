@@ -1,0 +1,48 @@
+// Рассеянное свечение тела (звезда, планета): мягкий ореол на плоскости к камере, только добавляет свет и рисуется
+// поверх всего (без проверки глубины) — как свечение в объективе: тела не «ныряют» в него и не обрезают его.
+// Слои: tight — плотное яркое ядро у самого тела (как атмосфера), дальше — широкое рассеянное, плавно в ноль.
+// hole — радиус тела в долях половины плоскости: внутри него свечение сходит на нет (диск тела не вуалируется); 0 — нет.
+material {
+    name : sunglow,
+    shadingModel : unlit,
+    blending : add,
+    culling : none,
+    depthWrite : false,
+    depthCulling : false,
+    flipUV : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float3, name : tint },
+        { type : float, name : intensity },
+        { type : float, name : tight },
+        { type : float, name : hole },
+        { type : float4, name : occ0 },
+        { type : float4, name : occ1 },
+        { type : float4, name : occ2 },
+        { type : float4, name : occ3 }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 q = getUV0() * 2.0 - 1.0;
+        float r = length(q);
+        // свечение считается от края диска тела (hole — его радиус): ярче всего ровно на краю, наружу — плавный спад
+        // в три слоя: плотный у края (как атмосфера), средний, широкое рассеяние. На сам диск не ложится.
+        float h = max(materialParams.hole, 1e-3);
+        float d = max(r - h, 0.0) / h;                    // расстояние от края в радиусах тела
+        float nearL = exp(-d * 6.0);
+        float midL = exp(-d * 1.5);
+        float wideL = 1.0 / (1.0 + d * d * 0.6);
+        float a = materialParams.tight * (nearL + 0.35 * midL) + wideL;
+        a *= clamp((1.0 - r) * 4.0, 0.0, 1.0) * materialParams.intensity;
+        a *= smoothstep(h * 0.90, h, r);
+        // тела перед источником закрывают свечение: occN = (центр диска на плоскости, радиус, сила 0…1).
+        // Сила растёт плавно, пока тело выходит вперёд, — без скачка.
+        a *= 1.0 - materialParams.occ0.w * (1.0 - smoothstep(materialParams.occ0.z * 0.97, materialParams.occ0.z * 1.03, length(q - materialParams.occ0.xy)));
+        a *= 1.0 - materialParams.occ1.w * (1.0 - smoothstep(materialParams.occ1.z * 0.97, materialParams.occ1.z * 1.03, length(q - materialParams.occ1.xy)));
+        a *= 1.0 - materialParams.occ2.w * (1.0 - smoothstep(materialParams.occ2.z * 0.97, materialParams.occ2.z * 1.03, length(q - materialParams.occ2.xy)));
+        a *= 1.0 - materialParams.occ3.w * (1.0 - smoothstep(materialParams.occ3.z * 0.97, materialParams.occ3.z * 1.03, length(q - materialParams.occ3.xy)));
+        material.baseColor = vec4(materialParams.tint * a, a);
+    }
+}

@@ -80,6 +80,9 @@ endif()
 
 option(COPY_AFTER_BUILD "Copy plugin to system VST3 folder after build" ON)
 option(THREEBODY_DEV_HOOKS "Debug hooks via env vars (snapshot PNG, paint timing)" OFF)
+# Живой режим (dev): плагин держит настройки вида в <папка>/live.json и перечитывает файл на ходу —
+# правка в файле сразу видна на сцене (и в DAW). Пусто — как обычно (visuals.json этого компьютера).
+set(THREEBODY_LIVE_DIR "" CACHE PATH "Dev: folder with live.json that the plugin re-reads on the fly")
 
 # ── ядро без JUCE: физика, сценарии, музыка, DSP ─────────────────────────────
 add_library(threebody_core STATIC
@@ -229,6 +232,10 @@ function(threebody_midi_target TARGET NAME CODE BUNDLE)
 
   if(THREEBODY_FILAMENT)
     target_sources(${TARGET} PRIVATE src/ui3d/Scene3D.cpp src/ui3d/Celestial.cpp)
+    if(THREEBODY_LIVE_DIR)
+      set_source_files_properties(src/ui3d/Celestial.cpp
+          PROPERTIES COMPILE_DEFINITIONS "THREEBODY_LIVE_DIR=\"${THREEBODY_LIVE_DIR}\"")
+    endif()
     target_compile_definitions(${TARGET} PUBLIC THREEBODY_FILAMENT=1)
     target_include_directories(${TARGET} PRIVATE ${FILAMENT_DIR}/include)
     # готовые библиотеки Filament: macOS — только arm64 (Intel-сборок в релизе нет), Linux — x86_64,
@@ -273,7 +280,7 @@ if(THREEBODY_FILAMENT)
     set(S3D_MAT_API -a vulkan -a opengl) # OpenGL — только для отладки (THREEBODY_GL=1, Standalone)
   endif()
   set(S3D_MATS)
-  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow)
+  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow sunglow)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
         COMMAND ${FILAMENT_DIR}/bin/matc${CMAKE_EXECUTABLE_SUFFIX} -p desktop ${S3D_MAT_API}

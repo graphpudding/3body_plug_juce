@@ -21,6 +21,10 @@ public:
     void resized() override;
 
     int getIdealHeight() const { return idealHeight; }
+    int getIdealWidth() const { return idealWidth; }
+    // док внизу окна (колонки слева направо) вместо боковой колонки
+    void setDock (bool on) { if (dock != on) { dock = on; layoutRows(); } }
+    bool isDock() const { return dock; }
     void selectionChanged() { rebuildBodies(); } // выделили другое тело (полоса сверху / клик по сцене)
 
 
@@ -37,6 +41,7 @@ private:
         juce::Component* b = nullptr;
         int height = 26;
         int y = 0;              // где строка оказалась при раскладке
+        int x = 0, w = 0;
     };
 
     class BodyCard;
@@ -50,6 +55,10 @@ private:
     int shownListsGen = -1;     // Visuals::listsGeneration, по которому собрано меню сцен
     void fixViewState();
     void layoutRows();
+    void layoutDock();
+    bool dock = false;
+    int idealWidth = 260;
+    static constexpr int kDockColW = 182, kDockGap = 14, kDockLabelW = 58;
 
     juce::Slider& makeSlider (const char* paramId, const juce::String& label);
     juce::ToggleButton& makeToggle (const char* paramId, const juce::String& label);

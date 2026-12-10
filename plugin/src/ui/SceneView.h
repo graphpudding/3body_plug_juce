@@ -7,6 +7,7 @@
 
 #if THREEBODY_FILAMENT
  #include "ui3d/Scene3D.h"
+ #include "ui3d/Celestial.h"
 #endif
 
 // 3D-сцена на juce::Graphics: своя перспективная проекция и орбитальная камера
@@ -34,7 +35,14 @@ public:
 
     // прямоугольник непрозрачной панели: под ней сцену не перерисовываем,
     // а центр кадра смещается вправо от неё
-    void setPanelBounds (juce::Rectangle<int> r) { panelBounds = r; leftInset = r.getRight(); }
+    // (панель-док внизу окна — шире, чем выше: центр кадра поднимается над ней)
+    void setPanelBounds (juce::Rectangle<int> r)
+    {
+        panelBounds = r;
+        const bool docked = r.getWidth() > r.getHeight();
+        leftInset = docked ? 0 : r.getRight();
+        bottomInset = docked ? juce::jmax (0, getHeight() - r.getY()) : 0;
+    }
 
 private:
     struct V3 { float x = 0, y = 0, z = 0; };
@@ -90,6 +98,10 @@ private:
     int follow = -2;
     int followIndex() const;
     V3 camTarget;
+    void updateCamTarget();
+    V3 camOffset;                               // затухающий сдвиг от цели — плавный переход при смене цели
+    int camKey = -1000;
+    double camAtMs = 0;
     juce::Point<float> downMouse;
     // призрак орбиты: показывается, пока идёт переход, и ещё пару секунд после поворота ручки
     double orbitShowUntil[tb::kMaxBodies] {};
@@ -98,15 +110,20 @@ private:
     int selectedIndex() const;  // 3Body MIDI: выделенное тело (вид "selected", −1 — самое тяжёлое)
     bool showTrails = true, showGrid = true, topView = false;
     bool showRings = true;      // 3Body MIDI: кольца нот (вид "rings") — кнопка в панели
+    // подпись ноты у тела: когда сменилась (подпись «рождается» из вспышки)
+    juce::String labelText[tb::kMaxBodies];
+    double labelAt[tb::kMaxBodies] {};
 
     // камера
     float alpha = juce::MathConstants<float>::pi * 0.35f;
     float beta = juce::MathConstants<float>::pi * 0.38f;
     float radius = 70.0f;
+    float fov = 0.8f;                           // вертикальный угол обзора, как у Babylon по умолчанию
+    float panX = 0.0f, panY = 0.0f;             // сдвиг центра кадра, доли высоты окна (3D: композиция сцены)
     V3 camPos, right, up, fwd;
     float focal = 1.0f, cx = 0, cy = 0;
     float pxScale = 1.0f;                       // физических пикселей на логический (кадр сцены)
-    int leftInset = 0;
+    int leftInset = 0, bottomInset = 0;
     juce::Rectangle<int> panelBounds;
     double paintMsSum = 0; int paintCount = 0; // замер paint (dev hooks); поля всегда — один layout класса
 public:
@@ -128,6 +145,22 @@ private:
     bool failed3d = false;      // движок не поднялся — дальше только 2D
     bool render3d();
     void drawSelection (juce::Graphics&);
+    void drawPaths (juce::Graphics&);           // траектории тел: пройденный путь — тонкая линия с точками
+    float visRadius[tb::kMaxBodies] {};         // видимые радиусы тел в последнем 3D-кадре (траектория за телом не рисуется)
+
+    // живой режим (ui3d/Celestial.h): настройки перечитываются на ходу; камера сцены — из файла;
+    // в папку пишутся status.json (что на экране) и frame.jpg (кадр по запросу "snap")
+    void liveTick();
+    void writeLiveStatus();
+    void saveLiveFrame();
+    bool liveInit = false, liveStatusDue = false;
+    int liveSnapIn = 0;                         // кадр — через столько перерисовок (ассеты успевают загрузиться)
+    float camSway = 0.0f, camSwayPeriod = 20.0f, swayOffset = 0.0f; // покачивание камеры по азимуту
+    int liveGen = 0, liveSnap = 0, liveScene = -2, liveCount = -1, liveTicks = 0;
+    juce::String liveBase, liveErr;             // опоры текущей сцены: изменились в файле — пересобрать систему
+    celestial::SceneCam liveCam;
+    float camSpin = 0.0f;                       // облёт, рад/с
+    double liveLastMs = 0;
 #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SceneView)

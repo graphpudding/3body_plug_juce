@@ -10,13 +10,46 @@ material {
     parameters : [
         { type : sampler2d, name : map },
         { type : float3, name : tint },
-        { type : float, name : intensity }
+        { type : float, name : intensity },
+        { type : float, name : hole },
+        { type : float3, name : shade },
+        { type : float, name : desat },
+        { type : float, name : soft }
     ]
 }
 fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
         vec4 t = texture(materialParams_map, getUV0());
-        material.baseColor = vec4(t.rgb * materialParams.tint * materialParams.intensity * t.a, t.a);
+        // hole — радиус диска тела в uv (0 — нет): внутри него свечение прозрачно, тело не затемняется
+        float a = t.a;
+        if (materialParams.hole > 0.0)
+            a *= smoothstep(materialParams.hole * 0.97, materialParams.hole * 1.06, length(getUV0().xy - vec2(0.5)));
+        // shade.xy — направление на свет в плоскости свечения, shade.z — сила: ореол ярче со стороны света,
+        // с теневой — гаснет (атмосфера не выглядит плоским кольцом)
+        if (materialParams.shade.z > 0.0) {
+            vec2 q = getUV0().xy - vec2(0.5);
+            float side = dot(q / max(length(q), 1e-4), materialParams.shade.xy);
+            a *= mix(1.0, 0.06 + 0.94 * smoothstep(-0.55, 0.75, side), materialParams.shade.z);
+        }
+        vec3 rgb = mix(t.rgb, dot(t.rgb, vec3(0.299, 0.587, 0.114)) * vec3(0.78, 0.88, 1.0) * 1.35, materialParams.desat);
+        if (materialParams.soft > 0.0) {
+            // мягкий дымчатый ореол без текстуры: от края диска плавно в ноль к краю плоскости, только добавляет свет
+            float dq = length(getUV0().xy - vec2(0.5));
+            float h = materialParams.hole;
+            float fall = clamp(1.0 - (dq - h) / max(0.5 - h, 1e-3), 0.0, 1.0);
+            float sa = fall * fall * fall * smoothstep(h * 0.96, h * 1.02, dq);
+            if (materialParams.shade.z > 0.0) {
+                vec2 q2 = getUV0().xy - vec2(0.5);
+                float side2 = dot(q2 / max(length(q2), 1e-4), materialParams.shade.xy);
+                sa *= mix(1.0, 0.06 + 0.94 * smoothstep(-0.55, 0.75, side2), materialParams.shade.z);
+            }
+            material.baseColor = vec4(materialParams.tint * (materialParams.intensity * sa), 0.0);
+            return;
+        }
+        // прозрачность — вместе с яркостью: при нулевой яркости плоскость не должна затемнять то, что за ней
+        // (иначе вокруг тела получался тёмный ореол поверх планет позади)
+        a *= clamp(materialParams.intensity * 2.0, 0.0, 1.0);
+        material.baseColor = vec4(rgb * materialParams.tint * materialParams.intensity * a, a);
     }
 }

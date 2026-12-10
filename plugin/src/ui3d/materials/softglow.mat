@@ -11,7 +11,8 @@ material {
     requires : [ uv0 ],
     parameters : [
         { type : float3, name : tint },
-        { type : float, name : intensity }
+        { type : float, name : intensity },
+        { type : float, name : tight }
     ]
 }
 fragment {
@@ -20,6 +21,7 @@ fragment {
         vec2 q = getUV0() * 2.0 - 1.0;
         float r = length(q);
         float a = exp(-r * r * 4.5) * 0.75 + exp(-r * 2.6) * 0.25;
+        a += materialParams.tight * (exp(-r * r * 70.0) + 0.5 * exp(-r * 9.0)); // плотное ядро у центра (свечение звезды)
         a *= clamp((1.0 - r) * 4.0, 0.0, 1.0) * materialParams.intensity;
         material.baseColor = vec4(materialParams.tint * a, a);
     }

@@ -141,6 +141,10 @@ private:
         juce::Label tweaksHeader;
         juce::Label spaceLabel;
         juce::Slider spaceSlider;
+        juce::Label scaleLabel;
+        juce::Slider scaleSlider;
+        juce::TextButton camSetButton { "Camera -> scene" }, camClearButton { "Clear scene camera" };
+        int shownVisGen = 0;
         std::vector<std::unique_ptr<BodyRow>> bodies;
         std::vector<std::unique_ptr<TweakRow>> tweaks;
         std::unique_ptr<juce::FileChooser> chooser;
@@ -150,7 +154,14 @@ private:
         void timerCallback() override
         {
             const auto& lib = celestial::Library::get();
-            if (source.sceneKey() != shownKey || source.getBaseSystem().count != shownCount || lib.generation() != shownGen)
+            const auto& vis = celestial::Visuals::get();
+            if (vis.generation() != shownVisGen) // живой файл перечитан — ручки по новым значениям
+            {
+                shownVisGen = vis.generation();
+                for (auto& t : tweaks) t->slider.setValue (*t->value, juce::dontSendNotification);
+                rebuild();
+            }
+            else if (source.sceneKey() != shownKey || source.getBaseSystem().count != shownCount || lib.generation() != shownGen)
                 rebuild();
             else if (celestial::Visuals::get().listsGeneration() != shownListsGen)
                 showList();
@@ -223,6 +234,11 @@ private:
                 { "Sky star size", &t.starSize, 0.005f, 0.2f, d.starSize },
                 { "Sky yaw (deg)", &t.skyYaw, -180.0f, 180.0f, d.skyYaw },
                 { "Sky pitch (deg)", &t.skyPitch, -90.0f, 90.0f, d.skyPitch },
+                { "All bodies size x", &t.bodyScale, 0.2f, 10.0f, d.bodyScale },
+                { "Camera FOV (rad)", &t.fov, 0.15f, 1.8f, d.fov },
+                { "Frame shift X", &t.panX, -0.6f, 0.6f, d.panX },
+                { "Frame shift Y", &t.panY, -0.6f, 0.6f, d.panY },
+                { "Camera fly-around (rad/s)", &t.camSpin, -0.5f, 0.5f, d.camSpin },
             };
             tweaksHeader.setText ("All scenes", juce::dontSendNotification);
             tweaksHeader.setColour (juce::Label::textColourId, juce::Colours::white);
@@ -338,6 +354,35 @@ private:
             baseKnob (spaceSlider, [this] (double v) { celestial::Visuals::get().edit (source.sceneKey(), 0).space = (float) v; });
             list.addAndMakeVisible (spaceLabel);
             list.addAndMakeVisible (spaceSlider);
+            // вид сцены (не опоры): размер всех её тел, камера
+            scaleLabel.setText ("Scene bodies size x", juce::dontSendNotification);
+            scaleLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+            slider (scaleSlider, 0.2, 10.0, sv != nullptr ? sv->scale : 1.0f, 1.0);
+            scaleSlider.setSkewFactorFromMidPoint (1.0);
+            scaleSlider.onValueChange = [this]
+            {
+                if (building) return;
+                celestial::Visuals::get().edit (source.sceneKey(), 0).scale = (float) scaleSlider.getValue();
+                celestial::Visuals::get().save();
+            };
+            camSetButton.setTooltip ("Remember the current camera position as this scene's framing");
+            camSetButton.onClick = [this]
+            {
+                const auto v = source.getViewState();
+                auto& cam = celestial::Visuals::get().edit (source.sceneKey(), 0).cam;
+                cam.alpha = { true, (float) (double) v.getProperty ("camAlpha", 1.1) };
+                cam.beta = { true, (float) (double) v.getProperty ("camBeta", 1.19) };
+                cam.radius = { true, (float) (double) v.getProperty ("camRadius", 70.0) };
+                celestial::Visuals::get().save();
+            };
+            camClearButton.onClick = [this]
+            {
+                celestial::Visuals::get().edit (source.sceneKey(), 0).cam = {};
+                celestial::Visuals::get().save();
+            };
+            for (auto* c : { (juce::Component*) &scaleLabel, (juce::Component*) &scaleSlider,
+                             (juce::Component*) &camSetButton, (juce::Component*) &camClearButton })
+                list.addAndMakeVisible (c);
             building = false;
             layoutList();
         }
@@ -417,6 +462,12 @@ private:
             spaceLabel.setBounds (0, y, 170, 22);
             spaceSlider.setBounds (170, y, w - 170, 22);
             y += 26;
+            scaleLabel.setBounds (0, y, 170, 22);
+            scaleSlider.setBounds (170, y, w - 170, 22);
+            y += 26;
+            camSetButton.setBounds (0, y, w / 2 - 2, 24);
+            camClearButton.setBounds (w / 2 + 2, y, w / 2 - 2, 24);
+            y += 28;
             y += 8;
             tweaksHeader.setBounds (0, y, w, 22);
             y += 24;

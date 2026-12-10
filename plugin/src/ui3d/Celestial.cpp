@@ -17,7 +17,14 @@ juce::File appDir()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("3BodyMIDI3D");
 }
 
-juce::File visualsFile() { return appDir().getChildFile ("visuals.json"); }
+juce::File homeVisualsFile() { return appDir().getChildFile ("visuals.json"); }
+
+// живой режим: настройки — в папке проекта (её правят снаружи), иначе — файл этого компьютера
+juce::File visualsFile()
+{
+    const auto live = Visuals::liveDir();
+    return live != juce::File() ? live.getChildFile ("live.json") : homeVisualsFile();
+}
 
 // Вшитый пакет библиотеки (assets3d/celestial, tools/make_celestial_pack.py): то, что нужно текущему облику.
 // BinaryData плоский; pack.txt — куда положить каждый файл. Раскладывается один раз в <app data>/3BodyMIDI3D/
@@ -102,6 +109,15 @@ float num (const juce::var& o, const char* key, float def)
 {
     const auto v = o.getProperty (key, juce::var());
     return v.isDouble() || v.isInt() || v.isInt64() ? (float) (double) v : def;
+}
+
+Opt opt (const juce::var& o, const char* key)
+{
+    const auto v = o.getProperty (key, juce::var());
+    Opt r;
+    r.set = v.isDouble() || v.isInt() || v.isInt64();
+    if (r.set) r.v = (float) (double) v;
+    return r;
 }
 
 // первый существующий из списка путей (у текстур в манифесте — 2048 и 1024: берём 1024)
@@ -281,11 +297,84 @@ Visuals& Visuals::get()
     return v;
 }
 
+juce::File Visuals::liveDir()
+{
+    static const juce::File dir = []
+    {
+        juce::String p;
+        if (const char* env = std::getenv ("THREEBODY_LIVE"); env != nullptr && *env != 0)
+            p = juce::String::fromUTF8 (env);
+#ifdef THREEBODY_LIVE_DIR
+        else
+            p = juce::String::fromUTF8 (THREEBODY_LIVE_DIR);
+#endif
+        if (p.isEmpty() || ! juce::File::isAbsolutePath (p)) return juce::File();
+        const juce::File d (p);
+        return d.isDirectory() || d.createDirectory().wasOk() ? d : juce::File();
+    }();
+    return dir;
+}
+
+void Visuals::loadDefaults() { fromJson (juce::JSON::parse (juce::String (kDefaults))); }
+
 Visuals::Visuals()
 {
     // умолчания из кода, поверх — правки этого компьютера (по сценариям и ручкам)
-    fromJson (juce::JSON::parse (juce::String (kDefaults)));
-    if (const auto f = visualsFile(); f.existsAsFile()) fromJson (juce::JSON::parse (f.loadFileAsString()));
+    loadDefaults();
+    const auto f = visualsFile();
+    if (f.existsAsFile())
+    {
+        lastText = f.loadFileAsString();
+        lastStamp = f.getLastModificationTime().toMilliseconds();
+        lastSize = f.getSize();
+        juce::var v;
+        const auto res = juce::JSON::parse (lastText, v);
+        if (res.failed() || ! v.isObject()) liveError = res.failed() ? res.getErrorMessage() : juce::String ("live.json: not an object");
+        else fromJson (v);
+    }
+    else if (liveDir() != juce::File())
+    {
+        // живого файла ещё нет — начать с того, что настроено на этом компьютере
+        if (const auto home = homeVisualsFile(); home.existsAsFile()) fromJson (juce::JSON::parse (home.loadFileAsString()));
+        save();
+    }
+}
+
+bool Visuals::pollLive()
+{
+    if (liveDir() == juce::File()) return false;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastPoll < 150) return false;
+    lastPoll = now;
+    const auto f = visualsFile();
+    if (! f.existsAsFile()) return false;
+    const auto stamp = f.getLastModificationTime().toMilliseconds();
+    const auto size = f.getSize();
+    if (stamp == lastStamp && size == lastSize) return false;
+    lastStamp = stamp;
+    lastSize = size;
+    const auto text = f.loadFileAsString();
+    if (text == lastText) return false; // своя же запись
+    lastText = text;
+    juce::var v;
+    const auto res = juce::JSON::parse (text, v);
+    if (res.failed() || ! v.isObject())
+    {
+        // недописанный или битый файл: сцена остаётся как была, ошибка — в status.json
+        liveError = res.failed() ? res.getErrorMessage() : juce::String ("live.json: not an object");
+        return false;
+    }
+    liveError.clear();
+    const auto root = assetRoot;
+    scenes.clear();
+    tweaks = {};
+    planets.clear();
+    math.clear();
+    loadDefaults();
+    fromJson (v);
+    if (assetRoot.isEmpty()) assetRoot = root;
+    ++gen;
+    return true;
 }
 
 void Visuals::resetToDefaults()
@@ -334,12 +423,22 @@ void Visuals::setList (int scene, SceneList to)
 #define TB_TWEAKS(X) X (bloom) X (ibl) X (starLight) X (term) X (shipKey) X (shipFill) X (halo) X (flame) X (flameLen) \
                      X (trail) X (trailLen) X (layers) \
                      X (starK) X (coronaK) X (atmoK) X (shipSize) X (rimK) X (selfIllum) X (nav) X (engine) \
-                     X (skyBrightness) X (starBrightness) X (starDensity) X (starSize) X (skyYaw) X (skyPitch)
+                     X (skyBrightness) X (starBrightness) X (starDensity) X (starSize) X (skyYaw) X (skyPitch) \
+                     X (fov) X (panX) X (panY) X (camSpin) X (bodyScale) X (meteorEvery) X (meteorK) \
+                     X (ringFade) X (ringNear) X (ringFar) X (ringSpin) X (ringDash) \
+                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
+                     X (ringPulse) X (ringPulseRate) X (atmoRim) X (flare) X (vignette) X (mono) X (bodyDim) X (haze) X (ringTone) X (ringInner) X (shellLine) \
+                     X (pathTone) X (pathChevron) X (pathHead) X (fog) X (fogStart) \
+                     X (starContrast) X (starLift) X (pathDash) X (sunGlow) X (sunGlowSize) X (sunCore) \
+                     X (atmoInner) X (atmoSoft) X (ringGlow) X (fogLum) X (wash) X (starInner) X (starLimb) X (ringBand) X (planetHalo) X (planetHaloSize) \
+                     X (starTex) X (starGain) X (starGamma) X (termSoft) X (night) X (starFlow) X (starWarm) \
+                     X (noteTime) X (notePop) X (noteGlow) X (noteHeat)
 
 void Visuals::fromJson (const juce::var& v)
 {
     if (! v.isObject()) return;
     if (v.hasProperty ("assetRoot")) assetRoot = v["assetRoot"].toString();
+    if (v.hasProperty ("snap")) snap = (int) v["snap"];
     const auto t = v["tweaks"];
 #define TB_READ(name) tweaks.name = num (t, #name, tweaks.name); // нет в JSON — остаётся как было
     TB_TWEAKS (TB_READ)
@@ -352,8 +451,20 @@ void Visuals::fromJson (const juce::var& v)
             if (auto* bodies = p.value["bodies"].getArray())
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
-                                          num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f) });
+                                          num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
+                                          num (b, "glow", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
+            s.scale = num (p.value, "scale", 1.0f);
+            if (const auto c = p.value["cam"]; c.isObject())
+            {
+                s.cam.alpha = opt (c, "alpha"); s.cam.beta = opt (c, "beta"); s.cam.radius = opt (c, "radius");
+                s.cam.fov = opt (c, "fov"); s.cam.panX = opt (c, "panX"); s.cam.panY = opt (c, "panY");
+                s.cam.spin = opt (c, "spin");
+                s.cam.follow = opt (c, "follow"); s.cam.sway = opt (c, "sway"); s.cam.swayPeriod = opt (c, "swayPeriod");
+            }
+            s.skyYaw = opt (p.value, "skyYaw"); s.skyPitch = opt (p.value, "skyPitch");
+            s.skyBrightness = opt (p.value, "skyBrightness");
+            s.pathFrame = opt (p.value, "pathFrame"); s.pathLen = opt (p.value, "pathLen"); s.pathFade = opt (p.value, "pathFade");
             if (const int key = sceneFromName (p.name.toString()); key >= 0) scenes[key] = s;
         }
     // списки меню: есть в JSON — заменяют прежние целиком (файл этого компьютера — поверх kDefaults)
@@ -394,10 +505,27 @@ juce::String Visuals::toJson() const
             if (b.field != 1.0f) bo->setProperty ("field", (double) b.field);
             if (b.orbitSize != 1.0f) bo->setProperty ("orbitSize", (double) b.orbitSize);
             if (b.orbitShape >= 0.0f) bo->setProperty ("orbitShape", (double) b.orbitShape);
+            if (b.glow != 0.0f) bo->setProperty ("glow", (double) b.glow);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);
         if (s.space != 1.0f) o->setProperty ("space", (double) s.space);
+        if (s.scale != 1.0f) o->setProperty ("scale", (double) s.scale);
+        {
+            auto* c = new juce::DynamicObject();
+            const juce::var keep (c);
+            for (const auto& [name, value] : { std::pair { "alpha", s.cam.alpha }, std::pair { "beta", s.cam.beta },
+                                               std::pair { "radius", s.cam.radius }, std::pair { "fov", s.cam.fov },
+                                               std::pair { "panX", s.cam.panX }, std::pair { "panY", s.cam.panY },
+                                               std::pair { "spin", s.cam.spin }, std::pair { "follow", s.cam.follow },
+                                               std::pair { "sway", s.cam.sway }, std::pair { "swayPeriod", s.cam.swayPeriod } })
+                if (value.set) c->setProperty (name, (double) value.v);
+            if (c->getProperties().size() > 0) o->setProperty ("cam", keep);
+            for (const auto& [name, value] : { std::pair { "skyYaw", s.skyYaw }, std::pair { "skyPitch", s.skyPitch },
+                                               std::pair { "skyBrightness", s.skyBrightness }, std::pair { "pathFrame", s.pathFrame },
+                                               std::pair { "pathLen", s.pathLen }, std::pair { "pathFade", s.pathFade } })
+                if (value.set) o->setProperty (name, (double) value.v);
+        }
         sc->setProperty (sceneName (key), juce::var (o));
     }
     auto* root = new juce::DynamicObject();
@@ -415,9 +543,17 @@ juce::String Visuals::toJson() const
 void Visuals::save()
 {
     auto v = juce::JSON::parse (toJson());
-    if (auto* o = v.getDynamicObject()) o->setProperty ("assetRoot", assetRoot);
-    visualsFile().getParentDirectory().createDirectory();
-    visualsFile().replaceWithText (juce::JSON::toString (v, false));
+    if (auto* o = v.getDynamicObject())
+    {
+        o->setProperty ("assetRoot", assetRoot);
+        if (liveDir() != juce::File()) o->setProperty ("snap", snap);
+    }
+    const auto f = visualsFile();
+    f.getParentDirectory().createDirectory();
+    lastText = juce::JSON::toString (v, false);
+    f.replaceWithText (lastText, false, false, "\n");
+    lastStamp = f.getLastModificationTime().toMilliseconds();
+    lastSize = f.getSize();
 }
 #undef TB_TWEAKS
 } // namespace celestial

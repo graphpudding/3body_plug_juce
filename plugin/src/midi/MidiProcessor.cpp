@@ -614,10 +614,12 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     // Транспорт хоста: Stop — тела замирают и ноты гаснут, Play — летят дальше с того
     // же места. Без транспорта (Standalone) — только своя кнопка Play.
+    // У Standalone транспорта нет, но JUCE подставляет свой play head — он всегда «стоит»: его не слушаем.
     bool hostPlaying = true;
-    if (auto* ph = getPlayHead())
-        if (const auto pos = ph->getPosition())
-            hostPlaying = pos->getIsPlaying();
+    if (wrapperType != wrapperType_Standalone)
+        if (auto* ph = getPlayHead())
+            if (const auto pos = ph->getPosition())
+                hostPlaying = pos->getIsPlaying();
 #if THREEBODY_SOUND
     // кадр физики — раз в блок, всем инструментам; на паузе голоса держат последнее состояние
     if ((soundOn || soundGain > 1e-4f) // выключен и затих — синты не считаются вовсе
