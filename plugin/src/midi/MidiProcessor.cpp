@@ -137,6 +137,8 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
 {
     config.base = loadBase (config.scenario);
     baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed, true);
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        scenarioRoles[(size_t) i] = i < baseSystem.count ? baseSystem[i].role : tb::Role::Carrier; // до правок ролей
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];

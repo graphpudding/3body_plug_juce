@@ -112,6 +112,7 @@ private:
     bool showRings = true;      // 3Body MIDI: кольца нот (вид "rings") — кнопка в панели
     // подпись ноты у тела: когда сменилась (подпись «рождается» из вспышки)
     juce::String labelText[tb::kMaxBodies];
+    float labelPop[tb::kMaxBodies] {}, labelPop0[tb::kMaxBodies] {}; // свечение за подписью: сейчас и в момент смены ноты
     double labelAt[tb::kMaxBodies] {};
 
     // камера

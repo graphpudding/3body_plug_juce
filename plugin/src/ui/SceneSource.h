@@ -79,6 +79,9 @@ public:
     virtual void copySnapshot (SceneSnapshot& out) const = 0;
     // Система сценария с правками (без живых позиций): имена, цвета, радиусы.
     virtual const tb::BodySystem& getBaseSystem() const = 0;
+    // Роль тела в самом сценарии (до правок пользователя): по ней выбирается вид и размер тела в 3D,
+    // чтобы смена роли в интерфейсе их не меняла.
+    virtual tb::Role scenarioRole (int i) const { return getBaseSystem()[i].role; }
     virtual SceneFieldParams getFieldParams() const = 0;
     // Рисовать ли у звучащих тел подпись «нота + интервал».
     virtual bool showNoteLabels() const { return false; }

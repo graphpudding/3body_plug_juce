@@ -827,8 +827,9 @@ bool SceneView::render3d()
     // Кто кем выглядит. Звёзды — сами светятся. Носители-не-звёзды — гиганты по массе (самый тяжёлый —
     // Юпитер, дальше Сатурн, Нептун, Уран и сгенерированные). Остальные — каменные планеты и спутники:
     // 13 типов без повторов в сцене, со сдвигом по сценарию (от имён тел) — у каждой сцены свой набор.
-    auto isStar = [&] (int i) { return base[i].star && snap.bodies[i].role == tb::Role::Carrier; };
-    auto isGiant = [&] (int i) { return ! isStar (i) && snap.bodies[i].role == tb::Role::Carrier; };
+    // Роль — из сценария, а не текущая: переключение carrier/extractor в интерфейсе не меняет ни вид, ни размер тела.
+    auto isStar = [&] (int i) { return base[i].star && processor.scenarioRole (i) == tb::Role::Carrier; };
+    auto isGiant = [&] (int i) { return ! isStar (i) && processor.scenarioRole (i) == tb::Role::Carrier; };
     auto isRocky = [&] (int i) { return ! isStar (i) && ! isGiant (i); };
     auto heavierAmong = [&] (int i, auto&& group)
     {
@@ -1676,8 +1677,9 @@ void SceneView::drawLabels (juce::Graphics& g)
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
         if (text != labelText[i])
         {
-            labelText[i] = text;
-            labelAt[i] = b.sounding ? nowMs : 0.0;
+            labelText[i] = text;      // буква меняется сразу
+            labelAt[i] = nowMs;
+            labelPop0[i] = labelPop[i]; // свечение продолжается с текущего уровня — без скачка при частой смене нот
         }
         float noteTime = 1.6f, notePop = 0.22f, noteGlow = 0.35f, noteHeat = 0.8f;
 #if THREEBODY_FILAMENT
@@ -1688,25 +1690,41 @@ void SceneView::drawLabels (juce::Graphics& g)
 #endif
         const float age = labelAt[i] > 0 ? (float) juce::jlimit (0.0, 1.0, (nowMs - labelAt[i]) / (1000.0 * juce::jmax (0.05f, noteTime))) : 1.0f;
         // мягкая волна: плавно поднимается (пик — на трети времени) и плавно сходит; начинается и кончается с нуля
-        const float wave = std::sin (juce::MathConstants<float>::pi * std::pow (age, 0.6f));
-        const float pop = age < 1.0f ? wave * wave : 0.0f;
+        // очень плавно: нарастает ~40 % времени и так же мягко сходит (обе ветви — с нулевой скоростью на концах);
+        // если нота сменилась посреди свечения — оно не обнуляется, а перетекает с прежнего уровня
+        auto ease = [] (float x) { x = juce::jlimit (0.0f, 1.0f, x); return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f); };
+        const float rise = ease (age / 0.4f), fall = 1.0f - ease ((age - 0.4f) / 0.6f);
+        const float env = text.isNotEmpty() && labelAt[i] > 0 && age < 1.0f ? rise * fall : 0.0f;
+        const float pop = juce::jmax (env, labelPop0[i] * (1.0f - rise));
+        labelPop[i] = pop;
         const juce::Graphics::ScopedSaveState state (g);
         const auto tint = bodyColour (base[i]).interpolatedWith (juce::Colours::white, 0.5f).interpolatedWith (juce::Colour (0xffe2ecff), styleMono);
         const auto hot = juce::Colour (0xffff6a3a).interpolatedWith (juce::Colours::white, styleMono); // во время смены подпись теплеет (в моно — белеет)
         const auto shown = tint.interpolatedWith (hot, juce::jlimit (0.0f, 1.0f, noteHeat * pop));
-        if (pop > 0.002f && text.isNotEmpty())
+        if (pop > 0.002f)
         {
-            const float tw = 11.0f * (float) text.length() + 14.0f;
-            g.addTransform (juce::AffineTransform::scale (1.0f + notePop * pop, 1.0f + notePop * pop, area.getCentreX(), area.getCentreY()));
-            const float gx = area.getCentreX(), gy = area.getCentreY(), gr = tw * (0.75f + 0.25f * pop);
-            juce::ColourGradient glow (shown.withAlpha (noteGlow * pop), gx, gy, shown.withAlpha (0.0f), gx + gr, gy, true);
+            const float tw = 11.0f * (float) juce::jmax (1, text.length()) + 14.0f;
+            const float gx = area.getCentreX(), gy = area.getCentreY(), gr = tw * 1.25f;
+            // свечение — мягкое пятно без видимого края: овал получен сжатием круга (градиент сжимается вместе с ним),
+            // яркость спадает к краю плавно, в несколько ступеней
+            const juce::Graphics::ScopedSaveState glowState (g);
+            g.addTransform (juce::AffineTransform::scale (1.0f, 0.55f, gx, gy));
+            const float ga = juce::jlimit (0.0f, 1.0f, noteGlow * pop);
+            juce::ColourGradient glow (shown.withAlpha (ga), gx, gy, shown.withAlpha (0.0f), gx + gr, gy, true);
+            glow.addColour (0.25, shown.withAlpha (ga * 0.55f));
+            glow.addColour (0.50, shown.withAlpha (ga * 0.20f));
+            glow.addColour (0.75, shown.withAlpha (ga * 0.05f));
             g.setGradientFill (glow);
-            g.fillEllipse (gx - gr, gy - gr * 0.5f, gr * 2.0f, gr);
+            g.fillEllipse (gx - gr, gy - gr, gr * 2.0f, gr * 2.0f);
         }
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.drawText (text, area.translated (0.0f, 1.0f), juce::Justification::centred, false);
-        g.setColour (shown);
-        g.drawText (text, area, juce::Justification::centred, false);
+        if (text.isNotEmpty())
+        {
+            g.addTransform (juce::AffineTransform::scale (1.0f + notePop * pop, 1.0f + notePop * pop, area.getCentreX(), area.getCentreY()));
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.drawText (text, area.translated (0.0f, 1.0f), juce::Justification::centred, false);
+            g.setColour (shown);
+            g.drawText (text, area, juce::Justification::centred, false);
+        }
     }
 }
 

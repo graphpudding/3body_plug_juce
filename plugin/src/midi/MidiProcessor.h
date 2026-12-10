@@ -155,6 +155,7 @@ public:
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
     void copySnapshot (SceneSnapshot& out) const override;
     const tb::BodySystem& getBaseSystem() const override { return baseSystem; }
+    tb::Role scenarioRole (int i) const override { return i >= 0 && i < tb::kMaxBodies ? scenarioRoles[(size_t) i] : tb::Role::Carrier; }
     SceneFieldParams getFieldParams() const override;
     bool showNoteLabels() const override { return true; }
     // хвост — часть витка, по времени симуляции: у пресета — свой, у классических — 20 единиц
@@ -203,6 +204,7 @@ private:
     // ── message thread ──
     MidiSystemConfig config;
     tb::BodySystem baseSystem;
+    std::array<tb::Role, tb::kMaxBodies> scenarioRoles {}; // роли тел в сценарии до правок пользователя
 
     // ── UI → аудио: последний конфиг целиком; аудио применяет разницу ──
     juce::SpinLock pendingLock;
