@@ -1222,7 +1222,16 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             float3 Bc = camBack - D * dot (camBack, D) - U0 * dot (camBack, U0);
             const float roll = 35.0f * juce::MathConstants<float>::pi / 180.0f;
             const float3 Uw = length (Bc) > 1e-4f ? normalize (U0 * std::cos (roll) + normalize (Bc) * std::sin (roll)) : U0;
-            const mat3f M { F, Um, cross (F, Um) }, W { D, Uw, cross (D, Uw) };
+            mat3f W { D, Uw, cross (D, Uw) };
+            if (b.drift) // спутник: постоянный наклон и медленное вращение вокруг вертикали — без разворотов по ходу
+            {
+                const float ang = tAnim * 0.12f + (float) i * 1.7f;
+                const float3 Dd { std::cos (ang), 0.0f, std::sin (ang) };
+                const float3 Ud = normalize (float3 { -0.34f * std::sin (ang), 0.94f, 0.34f * std::cos (ang) });
+                const float3 Dn = normalize (Dd - Ud * dot (Dd, Ud));
+                W = mat3f { Dn, Ud, cross (Dn, Ud) };
+            }
+            const mat3f M { F, Um, cross (F, Um) };
             const mat3f R3 = W * transpose (M);
             const mat4f R (R3);
             const mat4f Mship = mat4f::translation (pos) * R * mat4f::scaling (float3 { shipScale });
@@ -1507,6 +1516,8 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                     for (int q = 0; q < f.bodyCount && no < 4; ++q)
                     {
                         if (q == i) continue;
+                        if (const int qa = f.bodies[q].asset; qa >= 0 && qa < (int) lib.assets.size() && lib.assets[(size_t) qa].cat == celestial::Cat::Ship)
+                            continue; // корабль — не шар: круглая «дыра» в свечении выглядела тёмной плашкой за ним
                         const float3 pq = mirror (f.bodies[q].pos);
                         const float rq = std::max (1e-3f, f.bodies[q].radius);
                         const float ahead = dot (pq - pos, nrm);               // > 0 — тело ближе к камере

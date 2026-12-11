@@ -168,6 +168,7 @@ private:
     int liveSnapIn = 0;                         // кадр — через столько перерисовок (ассеты успевают загрузиться)
     float camSway = 0.0f, camSwayPeriod = 20.0f, swayOffset = 0.0f; // покачивание камеры по азимуту
     int liveGen = 0, liveSnap = 0, liveScene = -2, liveCount = -1, liveTicks = 0;
+    float liveTime = -1.0f; // «родная» скорость времени сцены, которую уже видели (−1 — не задана)
     juce::String liveBase, liveErr;             // опоры текущей сцены: изменились в файле — пересобрать систему
     celestial::SceneCam liveCam;
     float camSpin = 0.0f;                       // облёт, рад/с

@@ -932,6 +932,7 @@ bool SceneView::render3d()
             b.selfIllum = juce::jmax (0.0f, bv.glow + vis.tweaks.planetGlow);
             b.atmo = juce::jlimit (0.0f, 3.0f, bv.atmo);
             visJet[i] = bv.jet;
+            b.drift = bv.drift > 0.5f;
             const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
             b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f)
                       * juce::jmax (0.05f, vis.tweaks.bodyScale) * juce::jmax (0.05f, sv != nullptr ? sv->scale : 1.0f);
@@ -941,7 +942,14 @@ bool SceneView::render3d()
     // не меньше ~10 px — после размера из dev-панели (иначе при отдалении камеры тело росло бы от его множителя)
     for (int i = 0; i < n; ++i)
         if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
-    for (int i = 0; i < tb::kMaxBodies; ++i) visRadius[i] = i < n ? bodies[i].radius : 0.0f;
+    // корабль — не шар: для закрытия траекторий и бликов его «диск» — треть габарита
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        bool ship = false;
+        if (const auto& lb = celestial::Library::get(); i < n && lb.ok() && bodies[i].asset >= 0 && bodies[i].asset < (int) lb.assets.size())
+            ship = lb.assets[(size_t) bodies[i].asset].cat == celestial::Cat::Ship;
+        visRadius[i] = i < n ? bodies[i].radius * (ship ? 0.35f : 1.0f) : 0.0f;
+    }
     for (int i = 0; i < tb::kMaxBodies; ++i) visAsset[i] = i < n ? bodies[i].asset : -1;
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
@@ -1176,6 +1184,13 @@ void SceneView::liveTick()
     if (! liveInit) liveSnap = vis.snap;
     else if (vis.snap != liveSnap) { liveSnap = vis.snap; liveSnapIn = 40; }
 
+    // «родная» скорость времени системы: ставится, когда систему выбрали (или когда значение поменяли в файле);
+    // при открытии окна не трогаем — там скорость из сохранённого состояния
+    {
+        const float want = sv != nullptr && sv->time.set ? sv->time.v : -1.0f;
+        if (liveInit && want > 0.0f && (key != liveScene || want != liveTime)) processor.setTimeSpeed (want);
+        liveTime = want;
+    }
     liveScene = key;
     liveInit = true;
     if (slow && liveStatusDue) writeLiveStatus();
@@ -1378,6 +1393,7 @@ void SceneView::drawPaths (juce::Graphics& g)
         V3 cNow;
         const bool relative = ! worldFrame && around != 0 && centre (-1, cNow);
         if (! worldFrame && ! relative) continue; // у тела нет центра орбиты (сам носитель): в этом режиме траектории нет
+        if (! worldFrame && visStar[i]) continue;  // звезда пары «кружит» вокруг своего спутника — эта петля у диска только мешает
         for (int k = count - 1; k >= -1; --k)
         {
             V3 p;
@@ -1732,7 +1748,9 @@ void SceneView::drawLabels (juce::Graphics& g)
             const auto p0 = at (L.edge[k]), p1 = at (L.edge[k + 1]);
             auto pm = at (0.5 * (L.edge[k] + L.edge[k + 1]));
             if (! pm.visible || ! p0.visible || ! p1.visible) continue;
-            if (std::hypot (p1.x - p0.x, p1.y - p0.y) < 9.0f) continue; // кольцо в пару пикселей — без подписи
+            // подпись есть всегда: когда кольца на экране сжимаются (носитель далеко), она мельче и тише, но не пропадает
+            const float gapPx = std::hypot (p1.x - p0.x, p1.y - p0.y);
+            const float fit = juce::jlimit (0.0f, 1.0f, (gapPx - 3.0f) / 11.0f);
             if (pc.visible && bodyPx > 0)
             {
                 const float d = std::hypot (pm.x - pc.x, pm.y - pc.y);
@@ -1743,13 +1761,14 @@ void SceneView::drawLabels (juce::Graphics& g)
                     pm.y = pc.y + (pm.y - pc.y) * bodyPx / d;
                 }
             }
-            if (std::hypot (pm.x - lastLabel.x, pm.y - lastLabel.y) < 16.0f) continue;
-            lastLabel = { pm.x, pm.y };
+            juce::ignoreUnused (lastLabel);
             const int note = L.note[k];
             const auto area = juce::Rectangle<float> (pm.x - 14.0f, pm.y - 7.0f, 28.0f, 14.0f);
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            const juce::Graphics::ScopedSaveState state (g);
+            g.addTransform (juce::AffineTransform::scale (0.62f + 0.38f * fit, 0.62f + 0.38f * fit, pm.x, pm.y));
+            g.setColour (juce::Colours::black.withAlpha (0.55f * (0.5f + 0.5f * fit)));
             g.drawText (names[((note % 12) + 12) % 12], area.translated (1.0f, 1.0f), juce::Justification::centred, false);
-            g.setColour (colour);
+            g.setColour (colour.withMultipliedAlpha (0.55f + 0.45f * fit));
             g.drawText (names[((note % 12) + 12) % 12], area, juce::Justification::centred, false);
         }
     };

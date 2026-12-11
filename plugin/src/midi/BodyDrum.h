@@ -109,6 +109,7 @@ public:
             }
             g.setOpacity (alpha);
             if (centre) drawSpaceIcon (g, disc, col.withAlpha (alpha));
+            else if (isShip (k)) drawShipIcon (g, disc, col, alpha);
             else g.drawImage (iconFor (k), disc, juce::RectanglePlacement::stretchToFit);
             g.setOpacity (1.0f);
 
@@ -294,6 +295,56 @@ private:
             pills.push_back ({ r, k, v });
             py += h + 4.0f;
         }
+    }
+
+    // тело на сцене — корабль или спутник (ассет библиотеки из раздела кораблей)
+    bool isShip (int i) const
+    {
+#if THREEBODY_FILAMENT
+        if (const auto& lib = celestial::Library::get(); lib.ok())
+            if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
+                return lib.assets[(size_t) a].cat == celestial::Cat::Ship;
+#endif
+        juce::ignoreUnused (i);
+        return false;
+    }
+
+    // значок спутника: корпус, две солнечные панели, тарелка антенны, огонёк
+    static void drawShipIcon (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour tint, float alpha)
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        const float s = r.getWidth();
+        g.addTransform (juce::AffineTransform::rotation (-0.5f, r.getCentreX(), r.getCentreY()));
+        const auto c = r.getCentre();
+        const auto metal = juce::Colour (0xffdfe6f6), dark = juce::Colour (0xff7d88a8);
+        // панели
+        for (float sgn : { -1.0f, 1.0f })
+        {
+            const juce::Rectangle<float> panel (c.x + sgn * s * 0.16f - (sgn < 0 ? s * 0.30f : 0.0f), c.y - s * 0.11f, s * 0.30f, s * 0.22f);
+            juce::ColourGradient pg (tint.interpolatedWith (juce::Colour (0xff3a67d8), 0.6f).withAlpha (alpha), panel.getX(), panel.getY(),
+                                     juce::Colour (0xff16264f).withAlpha (alpha), panel.getRight(), panel.getBottom(), false);
+            g.setGradientFill (pg);
+            g.fillRoundedRectangle (panel, s * 0.02f);
+            g.setColour (juce::Colours::white.withAlpha (0.28f * alpha));
+            for (int q = 1; q < 3; ++q) g.fillRect (juce::Rectangle<float> (panel.getX() + panel.getWidth() * (float) q / 3.0f - 0.4f, panel.getY(), 0.8f, panel.getHeight()));
+            g.fillRect (juce::Rectangle<float> (panel.getX(), panel.getCentreY() - 0.4f, panel.getWidth(), 0.8f));
+        }
+        // корпус
+        const juce::Rectangle<float> body (c.x - s * 0.12f, c.y - s * 0.17f, s * 0.24f, s * 0.34f);
+        juce::ColourGradient bg (metal.withAlpha (alpha), body.getX(), body.getY(), dark.withAlpha (alpha), body.getRight(), body.getBottom(), false);
+        g.setGradientFill (bg);
+        g.fillRoundedRectangle (body, s * 0.05f);
+        g.setColour (tint.withAlpha (0.85f * alpha));
+        g.fillRoundedRectangle (body.getX() + s * 0.03f, body.getY() + s * 0.20f, body.getWidth() - s * 0.06f, s * 0.035f, s * 0.015f);
+        // антенна: штанга и тарелка
+        g.setColour (metal.withAlpha (alpha));
+        g.drawLine (c.x, body.getY(), c.x, body.getY() - s * 0.12f, juce::jmax (1.0f, s * 0.025f));
+        juce::Path dish;
+        dish.addPieSegment (c.x - s * 0.11f, body.getY() - s * 0.25f, s * 0.22f, s * 0.22f, juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi * 3.0f, 0.0f);
+        g.fillPath (dish);
+        // огонёк
+        g.setColour (juce::Colour (0xff4fe3a0).withAlpha (alpha));
+        g.fillEllipse (c.x - s * 0.03f, body.getBottom() - s * 0.07f, s * 0.06f, s * 0.06f);
     }
 
     static void drawSpaceIcon (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col)

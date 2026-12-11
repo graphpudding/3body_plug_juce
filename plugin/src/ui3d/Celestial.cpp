@@ -454,7 +454,7 @@ void Visuals::fromJson (const juce::var& v)
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
                                           num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
-                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "jet", 0.0f) });
+                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "jet", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
             s.scale = num (p.value, "scale", 1.0f);
             if (const auto c = p.value["cam"]; c.isObject())
@@ -467,6 +467,7 @@ void Visuals::fromJson (const juce::var& v)
             s.skyYaw = opt (p.value, "skyYaw"); s.skyPitch = opt (p.value, "skyPitch");
             s.skyBrightness = opt (p.value, "skyBrightness");
             s.pathFrame = opt (p.value, "pathFrame"); s.pathLen = opt (p.value, "pathLen"); s.pathFade = opt (p.value, "pathFade");
+            s.time = opt (p.value, "time");
             if (auto* tw = p.value["tweaks"].getDynamicObject())
                 for (const auto& q : tw->getProperties())
                     if (q.value.isDouble() || q.value.isInt() || q.value.isInt64()) s.tweaks[q.name.toString()] = (float) (double) q.value;
@@ -514,6 +515,7 @@ juce::String Visuals::toJson() const
             if (b.atmo != 1.0f) bo->setProperty ("atmo", (double) b.atmo);
             if (b.glow != 0.0f) bo->setProperty ("glow", (double) b.glow);
             if (b.jet != 0.0f) bo->setProperty ("jet", (double) b.jet);
+            if (b.drift != 0.0f) bo->setProperty ("drift", (double) b.drift);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);
@@ -531,7 +533,7 @@ juce::String Visuals::toJson() const
             if (c->getProperties().size() > 0) o->setProperty ("cam", keep);
             for (const auto& [name, value] : { std::pair { "skyYaw", s.skyYaw }, std::pair { "skyPitch", s.skyPitch },
                                                std::pair { "skyBrightness", s.skyBrightness }, std::pair { "pathFrame", s.pathFrame },
-                                               std::pair { "pathLen", s.pathLen }, std::pair { "pathFade", s.pathFade } })
+                                               std::pair { "pathLen", s.pathLen }, std::pair { "pathFade", s.pathFade }, std::pair { "time", s.time } })
                 if (value.set) o->setProperty (name, (double) value.v);
         }
         if (! s.tweaks.empty())

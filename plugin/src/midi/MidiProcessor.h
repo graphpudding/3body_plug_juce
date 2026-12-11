@@ -155,6 +155,15 @@ public:
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
     void copySnapshot (SceneSnapshot& out) const override;
     const tb::BodySystem& getBaseSystem() const override { return baseSystem; }
+    void setTimeSpeed (float v) override
+    {
+        if (auto* p = apvts.getParameter (mid::timeSpeed))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+            p->endChangeGesture();
+        }
+    }
     tb::Role scenarioRole (int i) const override { return i >= 0 && i < tb::kMaxBodies ? scenarioRoles[(size_t) i] : tb::Role::Carrier; }
     SceneFieldParams getFieldParams() const override;
     bool showNoteLabels() const override { return true; }
