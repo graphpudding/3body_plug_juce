@@ -452,6 +452,7 @@ void SceneView::paint (juce::Graphics& g)
         {
             if (showTrails) drawPaths (fg);
             drawJets (fg);
+            drawTails (fg);
             drawLensFlare (fg);
             drawSelection (fg);
         }
@@ -858,6 +859,7 @@ bool SceneView::render3d()
     float minPx[tb::kMaxBodies] {}; // не меньше ~10 px в диаметре — после размера из dev-панели
     bool stars = false;
     std::fill (std::begin (visJet), std::end (visJet), 0.0f);
+    std::fill (std::begin (visTail), std::end (visTail), 0.0f);
     for (int i = 0; i < n; ++i)
     {
         auto& b = bodies[i];
@@ -932,8 +934,10 @@ bool SceneView::render3d()
             b.selfIllum = juce::jmax (0.0f, bv.glow + vis.tweaks.planetGlow);
             b.atmo = juce::jlimit (0.0f, 3.0f, bv.atmo);
             visJet[i] = bv.jet;
+            visTail[i] = bv.tail;
             b.drift = bv.drift > 0.5f;
-            const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
+            b.rockAngle = (float) std::fmod (juce::Time::getMillisecondCounterHiRes() / 1000.0 * 1.1, juce::MathConstants<double>::twoPi);
+            const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship && ! lib.assets[(size_t) a].rock;
             b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f)
                       * juce::jmax (0.05f, vis.tweaks.bodyScale) * juce::jmax (0.05f, sv != nullptr ? sv->scale : 1.0f);
             for (int k = 0; k < 3; ++k) b.dir[k] = heading[(size_t) i][(size_t) k];
@@ -945,10 +949,17 @@ bool SceneView::render3d()
     // корабль — не шар: для закрытия траекторий и бликов его «диск» — треть габарита
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
-        bool ship = false;
+        bool ship = false, rock = false, pair = false;
         if (const auto& lb = celestial::Library::get(); i < n && lb.ok() && bodies[i].asset >= 0 && bodies[i].asset < (int) lb.assets.size())
+        {
             ship = lb.assets[(size_t) bodies[i].asset].cat == celestial::Cat::Ship;
-        visRadius[i] = i < n ? bodies[i].radius * (ship ? 0.35f : 1.0f) : 0.0f;
+            rock = lb.assets[(size_t) bodies[i].asset].rock;
+            pair = rock && lb.assets[(size_t) bodies[i].asset].rocks >= 2;
+        }
+        visRock[i] = rock;
+        visRockPair[i] = pair && i < n ? bodies[i].radius : 0.0f;
+        visRockAngle[i] = i < n ? bodies[i].rockAngle : 0.0f;
+        visRadius[i] = i < n ? bodies[i].radius * (pair ? 1.0f : rock ? 0.8f : ship ? 0.35f : 1.0f) : 0.0f;
     }
     for (int i = 0; i < tb::kMaxBodies; ++i) visAsset[i] = i < n ? bodies[i].asset : -1;
     for (int i = 0; i < tb::kMaxBodies; ++i)
@@ -1493,6 +1504,239 @@ void SceneView::drawPaths (juce::Graphics& g)
             g.setColour (col.interpolatedWith (juce::Colours::white, major ? 0.5f : 0.2f)
                             .withAlpha (juce::jlimit (0.0f, 1.0f, p.k * alphaK * (major ? 1.0f : 0.8f) * (1.0f - fadeK * (1.0f - std::pow (p.age, 0.8f))))));
             g.fillEllipse (p.x - r, p.y - r, 2.0f * r, 2.0f * r);
+        }
+    }
+}
+
+// Мягкое пятно, вытянутое вдоль направления: круг радиуса along (экранные пиксели), сжатый поперёк и повёрнутый.
+static void softBlob (juce::Graphics& g, juce::Point<float> at, juce::Point<float> dir, float along, float across, juce::Colour inner, float alpha)
+{
+    if (alpha <= 0.003f || along <= 0.5f || across <= 0.5f) return;
+    const juce::Graphics::ScopedSaveState state (g);
+    g.addTransform (juce::AffineTransform::scale (1.0f, across / along, at.x, at.y).rotated (std::atan2 (dir.y, dir.x), at.x, at.y));
+    juce::ColourGradient gr (inner.withAlpha (juce::jmin (1.0f, alpha)), at.x, at.y, inner.withAlpha (0.0f), at.x + along, at.y, true);
+    gr.addColour (0.35, inner.withAlpha (alpha * 0.45f));
+    gr.addColour (0.70, inner.withAlpha (alpha * 0.10f));
+    g.setGradientFill (gr);
+    g.fillEllipse (at.x - along, at.y - along, along * 2.0f, along * 2.0f);
+}
+
+// Хвост кометы: светящийся газ тянется за ядром по пройденному пути (как шлейф), расширяется и тает; чем ближе к
+// звезде, тем он длиннее и ярче. У ядра по спирали кружат два-три мелких обломка. Только мягкие пятна, без рёбер.
+void SceneView::drawTails (juce::Graphics& g)
+{
+    const double t = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    for (int i = 0; i < snap.count && i < (int) trails.size(); ++i)
+    {
+        if (visTail[i] <= 0.01f || visRadius[i] <= 0.0f) continue;
+        const V3 c { snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z };
+        // ближайшая звезда: рядом с ней хвост длиннее и ярче; путь считается относительно неё
+        int star = -1;
+        float dist = 1e30f;
+        for (int j = 0; j < snap.count; ++j)
+        {
+            if (j == i || ! visStar[j]) continue;
+            const float l = std::sqrt ((c.x - snap.bodies[j].x) * (c.x - snap.bodies[j].x) + (c.y - snap.bodies[j].y) * (c.y - snap.bodies[j].y)
+                                       + (c.z - snap.bodies[j].z) * (c.z - snap.bodies[j].z));
+            if (l < dist) { dist = l; star = j; }
+        }
+        const auto pc = project (c);
+        if (! pc.visible) continue;
+        const float R = visRadius[i] * pc.scale;
+        // у звезды хвост лишь чуть ярче; длина почти не меняется (иначе на быстром облёте он раздувался и опоясывал звезду)
+        const float nearK = star >= 0 ? juce::jlimit (0.6f, 1.25f, 22.0f / juce::jmax (1.0f, dist)) : 1.0f;
+        const float want = visTail[i] * visRadius[i] * juce::jlimit (0.85f, 1.1f, nearK); // длина хвоста вдоль пути, в единицах сцены
+
+        // пройденный путь: от ядра назад по буферу траектории, пока не наберётся длина хвоста
+        struct Node { juce::Point<float> p; float u; };
+        std::vector<Node> path;
+        path.push_back ({ { pc.x, pc.y }, 0.0f });
+        {
+            const auto& buf = trails[(size_t) i];
+            const int cap = (int) buf.size(), head = trailHead[(size_t) i], size = trailSize[(size_t) i];
+            const bool rel = star >= 0 && star < (int) trails.size() && (int) trails[(size_t) star].size() == cap;
+            V3 prev = c;
+            float acc = 0.0f;
+            V3 d0 {};      // направление первого куска пути: хвост обрывается, когда путь отвернул от него больше ~70°
+            bool hasD0 = false;
+            for (int k = 0; k < size && acc < want; ++k)
+            {
+                const int j = (head - 1 - k + 2 * cap) % cap;
+                V3 q = buf[(size_t) j];
+                if (rel) // звезда сама движется — путь кометы берём вокруг неё
+                {
+                    const V3 sp = trails[(size_t) star][(size_t) j];
+                    q = { q.x - sp.x + snap.bodies[star].x, q.y - sp.y + snap.bodies[star].y, q.z - sp.z + snap.bodies[star].z };
+                }
+                const float seg = std::sqrt ((q.x - prev.x) * (q.x - prev.x) + (q.y - prev.y) * (q.y - prev.y) + (q.z - prev.z) * (q.z - prev.z));
+                if (seg < 1e-4f) continue;
+                {
+                    const V3 dn { (q.x - prev.x) / seg, (q.y - prev.y) / seg, (q.z - prev.z) / seg };
+                    if (! hasD0) { d0 = dn; hasD0 = true; }
+                    else if (dn.x * d0.x + dn.y * d0.y + dn.z * d0.z < 0.34f) break;
+                }
+                if (acc + seg > want) // последний кусок — ровно до длины хвоста
+                {
+                    const float f = (want - acc) / seg;
+                    q = { prev.x + (q.x - prev.x) * f, prev.y + (q.y - prev.y) * f, prev.z + (q.z - prev.z) * f };
+                    acc = want;
+                }
+                else acc += seg;
+                const auto pq = project (q);
+                if (! pq.visible) break;
+                path.push_back ({ { pq.x, pq.y }, acc / want });
+                prev = q;
+            }
+            if (acc > 1e-4f && acc < want) for (auto& nd : path) nd.u *= want / acc; // буфер короче хвоста — растянуть u до 1
+        }
+        // точка и направление на пути по доле u (0 — ядро, 1 — конец хвоста)
+        auto at = [&path] (float u, juce::Point<float>& dir)
+        {
+            for (size_t k = 1; k < path.size(); ++k)
+                if (u <= path[k].u || k + 1 == path.size())
+                {
+                    const auto& n0 = path[k - 1]; const auto& n1 = path[k];
+                    const float f = juce::jlimit (0.0f, 1.0f, (u - n0.u) / juce::jmax (1e-5f, n1.u - n0.u));
+                    const auto d = n1.p - n0.p;
+                    const float l = d.getDistanceFromOrigin();
+                    dir = l > 1e-3f ? d / l : juce::Point<float> (1.0f, 0.0f);
+                    return n0.p + d * f;
+                }
+            dir = { 1.0f, 0.0f };
+            return path.front().p;
+        };
+
+        const auto gas = visTint[i].interpolatedWith (juce::Colour (0xff9fe4ff), 0.7f), white = juce::Colours::white;
+        const float power = juce::jlimit (0.0f, 3.0f, celestial::Visuals::get().tweaks.jetK) * (0.6f + 0.4f * nearK);
+        const float wide = 1.6f * juce::jlimit (0.2f, 4.0f, celestial::Visuals::get().tweaks.jetWidth); // ширина хвоста ×
+
+        // глубина: тела ближе к камере закрывают хвост; диск самого ядра тоже исключён — газ светится вокруг него и
+        // за ним, а не поверх
+        g.saveState();
+        {
+            juce::Path keep;
+            keep.setUsingNonZeroWinding (false);
+            keep.addRectangle (frame.getBounds().toFloat().expanded (4.0f));
+            if (visRockPair[i] > 0.0f) // пара камней: вырез под каждый (числа — как в Scene3D)
+            {
+                const float ca = std::cos (visRockAngle[i]), sa = std::sin (visRockAngle[i]), rw = visRockPair[i];
+                const float orb[2] { 0.45f, -0.95f }, sc[2] { 0.62f, 0.42f };
+                for (int k = 0; k < 2; ++k)
+                {
+                    const auto q = project ({ c.x + ca * orb[k] * rw, c.y + sa * 0.55f * orb[k] * rw, c.z + sa * 0.835f * orb[k] * rw });
+                    if (! q.visible) continue;
+                    const float rq = sc[k] * rw * q.scale * 0.84f;
+                    keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
+                }
+            }
+            else
+            keep.addEllipse (pc.x - R * 0.94f, pc.y - R * 0.94f, R * 1.88f, R * 1.88f);
+            bool any = true;
+            for (int j = 0; j < snap.count; ++j)
+            {
+                if (j == i || visRadius[j] <= 0.0f) continue;
+                const auto q = project ({ snap.bodies[j].x, snap.bodies[j].y, snap.bodies[j].z });
+                if (! q.visible || q.depth >= pc.depth) continue;
+                const float rq = visRadius[j] * q.scale;
+                keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
+                any = true;
+            }
+            if (any) g.reduceClipRegion (keep);
+        }
+
+        if (path.size() >= 2)
+        {
+            float screenLen = 0.0f;
+            for (size_t k = 1; k < path.size(); ++k) screenLen += path[k].p.getDistanceFrom (path[k - 1].p);
+            // тело хвоста: цепочка перекрывающихся пятен вдоль пути — у ядра узких и ярких, дальше широких и слабых
+            // пятна не вытягиваем в «палки»: длина пятна — не больше ~2.5 ширины, а чтобы не было разрывов, пятен больше
+            const int steps = juce::jlimit (26, 52, (int) (screenLen / juce::jmax (1.0f, R * 1.4f)));
+            const float stride = screenLen / (float) steps;
+            for (int k = steps; k >= 0; --k)
+            {
+                const float u = (float) k / (float) steps;
+                juce::Point<float> dir;
+                const auto p = at (u, dir);
+                const float fade = (1.0f - u) * (1.0f - u);
+                const float acrossA = R * (1.5f + 2.8f * u) * wide, acrossB = R * (0.6f + 0.5f * u) * wide;
+                softBlob (g, p, dir, juce::jmin (juce::jmax (stride * 2.4f, R * 0.8f), acrossA * 2.5f), acrossA, gas, 0.16f * fade * power * 26.0f / (float) steps);
+                if (u < 0.4f) softBlob (g, p, dir, juce::jmin (juce::jmax (stride * 2.0f, R * 0.6f), acrossB * 2.5f), acrossB, gas.interpolatedWith (white, 0.6f), 0.30f * (1.0f - u / 0.4f) * power * 26.0f / (float) steps);
+            }
+            // сгустки газа отстают от ядра: скользят по пути назад, расходятся и тают
+            for (int q = 0; q < 14; ++q)
+            {
+                const float ph = (float) q * 0.6180339f, sp = 0.10f + 0.10f * (float) std::fmod (ph * 5.3f, 1.0f);
+                const float u = (float) std::fmod (t * (double) sp + (double) ph, 1.0);
+                juce::Point<float> dir;
+                auto p = at (u, dir);
+                p += juce::Point<float> (-dir.y, dir.x) * ((float) std::sin (q * 2.1 + u * 4.0) * R * (0.1f + 1.3f * u) * wide);
+                softBlob (g, p, dir, R * (0.5f + 1.0f * u) * wide, R * (0.3f + 0.8f * u) * wide, q % 4 == 0 ? white : gas,
+                          0.26f * (1.0f - u) * (1.0f - u) * juce::jmin (1.0f, u * 10.0f) * power);
+            }
+        }
+        softBlob (g, { pc.x, pc.y }, { 1.0f, 0.0f }, R * 2.6f, R * 2.6f, gas, 0.5f * power); // кома
+        g.restoreState();
+
+        // ядро — не шар, а глыба: неровный камень с гранями, освещён со стороны звезды, медленно кувыркается
+        // (рисуется поверх маленького шара-тела сцены); если телу назначена модель астероида — камень уже объёмный
+        if (! visRock[i])
+        {
+            juce::Point<float> lightDir (-0.7f, -0.7f);
+            if (star >= 0)
+                if (const auto ps = project ({ snap.bodies[star].x, snap.bodies[star].y, snap.bodies[star].z }); ps.visible)
+                {
+                    const juce::Point<float> d (ps.x - pc.x, ps.y - pc.y);
+                    if (d.getDistanceFromOrigin() > 1.0f) lightDir = d / d.getDistanceFromOrigin();
+                }
+            const float rr = juce::jmax (3.0f, R * 1.25f), spin = (float) (t * 0.35);
+            juce::Point<float> rim[11];
+            juce::Path rock;
+            for (int v = 0; v < 11; ++v)
+            {
+                const float va = (float) v * (juce::MathConstants<float>::twoPi / 11.0f) + spin;
+                const float vr = rr * (0.78f + 0.22f * std::sin ((float) v * 2.9f + 1.3f) + 0.10f * std::sin ((float) v * 5.3f));
+                rim[v] = { pc.x + std::cos (va) * vr, pc.y + std::sin (va) * vr * 0.86f };
+                if (v == 0) rock.startNewSubPath (rim[v]); else rock.lineTo (rim[v]);
+            }
+            rock.closeSubPath();
+            juce::ColourGradient body (juce::Colour (0xffd8cfc0), pc.x + lightDir.x * rr, pc.y + lightDir.y * rr,
+                                       juce::Colour (0xff15161d), pc.x - lightDir.x * rr, pc.y - lightDir.y * rr, false);
+            body.addColour (0.45, juce::Colour (0xff6d665f));
+            g.setGradientFill (body);
+            g.fillPath (rock);
+            // грани: несколько клиньев от смещённого центра — то светлее, то темнее
+            const juce::Point<float> hub (pc.x - lightDir.x * rr * 0.15f, pc.y - lightDir.y * rr * 0.15f);
+            for (int v = 0; v < 11; v += 2)
+            {
+                juce::Path facet;
+                facet.addTriangle (hub, rim[v], rim[(v + 1) % 11]);
+                const auto mid = (rim[v] + rim[(v + 1) % 11]) * 0.5f - juce::Point<float> (pc.x, pc.y);
+                const float lit = (mid.x * lightDir.x + mid.y * lightDir.y) / juce::jmax (1.0f, rr);
+                g.setColour (lit > 0 ? juce::Colours::white.withAlpha (0.16f * lit) : juce::Colours::black.withAlpha (-0.30f * lit));
+                g.fillPath (facet);
+            }
+        }
+
+        // обломки у ядра: мелкие камни кружат по спирали вокруг него (за ядром — темнее и мельче)
+        for (int q = 0; q < 3 && ! visRock[i]; ++q)
+        {
+            const float ang = (float) (t * (0.9 + 0.35 * q) + q * 2.3);
+            const float orb = juce::jmax (3.0f, R * 1.25f) * (1.7f + 0.5f * (float) q), tilt = 0.45f + 0.2f * (float) q;
+            const float ox = std::cos (ang) * orb, oy = std::sin (ang) * orb * tilt, back = std::sin (ang); // > 0 — перед ядром
+            const float sz = juce::jmax (1.4f, R * (0.24f + 0.07f * (float) q) * (0.8f + 0.2f * back));
+            const juce::Point<float> rp (pc.x + ox, pc.y + oy);
+            if (back < 0.0f && rp.getDistanceFrom ({ pc.x, pc.y }) < R * 1.2f) continue; // прошёл за ядро
+            juce::Path rock;
+            for (int v = 0; v < 6; ++v)
+            {
+                const float va = (float) v * 1.0472f + ang * 1.7f, vr = sz * (0.75f + 0.25f * std::sin ((float) v * 2.4f + (float) q));
+                const juce::Point<float> vp (rp.x + std::cos (va) * vr, rp.y + std::sin (va) * vr);
+                if (v == 0) rock.startNewSubPath (vp); else rock.lineTo (vp);
+            }
+            rock.closeSubPath();
+            juce::ColourGradient rg (juce::Colour (0xffcfd6e4).withAlpha (0.95f), rp.x - sz, rp.y - sz, juce::Colour (0xff3a4156).withAlpha (0.95f), rp.x + sz, rp.y + sz, false);
+            g.setGradientFill (rg);
+            g.fillPath (rock);
         }
     }
 }

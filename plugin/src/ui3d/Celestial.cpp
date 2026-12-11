@@ -279,6 +279,21 @@ void Library::load()
                 }
             if (a.glb.existsAsFile() && a.surface.existsAsFile()) assets.push_back (a);
         }
+    // астероиды: модель-камень с одной картой цвета; на сцене ведут себя как корабль без огней, сопел и следа
+    if (auto* rocks = m["asteroids"].getArray())
+        for (const auto& c : *rocks)
+        {
+            Asset a;
+            a.id = c["id"].toString(); a.name = c["display_name"].toString(); a.cat = Cat::Ship; a.rock = true;
+            if (auto* rn = c["rock_nodes"].getArray()) a.rocks = juce::jmax (1, rn->size());
+            a.glb = root.getChildFile (c["glb"].toString());
+            const auto sm = c["surface_material"];
+            a.surface = root.getChildFile (sm["baseColorMap"].toString());
+            vec3 (sm["rimColor"], a.rimColour);
+            a.rimStrength = num (sm, "rimStrength", 0.45f); a.rimPower = num (sm, "rimPower", 2.4f);
+            a.selfIllum = num (sm, "selfIllum", 0.08f);
+            if (a.glb.existsAsFile() && a.surface.existsAsFile()) assets.push_back (a);
+        }
     if (auto* list = m["environments"].getArray())
         for (const auto& e : *list)
         {
@@ -454,7 +469,7 @@ void Visuals::fromJson (const juce::var& v)
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
                                           num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
-                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "jet", 0.0f) });
+                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "tail", 0.0f), num (b, "jet", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
             s.scale = num (p.value, "scale", 1.0f);
             if (const auto c = p.value["cam"]; c.isObject())
@@ -516,6 +531,7 @@ juce::String Visuals::toJson() const
             if (b.glow != 0.0f) bo->setProperty ("glow", (double) b.glow);
             if (b.jet != 0.0f) bo->setProperty ("jet", (double) b.jet);
             if (b.drift != 0.0f) bo->setProperty ("drift", (double) b.drift);
+            if (b.tail != 0.0f) bo->setProperty ("tail", (double) b.tail);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);

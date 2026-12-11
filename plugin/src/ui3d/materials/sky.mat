@@ -64,6 +64,9 @@ fragment {
         float u = atan(dir.x, -dir.z) * 0.15915494 + 0.5;
         float v = acos(clamp(dir.y, -1.0, 1.0)) * 0.31830989;
         vec3 neb = textureLod(materialParams_sky, vec2(u, v), 0.0).rgb;
+        // шов панорамы: у края (u = 0 / 1) картинка сводится с зеркальной стороной — левый и правый края совпадают
+        float seamK = 0.5 * (1.0 - smoothstep(0.0, 0.03, min(u, 1.0 - u)));
+        if (seamK > 0.0) neb = mix(neb, textureLod(materialParams_sky, vec2(1.0 - u, v), 0.0).rgb, seamK);
         float lum = dot(neb, vec3(0.3333));
         float dens = materialParams.starDensity * (0.55 + 6.0 * lum);
         vec3 stars = starLayer(dir, 60.0, 0.12 * dens, materialParams.starSize * 1.5, 1.5)

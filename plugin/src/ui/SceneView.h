@@ -155,6 +155,11 @@ private:
     float visJet[tb::kMaxBodies] {};            // джеты тела: длина в радиусах (0 — нет)
     juce::Colour visTint[tb::kMaxBodies];        // цвет свечения тела (ассета) — для джетов
     void drawJets (juce::Graphics&);
+    float visRockAngle[tb::kMaxBodies] {};      // фаза кружения пары камней (та же, что ушла в 3D-сцену)
+    float visRockPair[tb::kMaxBodies] {};       // > 0 — пара камней, кружащих друг вокруг друга: радиус тела в мире
+    bool visRock[tb::kMaxBodies] {};            // телу назначена модель астероида
+    float visTail[tb::kMaxBodies] {};           // хвост кометы: длина в радиусах тела (0 — нет)
+    void drawTails (juce::Graphics&);
     bool visStar[tb::kMaxBodies] {};            // тело в последнем 3D-кадре — звезда (от неё блики объектива)
     void drawLensFlare (juce::Graphics&);
     float visRadius[tb::kMaxBodies] {};         // видимые радиусы тел в последнем 3D-кадре (траектория за телом не рисуется)

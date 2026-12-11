@@ -298,6 +298,9 @@ if(THREEBODY_FILAMENT)
   # шрифт интерфейса (Quicksand, OFL) — src/ui/Fonts.h
   file(GLOB S3D_FONTS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/fonts/*.ttf)
   list(APPEND S3D_TEXTURES ${S3D_FONTS})
+  # значки барабана тел (камень-астероид — снят с модели библиотеки) — src/midi/BodyDrum.h
+  file(GLOB S3D_ICONS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/icons/*.png)
+  list(APPEND S3D_TEXTURES ${S3D_ICONS})
   juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
   set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # 3D — теперь основной плагин, в DAW — «ThreeBody MIDI» (до 0.3.1 — «3Body MIDI»): код и bundle ID те же,

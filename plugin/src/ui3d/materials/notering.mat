@@ -36,7 +36,8 @@ fragment {
             // диск дымки: v — от центра (0) к краю (1); плотнее к телу, медленные завихрения
             float v = 1.0 - uv.y; // Filament переворачивает v
             float ang = a2 + t * getUV1().y;
-            float swirl = 0.72 + 0.28 * sin(ang * 3.0 + v * 9.0 - t * 0.15) * sin(ang * 5.0 - v * 6.0 + t * 0.1);
+            // две мягкие туго закрученные спирали (как рукава пыли); прежний рисунок с 3 и 5 лучами читался «звёздочкой»
+            float swirl = 0.84 + 0.16 * sin(ang * 2.0 + v * 17.0 - t * 0.12) * (0.6 + 0.4 * sin(v * 9.0 + t * 0.07));
             float dens = pow(1.0 - v, 1.7) * swirl * c.a;
             material.baseColor = vec4(c.rgb * dens, dens);
             return;

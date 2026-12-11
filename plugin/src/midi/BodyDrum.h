@@ -109,6 +109,7 @@ public:
             }
             g.setOpacity (alpha);
             if (centre) drawSpaceIcon (g, disc, col.withAlpha (alpha));
+            else if (isRock (k)) drawRockIcon (g, disc, alpha);
             else if (isShip (k)) drawShipIcon (g, disc, col, alpha);
             else g.drawImage (iconFor (k), disc, juce::RectanglePlacement::stretchToFit);
             g.setOpacity (1.0f);
@@ -307,6 +308,36 @@ private:
 #endif
         juce::ignoreUnused (i);
         return false;
+    }
+
+    // тело на сцене — астероид (модель-камень из библиотеки)
+    bool isRock (int i) const
+    {
+#if THREEBODY_FILAMENT
+        if (const auto& lib = celestial::Library::get(); lib.ok())
+            if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
+                return lib.assets[(size_t) a].rock;
+#endif
+        juce::ignoreUnused (i);
+        return false;
+    }
+
+    // значок астероида: снимок настоящих камней библиотеки (assets3d/icons/drum_rock.png)
+    static void drawRockIcon (juce::Graphics& g, juce::Rectangle<float> r, float alpha)
+    {
+#if THREEBODY_FILAMENT
+        static const juce::Image img = juce::ImageFileFormat::loadFrom (S3DData::drum_rock_png, (size_t) S3DData::drum_rock_pngSize);
+        if (img.isValid())
+        {
+            const juce::Graphics::ScopedSaveState state (g);
+            g.setOpacity (alpha);
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (img, r.expanded (r.getWidth() * 0.04f), juce::RectanglePlacement::centred);
+            return;
+        }
+#endif
+        g.setColour (juce::Colour (0xff8a8f9c).withAlpha (alpha));
+        g.fillEllipse (r.reduced (r.getWidth() * 0.2f));
     }
 
     // значок спутника: корпус, две солнечные панели, тарелка антенны, огонёк

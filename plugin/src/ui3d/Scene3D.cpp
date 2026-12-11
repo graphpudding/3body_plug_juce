@@ -406,6 +406,8 @@ struct Scene3D::Impl
     Texture* lookTex[kNumLooks] {};
     Texture* lookGlow[kNumLooks] {};   // что светится само (лава); у остальных — blackTex
     Texture* blackTex = nullptr;
+    Texture* flatNormalTex = nullptr; // ровная нормаль и шероховатость камня — для моделей без своих карт (астероиды)
+    Texture* roughTex = nullptr;
     Texture *sunTex = nullptr, *saturnRingTex = nullptr, *skyEquirect = nullptr, *skyCube = nullptr, *skyReflect = nullptr;
     Skybox *skyWithSun = nullptr, *skyNoSun = nullptr;
     IndirectLight* ibl = nullptr;
@@ -432,6 +434,7 @@ struct Scene3D::Impl
             int asset = -1;
             MaterialInstance* hull = nullptr;
             std::vector<Bill> bills;
+            std::vector<utils::Entity> rocks; // группа камней: узлы *_ROCK_* по порядку
             bool in = false;
             float3 heading { 0, 0, 1 };    // сглаженное направление полёта (мир Filament)
             float nozzle = 0.6f;           // от центра до сопел вдоль выхлопа (в осях модели)
@@ -524,6 +527,8 @@ struct Scene3D::Impl
         thinRingMesh.build (*engine, annulus (1.55f, 1.85f, 128));
         quadMesh.build (*engine, quad());
         blackTex = makeTexture (*engine, new uint8_t[4] { 0, 0, 0, 255 }, 1, 1, false);
+        flatNormalTex = makeTexture (*engine, new uint8_t[4] { 128, 128, 255, 255 }, 1, 1, false);
+        roughTex = makeTexture (*engine, new uint8_t[4] { 235, 235, 235, 255 }, 1, 1, false);
 
         sunTex = loadTexture (*engine, S3DData::sun_jpg, S3DData::sun_jpgSize, true);
         saturnRingTex = loadTexture (*engine, S3DData::saturn_ring_png, S3DData::saturn_ring_pngSize, true);
@@ -721,6 +726,8 @@ struct Scene3D::Impl
         for (auto* t : lookTex) if (t) engine->destroy (t);
         for (auto* t : lookGlow) if (t) engine->destroy (t);
         if (blackTex) engine->destroy (blackTex);
+        if (flatNormalTex) engine->destroy (flatNormalTex);
+        if (roughTex) engine->destroy (roughTex);
         for (auto* t : { sunTex, saturnRingTex, skyEquirect, skyCube, skyReflect }) if (t) engine->destroy (t);
         for (auto* m : { planetMat, starMat, ringMat, saturnRingMat, coronaMat, atmoMat, libStarMat, libShipMat, glowMat, skyMat,
                          shellMat, noteRingMat, trailMat, flameMat, softGlowMat, sunGlowMat })
@@ -836,13 +843,19 @@ struct Scene3D::Impl
         tex (a.roughness, false, "roughnessMap");
         tex (a.metallic, false, "metallicMap");
         tex (a.emissive, true, "emissiveMap");
+        if (a.rock) // у камня только карта цвета: нормаль — ровная, поверхность — матовая
+        {
+            hull->setParameter ("normalMap", flatNormalTex, repeatS);
+            hull->setParameter ("roughnessMap", roughTex, repeatS);
+        }
         hull->setParameter ("rimColor", float3 { a.rimColour[0], a.rimColour[1], a.rimColour[2] });
         s.ship.hull = hull;
         const auto* ents = model->getEntities();
         for (size_t k = 0; k < model->getEntityCount(); ++k)
         {
             const char* nm = model->getName (ents[k]);
-            if (nm == nullptr || ! juce::String (nm).endsWith ("_BODY")) continue;
+            if (nm == nullptr || ! (juce::String (nm).endsWith ("_BODY") || juce::String (nm).contains ("_ROCK_"))) continue;
+            if (juce::String (nm).contains ("_ROCK_")) s.ship.rocks.push_back (ents[k]);
             if (auto ri = rm.getInstance (ents[k]); ri.isValid())
             {
                 for (size_t p = 0; p < rm.getPrimitiveCount (ri); ++p) rm.setMaterialInstanceAt (ri, p, hull);
@@ -1231,12 +1244,34 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 const float3 Dn = normalize (Dd - Ud * dot (Dd, Ud));
                 W = mat3f { Dn, Ud, cross (Dn, Ud) };
             }
+            if (A->rock) // камень: медленно кувыркается вокруг двух осей
+                W = mat3f::rotation (tAnim * 0.33f + (float) i * 1.3f, normalize (float3 { 0.3f, 1.0f, 0.2f }))
+                  * mat3f::rotation (tAnim * 0.19f, float3 { 1.0f, 0.0f, 0.0f });
             const mat3f M { F, Um, cross (F, Um) };
             const mat3f R3 = W * transpose (M);
             const mat4f R (R3);
             const mat4f Mship = mat4f::translation (pos) * R * mat4f::scaling (float3 { shipScale });
+            if (sh.rocks.size() >= 2)
+            {
+                // пара камней: большой и малый кружат вокруг общего центра (на лету выходит спираль), каждый кувыркается;
+                // остальные камни группы спрятаны. Те же числа — в SceneView::rockPair (вырезы в хвосте кометы).
+                tm.setTransform (tm.getInstance (sh.model->getRoot()), mat4f::translation (pos) * mat4f::scaling (float3 { shipScale }));
+                const float ca = std::cos (b.rockAngle), sa = std::sin (b.rockAngle);
+                const float3 orbit { -ca, sa * 0.55f, sa * 0.835f }; // мир Filament — отражение по X
+                const float orb[2] { 0.45f, -0.95f }, sc[2] { 0.62f, 0.42f };
+                for (size_t k = 0; k < sh.rocks.size(); ++k)
+                {
+                    const auto ti = tm.getInstance (sh.rocks[k]);
+                    if (! ti.isValid()) continue;
+                    if (k >= 2) { tm.setTransform (ti, mat4f::translation (float3 { 0, 0, 0 }) * mat4f::scaling (float3 { 1e-4f })); continue; }
+                    const mat3f tumble = mat3f::rotation (tAnim * (0.5f + 0.3f * (float) k) + (float) k * 2.0f, normalize (float3 { 0.3f, 1.0f, 0.2f + 0.5f * (float) k }))
+                                       * mat3f::rotation (tAnim * 0.27f, float3 { 1.0f, 0.0f, 0.0f });
+                    tm.setTransform (ti, mat4f::translation (orbit * orb[k]) * mat4f (tumble) * mat4f::scaling (float3 { sc[k] }));
+                }
+            }
+            else
             tm.setTransform (tm.getInstance (sh.model->getRoot()), Mship);
-            sh.hull->setParameter ("rimColor", float3 { 0.62f, 0.86f, 1.0f });
+            sh.hull->setParameter ("rimColor", A->rock ? float3 { A->rimColour[0], A->rimColour[1], A->rimColour[2] } : float3 { 0.62f, 0.86f, 1.0f });
             sh.hull->setParameter ("rimStrength", A->rimStrength * tw.rimK);
             sh.hull->setParameter ("rimPower", A->rimPower);
             sh.hull->setParameter ("selfIllum", tw.selfIllum);
@@ -1267,7 +1302,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 const float3 hp = pos - camBack * (1.5f * k75);
                 tm.setTransform (tm.getInstance (sh.halo), mat4f::translation (hp) * faceCamera (hp)
                                                                * mat4f::scaling (float3 { 2.1f * shipScale, 2.1f * shipScale, 1 }));
-                sh.haloMi->setParameter ("intensity", tw.halo);
+                sh.haloMi->setParameter ("intensity", A->rock ? tw.halo * 0.25f : tw.halo);
             }
             // факелы: плоскости вдоль выхлопа от каждого сопла, развёрнуты к камере
             const float3 backM = A->hasBack ? float3 { A->back[0], A->back[1], A->back[2] } : -F;
@@ -1311,7 +1346,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                     pts.push_back (q);
                 }
                 const int n = (int) pts.size();
-                if (n >= 2 && tw.trail > 0)
+                if (n >= 2 && tw.trail > 0 && ! A->rock)
                 {
                     auto* vp = new float3[(size_t) n * 2];
                     auto* vu = new float2[(size_t) n * 2];
