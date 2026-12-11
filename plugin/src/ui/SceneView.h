@@ -157,6 +157,7 @@ private:
     void drawJets (juce::Graphics&);
     float visRockAngle[tb::kMaxBodies] {};      // фаза кружения пары камней (та же, что ушла в 3D-сцену)
     float visRockPair[tb::kMaxBodies] {};       // > 0 — пара камней, кружащих друг вокруг друга: радиус тела в мире
+    std::array<double, tb::kMaxBodies> pathPeriod {}; // траектория: принятый период орбиты тела (см. pathTurns)
     bool visRock[tb::kMaxBodies] {};            // телу назначена модель астероида
     float visTail[tb::kMaxBodies] {};           // хвост кометы: длина в радиусах тела (0 — нет)
     void drawTails (juce::Graphics&);

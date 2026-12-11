@@ -143,6 +143,7 @@ void SceneView::timerCallback()
         for (auto& t : lastTargetA) t = 0; // новая система — ручки на месте, призрак не нужен
         for (auto& t : orbitShowUntil) t = 0;
         clearTrails();
+        pathPeriod.fill (0.0);
     }
 
     // новая точка следа — только если время симуляции шло (на паузе след стоит).
@@ -1367,7 +1368,7 @@ void SceneView::drawPaths (juce::Graphics& g)
 
     struct Pt { float x, y, age; double time; bool ok; float k; };
     std::vector<Pt> pts;
-    const double dotEvery = span / (double) juce::jmax (4.0f, tw.pathDots);
+    const double spanAll = span;
     const float lineW = juce::jmax (0.5f, tw.pathWidth * pxScale);
     constexpr int kBuckets = 28;
     const float fadeK = juce::jlimit (0.0f, 1.0f, pathFade);
@@ -1378,6 +1379,27 @@ void SceneView::drawPaths (juce::Graphics& g)
         const auto& times = trailTimes[(size_t) i];
         const int cap = (int) buf.size(), head = trailHead[(size_t) i], size = trailSize[(size_t) i];
         if ((int) times.size() != cap || size < 2) continue;
+        // длина линии — по времени, но не больше pathTurns витков своей орбиты: у быстрых ближних тел она иначе
+        // обматывает звезду, а штрихи (они тоже по времени) растягиваются на полвитка. Период — по большой полуоси.
+        double span = spanAll;
+        if (tw.pathTurns > 0.0f && snap.bodies[i].orbitA > 0 && ! snap.bodies[i].orbitLoose)
+        {
+            double mSum = 0;
+            for (int b = 0; b < n; ++b)
+                if (b != i && ((snap.bodies[i].orbitAround >> b) & 1u) != 0) mSum += (double) snap.bodies[b].mass;
+            if (mSum > 0)
+            {
+                // период держим постоянным: полуось «дышит» от соседних планет, а от длины зависит шаг штрихов —
+                // при каждом её сдвиге весь пунктир ехал бы (дрожание). Берём заданную орбиту, пересчёт — только
+                // когда она заметно изменилась.
+                const double a = (double) (snap.bodies[i].targetA > 0 ? snap.bodies[i].targetA : snap.bodies[i].orbitA);
+                const double period = juce::MathConstants<double>::twoPi * std::sqrt (a * a * a / mSum);
+                double& kept = pathPeriod[(size_t) i];
+                if (kept <= 0 || std::abs (period - kept) > 0.12 * kept) kept = period;
+                span = juce::jmin (span, (double) tw.pathTurns * kept);
+            }
+        }
+        const double dotEvery = span / (double) juce::jmax (4.0f, tw.pathDots);
         // от старых точек к новым; последняя — само тело сейчас
         pts.clear();
         int count = 0;

@@ -172,15 +172,15 @@ void starPlanets (BodySystem& s)
 
 void solarSystem (BodySystem& s)
 {
-    Body star = makeBody ("Sun", 2200, 2.6f, 1.0f, 0.74f, 0.3f, Role::Carrier);
+    Body star = makeBody ("Star A", 2200, 2.6f, 1.0f, 0.74f, 0.3f, Role::Carrier);
     const float cMe[] { 0.8f, 0.7f, 0.6f }, cV[] { 1.0f, 0.85f, 0.5f }, cE[] { 0.35f, 0.7f, 1.0f },
                 cMa[] { 1.0f, 0.45f, 0.35f }, cJ[] { 1.0f, 0.65f, 0.45f }, cC[] { 0.7f, 1.0f, 0.85f };
     add (s, star);
-    add (s, orbitAround (star, "Mercury", 4, 0.5f, cMe, 9, 20, 4, Role::Extractor));
-    add (s, orbitAround (star, "Venus", 10, 0.7f, cV, 15, 110, -3, Role::Extractor));
-    add (s, orbitAround (star, "Earth", 12, 0.75f, cE, 22, 210, 6, Role::Extractor));
-    add (s, orbitAround (star, "Mars", 8, 0.6f, cMa, 30, 300, -9, Role::Extractor));
-    add (s, orbitAround (star, "Jupiter", 60, 1.4f, cJ, 44, 40, 2, Role::Extractor));
+    add (s, orbitAround (star, "Alpha", 4, 0.5f, cMe, 9, 20, 4, Role::Extractor));
+    add (s, orbitAround (star, "Beta", 10, 0.7f, cV, 15, 110, -3, Role::Extractor));
+    add (s, orbitAround (star, "Gamma", 12, 0.75f, cE, 22, 210, 6, Role::Extractor));
+    add (s, orbitAround (star, "Delta", 8, 0.6f, cMa, 30, 300, -9, Role::Extractor));
+    add (s, orbitAround (star, "Epsilon", 60, 1.4f, cJ, 44, 40, 2, Role::Extractor));
     add (s, cometAround (star, "Comet", cC, 46, 0.5, 150, 18));
 }
 
@@ -1152,7 +1152,7 @@ static void markStars (BodySystem& s, Scenario sc)
         auto& b = s[i];
         if (b.role != Role::Carrier) continue;
         const std::string name (b.name);
-        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Core";
+        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Star A" || name == "Core";
     }
 }
 
