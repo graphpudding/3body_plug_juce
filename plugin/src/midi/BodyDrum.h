@@ -46,7 +46,8 @@ public:
 
         const float cy = (float) getHeight() * 0.5f;
         const float R = juce::jmin (150.0f, (float) getHeight() * 0.34f); // радиус барабана на экране
-        const float step = n <= 5 ? 0.42f : juce::jmin (0.42f, 1.35f / (float) (n - 1) * 1.6f);
+        // тел много — барабан не сжимаем (значки налезали друг на друга): шаг держим, лишние уходят за край и прокручиваются
+        const float step = n <= 5 ? 0.42f : 0.36f;
 
         // направляющая барабана: тонкая дуга вдоль края с рисками — как шкала прибора
         {
@@ -86,7 +87,7 @@ public:
             const bool centre = k == base.count;
             const float d = (float) k - pos;
             const float a = d * step;
-            if (std::abs (a) > 1.45f) continue;
+            if (std::abs (a) > (n <= 5 ? 1.45f : 1.25f)) continue; // у края барабана значки сжимаются и налезают — их не показываем
             const float depth = std::cos (a);
             float focus = juce::jlimit (0.0f, 1.0f, 1.0f - std::abs (d));
             focus = focus * focus * (3.0f - 2.0f * focus);
@@ -109,7 +110,7 @@ public:
             }
             g.setOpacity (alpha);
             if (centre) drawSpaceIcon (g, disc, col.withAlpha (alpha));
-            else if (isRock (k)) drawRockIcon (g, disc, alpha);
+            else if (isRock (k)) drawRockIcon (g, disc, alpha, rockVariant (k), k);
             else if (isShip (k)) drawShipIcon (g, disc, col, alpha);
             else g.drawImage (iconFor (k), disc, juce::RectanglePlacement::stretchToFit);
             g.setOpacity (1.0f);
@@ -322,20 +323,43 @@ private:
         return false;
     }
 
-    // значок астероида: снимок настоящих камней библиотеки (assets3d/icons/drum_rock.png)
-    static void drawRockIcon (juce::Graphics& g, juce::Rectangle<float> r, float alpha)
+    // какой камень у тела: 0 — пара, 1 — большой, 2 — малый (по ассету библиотеки)
+    int rockVariant (int i) const
     {
 #if THREEBODY_FILAMENT
-        static const juce::Image img = juce::ImageFileFormat::loadFrom (S3DData::drum_rock_png, (size_t) S3DData::drum_rock_pngSize);
+        if (const auto& lib = celestial::Library::get(); lib.ok())
+            if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
+                return lib.assets[(size_t) a].rocks >= 2 ? 0 : lib.assets[(size_t) a].id.endsWith ("_02") ? 2 : 1;
+#endif
+        juce::ignoreUnused (i);
+        return 1;
+    }
+
+    // значок астероида: снимки настоящих камней библиотеки (assets3d/icons/drum_rock*.png). Чтобы камни в барабане
+    // не были одинаковыми: свой снимок на вид камня, малый — мельче, и у каждого тела свой поворот (и отражение).
+    static void drawRockIcon (juce::Graphics& g, juce::Rectangle<float> r, float alpha, int variant, int index)
+    {
+#if THREEBODY_FILAMENT
+        static const juce::Image imgs[3] {
+            juce::ImageFileFormat::loadFrom (S3DData::drum_rock_png, (size_t) S3DData::drum_rock_pngSize),
+            juce::ImageFileFormat::loadFrom (S3DData::drum_rock_big_png, (size_t) S3DData::drum_rock_big_pngSize),
+            juce::ImageFileFormat::loadFrom (S3DData::drum_rock_small_png, (size_t) S3DData::drum_rock_small_pngSize) };
+        const auto& img = imgs[juce::jlimit (0, 2, variant)];
         if (img.isValid())
         {
             const juce::Graphics::ScopedSaveState state (g);
+            const float k = variant == 2 ? 0.66f : variant == 1 ? 0.92f : 1.04f;
+            const float side = r.getWidth() * k, sc = side / (float) img.getWidth();
+            const float turn = variant == 0 ? ((index % 3) - 1) * 0.5f : (float) index * 1.13f;
+            const bool flip = index % 2 == 1;
             g.setOpacity (alpha);
             g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImage (img, r.expanded (r.getWidth() * 0.04f), juce::RectanglePlacement::centred);
+            g.drawImageTransformed (img, juce::AffineTransform::translation (-(float) img.getWidth() * 0.5f, -(float) img.getHeight() * 0.5f)
+                                             .scaled (flip ? -sc : sc, sc).rotated (turn).translated (r.getCentreX(), r.getCentreY()));
             return;
         }
 #endif
+        juce::ignoreUnused (variant, index);
         g.setColour (juce::Colour (0xff8a8f9c).withAlpha (alpha));
         g.fillEllipse (r.reduced (r.getWidth() * 0.2f));
     }

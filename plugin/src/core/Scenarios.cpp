@@ -223,7 +223,7 @@ void swarm (BodySystem& s)
         char name[8];
         std::snprintf (name, sizeof (name), "m%d", i + 1);
         Body b = orbitAround (center, name, mass, (float) (0.45 + mass * 0.02), palette[i % 6], r, phase, incl);
-        b.role = (i % 2 == 0) ? Role::Carrier : Role::Extractor;
+        b.role = (i % 3 == 1) ? Role::Carrier : Role::Extractor; // три спутника-носителя (m2, m5, m8), остальные — извлекатели
         b.velocity.x *= 0.9 + rnd.next() * 0.25;
         b.velocity.y *= 0.9 + rnd.next() * 0.25;
         b.velocity.z *= 0.9 + rnd.next() * 0.25;
