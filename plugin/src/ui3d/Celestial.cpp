@@ -452,7 +452,7 @@ void Visuals::setList (int scene, SceneList to)
                      X (skyBrightness) X (starBrightness) X (starDensity) X (starSize) X (skyYaw) X (skyPitch) \
                      X (fov) X (panX) X (panY) X (camSpin) X (bodyScale) X (meteorEvery) X (meteorK) \
                      X (ringFade) X (ringNear) X (ringFar) X (ringSpin) X (ringDash) \
-                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (pathTurns) X (skySpin) X (coma) X (bhLens) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
+                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (pathTurns) X (skySpin) X (coma) X (bhLens) X (skySoft) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
                      X (ringPulse) X (ringPulseRate) X (atmoRim) X (flare) X (vignette) X (mono) X (bodyDim) X (haze) X (ringTone) X (ringInner) X (shellLine) \
                      X (pathTone) X (pathChevron) X (pathHead) X (fog) X (fogStart) \
                      X (starContrast) X (starLift) X (pathDash) X (sunGlow) X (sunGlowSize) X (sunCore) \

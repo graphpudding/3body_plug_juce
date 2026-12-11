@@ -17,6 +17,7 @@ material {
         { type : float, name : starBrightness },
         { type : float, name : starDensity },
         { type : float, name : starSize },
+        { type : float, name : skySoft },
         { type : float4, name : bh },
         { type : float, name : bhTime },
         { type : float4, name : meteorA },
@@ -29,6 +30,20 @@ vertex {
     }
 }
 fragment {
+    // Туманность: карта — сильно сжатый тёмный 8-битный JPEG; когда фон делают ярче, вылезают блоки сжатия 8×8 и
+    // ступени яркости («пиксели»). Берём сглаженный уровень карты (skySoft — номер мип-уровня, 0 — как есть) и ещё
+    // усредняем пять выборок: облака мягкие, деталей не теряем, а блоки исчезают.
+    vec3 nebulaAt(highp vec2 uv) {
+        float l = materialParams.skySoft;
+        if (l <= 0.0) return textureLod(materialParams_sky, uv, 0.0).rgb;
+        highp vec2 px = exp2(l) * 0.75 / vec2(textureSize(materialParams_sky, 0));
+        return textureLod(materialParams_sky, uv, l).rgb * 0.36
+             + (textureLod(materialParams_sky, uv + vec2( px.x,  px.y), l).rgb
+              + textureLod(materialParams_sky, uv + vec2(-px.x,  px.y), l).rgb
+              + textureLod(materialParams_sky, uv + vec2( px.x, -px.y), l).rgb
+              + textureLod(materialParams_sky, uv + vec2(-px.x, -px.y), l).rgb) * 0.16;
+    }
+
     highp vec3 hash3(highp vec3 p) {
         p = fract(p * vec3(0.1031, 0.1030, 0.0973));
         p += dot(p, p.yxz + 33.33);
@@ -82,14 +97,17 @@ fragment {
         highp vec3 dir = normalize(materialParams.rot * ray);
         float u = atan(dir.x, -dir.z) * 0.15915494 + 0.5;
         float v = acos(clamp(dir.y, -1.0, 1.0)) * 0.31830989;
-        vec3 neb = textureLod(materialParams_sky, vec2(u, v), 0.0).rgb;
+        vec3 neb = nebulaAt(vec2(u, v));
         // шов панорамы: у края (u = 0 / 1) картинка сводится с зеркальной стороной — левый и правый края совпадают
         float seamK = 0.5 * (1.0 - smoothstep(0.0, 0.03, min(u, 1.0 - u)));
-        if (seamK > 0.0) neb = mix(neb, textureLod(materialParams_sky, vec2(1.0 - u, v), 0.0).rgb, seamK);
+        if (seamK > 0.0) neb = mix(neb, nebulaAt(vec2(1.0 - u, v)), seamK);
         float lum = dot(neb, vec3(0.3333));
         float dens = materialParams.starDensity * (0.55 + 6.0 * lum);
         vec3 stars = starLayer(dir, 60.0, 0.12 * dens, materialParams.starSize * 1.5, 1.5)
                    + starLayer(dir, 130.0, 0.20 * dens, materialParams.starSize, 1.0);
+        // мелкий шум на ступень яркости карты — прячет полосы 8-битного градиента после осветления
+        highp float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        neb = max(neb + vec3(grain * 0.0003), vec3(0.0));
         vec3 col = neb * materialParams.brightness + stars * materialParams.starBrightness;
         // метеор: штрих от хвоста (meteorA.xyz) к голове (meteorB.xyz), яркость — meteorA.w, толщина — meteorB.w (рад)
         if (materialParams.meteorA.w > 0.0) {

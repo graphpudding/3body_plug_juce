@@ -1816,6 +1816,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             }
             d.skyMi->setParameter ("bh", bh);
             d.skyMi->setParameter ("bhTime", tAnim);
+            d.skyMi->setParameter ("skySoft", juce::jlimit (0.0f, 6.0f, tw.skySoft));
         }
         d.skyMi->setParameter ("brightness", f.skyBrightness);
         // метеор: раз в несколько секунд — короткий штрих по небу. Путь — в направлениях неба: за камерой не едет.
