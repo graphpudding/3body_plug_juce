@@ -900,6 +900,8 @@ bool SceneView::render3d()
         const int env = sv != nullptr ? lib.findEnv (sv->env) : -1;
         f.env = env >= 0 ? env : 0;
         f.skyYaw = sv != nullptr ? sv->skyYaw.or_ (vis.tweaks.skyYaw) : vis.tweaks.skyYaw;
+        if (vis.tweaks.skySpin != 0.0f)
+            f.skyYaw += (float) std::fmod (juce::Time::getMillisecondCounterHiRes() / 1000.0 * (double) vis.tweaks.skySpin, 360.0);
         f.skyPitch = sv != nullptr ? sv->skyPitch.or_ (vis.tweaks.skyPitch) : vis.tweaks.skyPitch;
         f.skyBrightness = sv != nullptr ? sv->skyBrightness.or_ (vis.tweaks.skyBrightness) : vis.tweaks.skyBrightness;
         static const char* const giants[] { "planet_07", "planet_08", "planet_10", "planet_03", "planet_02", "planet_05" };
@@ -1460,7 +1462,7 @@ void SceneView::drawPaths (juce::Graphics& g)
                              .interpolatedWith (juce::Colour (0xffd6e4ff), juce::jlimit (0.0f, 1.0f, tw.mono))
                              .interpolatedWith (juce::Colours::white, juce::jlimit (0.0f, 1.0f, tw.pathTone));
         const auto headCol = juce::Colour (0xff7fe9ff); // «голова» линии у тела — светящийся циан
-        const float alphaK = tw.pathAlpha * (carrier ? 0.6f : 1.0f);
+        const float alphaK = tw.pathAlpha * (carrier && ! worldFrame ? 0.6f : 1.0f); // в мире все тела идут по одной кривой — носитель не тусклее
 
         // линия — группами по возрасту (своя прозрачность у каждой)
         const int m = (int) pts.size();

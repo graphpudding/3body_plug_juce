@@ -1166,7 +1166,10 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     {
         float3 fwd = eye - pos;
         fwd = length (fwd) > 1e-5f ? normalize (fwd) : float3 { 0, 0, 1 };
-        const float3 upV = std::abs (fwd.y) > 0.98f ? float3 { 1, 0, 0 } : float3 { 0, 1, 0 };
+        // опора — «верх» камеры: с мировой вертикалью при виде почти сверху плоскость перескакивала на четверть
+        // оборота (ореол атмосферы «перещёлкивался»), когда взгляд проходил порог
+        float3 upV = camUp;
+        if (length (cross (upV, fwd)) < 1e-3f) upV = camRight;
         const float3 right = normalize (cross (upV, fwd)), up2 = cross (fwd, right);
         return mat4f { float4 { right, 0 }, float4 { up2, 0 }, float4 { fwd, 0 }, float4 { 0, 0, 0, 1 } };
     };
