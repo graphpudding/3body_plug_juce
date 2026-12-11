@@ -938,6 +938,7 @@ bool SceneView::render3d()
             b.atmo = juce::jlimit (0.0f, 3.0f, bv.atmo);
             visJet[i] = bv.jet;
             visTail[i] = bv.tail;
+            visHue[i] = bv.tint;
             b.drift = bv.drift > 0.5f;
             b.rockAngle = (float) std::fmod (juce::Time::getMillisecondCounterHiRes() / 1000.0 * 1.1, juce::MathConstants<double>::twoPi);
             const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship && ! lib.assets[(size_t) a].rock;
@@ -953,16 +954,20 @@ bool SceneView::render3d()
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
         bool ship = false, rock = false, pair = false;
+        visHole[i] = false;
         if (const auto& lb = celestial::Library::get(); i < n && lb.ok() && bodies[i].asset >= 0 && bodies[i].asset < (int) lb.assets.size())
         {
             ship = lb.assets[(size_t) bodies[i].asset].cat == celestial::Cat::Ship;
             rock = lb.assets[(size_t) bodies[i].asset].rock;
+            visHole[i] = lb.assets[(size_t) bodies[i].asset].hole;
             pair = rock && lb.assets[(size_t) bodies[i].asset].rocks >= 2;
         }
         visRock[i] = rock;
         visRockPair[i] = pair && i < n ? bodies[i].radius : 0.0f;
         visRockAngle[i] = i < n ? bodies[i].rockAngle : 0.0f;
-        visRadius[i] = i < n ? bodies[i].radius * (pair ? 1.0f : rock ? 0.8f : ship ? 0.35f : 1.0f) : 0.0f;
+        // чёрная дыра: «телом» считается тень с внутренним краем диска (радиус тела — это половина всего диска),
+        // иначе траектории и хвосты обрывались далеко от неё
+        visRadius[i] = i < n ? bodies[i].radius * (visHole[i] ? 0.45f : pair ? 1.0f : rock ? 0.8f : ship ? 0.35f : 1.0f) : 0.0f;
     }
     for (int i = 0; i < tb::kMaxBodies; ++i) visAsset[i] = i < n ? bodies[i].asset : -1;
     for (int i = 0; i < tb::kMaxBodies; ++i)
@@ -974,6 +979,7 @@ bool SceneView::render3d()
             const auto& gc = lb.assets[(size_t) bodies[i].asset].glowColour;
             visTint[i] = juce::Colour::fromFloatRGBA (gc[0], gc[1], gc[2], 1.0f);
         }
+        if (visHue[i] >= 0.0f) visTint[i] = juce::Colour::fromHSV (std::fmod (visHue[i], 360.0f) / 360.0f, 0.72f, 1.0f, 1.0f);
     }
     for (int i = 0; i < tb::kMaxBodies; ++i) visStar[i] = i < n && bodies[i].kind == Scene3D::Kind::Star;
     f.bodies = bodies;
@@ -1047,6 +1053,11 @@ bool SceneView::render3d()
             const int a = bodies[i].asset;
             if (a >= 0 && a < (int) lib.assets.size())
                 for (int k = 0; k < 3; ++k) col[(size_t) k] = lib.assets[(size_t) a].glowColour[k];
+            if (visHue[i] >= 0.0f) // свой цвет тела — и у его колец
+            {
+                const auto tc = juce::Colour::fromHSV (std::fmod (visHue[i], 360.0f) / 360.0f, 0.72f, 1.0f, 1.0f);
+                col = { tc.getFloatRed(), tc.getFloatGreen(), tc.getFloatBlue() };
+            }
             const bool star = isStar (i);
             // стиль: цвет колец — к одному холодному тону
             const float mono = juce::jlimit (0.0f, 1.0f, rt.mono);
@@ -1153,6 +1164,13 @@ void SceneView::liveTick()
     const int key = processor.sceneKey();
     const bool slow = (liveTicks++ % 8) == 0; // файл и опоры — ~8 раз в секунду, остальное — каждый кадр
     if (slow) vis.pollLive();
+    // открыть систему по запросу из файла ("goto" поменяли) — для обхода всех систем подряд
+    if (slow && vis.gotoScene != liveGoto)
+    {
+        const bool act = liveInit && vis.gotoScene >= 0;
+        liveGoto = vis.gotoScene;
+        if (act && onLiveGoto) { onLiveGoto (liveGoto); return; }
+    }
     const auto* sv = vis.find (key);
 
     // опоры сцены (поле, орбиты, Space) изменились в файле — пересобрать систему, как ручки опор dev-панели
@@ -1369,6 +1387,7 @@ void SceneView::drawPaths (juce::Graphics& g)
     };
 
     struct Pt { float x, y, age; double time; bool ok; float k; };
+    std::vector<Pt> smoothPts;
     std::vector<Pt> pts;
     const double spanAll = span;
     const float lineW = juce::jmax (0.5f, tw.pathWidth * pxScale);
@@ -1446,6 +1465,38 @@ void SceneView::drawPaths (juce::Graphics& g)
             pts.push_back ({ pr.x, pr.y, age, tm, pr.visible && ! hidden (p), k >= 0 ? clearOf (pr.x, pr.y, i) : 1.0f });
         }
         if (pts.size() < 2) continue;
+        // Сглаживание: точки следа пишутся с равным шагом по времени, и на быстром крутом повороте между соседними —
+        // длинный прямой отрезок (линия ломалась «полигонами»). Длинные отрезки дробим кривой через соседние точки
+        // (Катмулл — Ром на экране): поворот получается дугой.
+        if (pts.size() >= 3)
+        {
+            smoothPts.clear();
+            const int np = (int) pts.size();
+            for (int k = 0; k + 1 < np; ++k)
+            {
+                const Pt& p1 = pts[(size_t) k]; const Pt& p2 = pts[(size_t) (k + 1)];
+                smoothPts.push_back (p1);
+                if (! (p1.ok && p2.ok)) continue;
+                const float len = std::hypot (p2.x - p1.x, p2.y - p1.y);
+                if (len < 5.0f || len > 600.0f) continue;
+                const Pt& p0 = k > 0 && pts[(size_t) (k - 1)].ok ? pts[(size_t) (k - 1)] : p1;
+                const Pt& p3 = k + 2 < np && pts[(size_t) (k + 2)].ok ? pts[(size_t) (k + 2)] : p2;
+                const int sub = juce::jlimit (1, 10, (int) (len / 4.0f));
+                for (int q = 1; q <= sub; ++q)
+                {
+                    const float t = (float) q / (float) (sub + 1), t2 = t * t, t3 = t2 * t;
+                    auto cr = [&] (float a, float b, float c, float d)
+                    { return 0.5f * (2.0f * b + (c - a) * t + (2.0f * a - 5.0f * b + 4.0f * c - d) * t2 + (3.0f * b - a - 3.0f * c + d) * t3); };
+                    Pt m = p1;
+                    m.x = cr (p0.x, p1.x, p2.x, p3.x); m.y = cr (p0.y, p1.y, p2.y, p3.y);
+                    m.age = p1.age + (p2.age - p1.age) * t; m.time = p1.time + (p2.time - p1.time) * (double) t;
+                    m.k = p1.k + (p2.k - p1.k) * t;
+                    smoothPts.push_back (m);
+                }
+            }
+            smoothPts.push_back (pts.back());
+            pts.swap (smoothPts);
+        }
         // у диска носителя линия тает; что старше места, где она растаяла, — не рисуется (без оторванных кусков)
         {
             float k = 1.0f;
@@ -1611,6 +1662,16 @@ void SceneView::drawTails (juce::Graphics& g)
                 path.push_back ({ { pq.x, pq.y }, acc / want });
                 prev = q;
             }
+            // длина хвоста меняется плавно: на остром повороте путь обрывается по углу сразу, и хвост «перещёлкивался»
+            // с длинного на короткий — теперь он за секунду втягивается и так же отрастает
+            {
+                float& keptLen = tailLen[(size_t) i];
+                if (keptLen <= 0.0f || keptLen > want * 1.5f) keptLen = acc;
+                keptLen += (acc - keptLen) * 0.06f;
+                const float lim = juce::jmin (acc, keptLen) / juce::jmax (1e-4f, want);
+                while (path.size() > 2 && path[path.size() - 2].u > lim) path.pop_back();
+                acc = juce::jmin (acc, juce::jmax (keptLen, 1e-3f));
+            }
             if (acc > 1e-4f && acc < want) for (auto& nd : path) nd.u *= want / acc; // буфер короче хвоста — растянуть u до 1
         }
         // точка и направление на пути по доле u (0 — ядро, 1 — конец хвоста)
@@ -1630,7 +1691,8 @@ void SceneView::drawTails (juce::Graphics& g)
             return path.front().p;
         };
 
-        const auto gas = visTint[i].interpolatedWith (juce::Colour (0xff9fe4ff), 0.7f), white = juce::Colours::white;
+        const auto white = juce::Colours::white;
+        const auto gas = visHue[i] >= 0.0f ? visTint[i].interpolatedWith (white, 0.2f) : visTint[i].interpolatedWith (juce::Colour (0xff9fe4ff), 0.7f);
         const float power = juce::jlimit (0.0f, 3.0f, celestial::Visuals::get().tweaks.jetK) * (0.6f + 0.4f * nearK);
         const float wide = 1.6f * juce::jlimit (0.2f, 4.0f, celestial::Visuals::get().tweaks.jetWidth); // ширина хвоста ×
 
@@ -1638,9 +1700,17 @@ void SceneView::drawTails (juce::Graphics& g)
         // за ним, а не поверх
         g.saveState();
         {
-            juce::Path keep;
-            keep.setUsingNonZeroWinding (false);
-            keep.addRectangle (frame.getBounds().toFloat().expanded (4.0f));
+            // каждый диск вырезается отдельно: в одном контуре «чёт-нечет» два наложившихся выреза (ядро кометы за
+            // планетой) давали обратно видимое пятно — комету было видно сквозь тело перед ней
+            const auto whole = frame.getBounds().toFloat().expanded (4.0f);
+            auto cut = [&] (float cx, float cy, float r)
+            {
+                juce::Path keep;
+                keep.setUsingNonZeroWinding (false);
+                keep.addRectangle (whole);
+                keep.addEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+                g.reduceClipRegion (keep);
+            };
             if (visRockPair[i] > 0.0f) // пара камней: вырез под каждый (числа — как в Scene3D)
             {
                 const float ca = std::cos (visRockAngle[i]), sa = std::sin (visRockAngle[i]), rw = visRockPair[i];
@@ -1649,23 +1719,18 @@ void SceneView::drawTails (juce::Graphics& g)
                 {
                     const auto q = project ({ c.x + ca * orb[k] * rw, c.y + sa * 0.55f * orb[k] * rw, c.z + sa * 0.835f * orb[k] * rw });
                     if (! q.visible) continue;
-                    const float rq = sc[k] * rw * q.scale * 0.84f;
-                    keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
+                    cut (q.x, q.y, sc[k] * rw * q.scale * 0.84f);
                 }
             }
-            else
-            keep.addEllipse (pc.x - R * 0.94f, pc.y - R * 0.94f, R * 1.88f, R * 1.88f);
-            bool any = true;
+            else cut (pc.x, pc.y, R * 0.94f);
             for (int j = 0; j < snap.count; ++j)
             {
                 if (j == i || visRadius[j] <= 0.0f) continue;
                 const auto q = project ({ snap.bodies[j].x, snap.bodies[j].y, snap.bodies[j].z });
                 if (! q.visible || q.depth >= pc.depth) continue;
-                const float rq = visRadius[j] * q.scale;
-                keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
-                any = true;
+                // тело впереди закрывает и ореол кометы: вырез шире самого диска, если комета прямо за ним
+                cut (q.x, q.y, visRadius[j] * q.scale);
             }
-            if (any) g.reduceClipRegion (keep);
         }
 
         if (path.size() >= 2)
@@ -1698,7 +1763,11 @@ void SceneView::drawTails (juce::Graphics& g)
                           0.26f * (1.0f - u) * (1.0f - u) * juce::jmin (1.0f, u * 10.0f) * power);
             }
         }
-        softBlob (g, { pc.x, pc.y }, { 1.0f, 0.0f }, R * 2.6f, R * 2.6f, gas, 0.5f * power); // кома
+        {
+            const float ck = juce::jlimit (0.2f, 8.0f, celestial::Visuals::get().tweaks.coma);
+            softBlob (g, { pc.x, pc.y }, { 1.0f, 0.0f }, R * 2.6f * ck, R * 2.6f * ck, gas, 0.5f * power); // кома
+            if (ck > 1.01f) softBlob (g, { pc.x, pc.y }, { 1.0f, 0.0f }, R * 2.0f, R * 2.0f, gas.interpolatedWith (white, 0.5f), 0.45f * power); // яркая сердцевина
+        }
         g.restoreState();
 
         // ядро — не шар, а глыба: неровный камень с гранями, освещён со стороны звезды, медленно кувыркается
@@ -1800,20 +1869,18 @@ void SceneView::drawJets (juce::Graphics& out)
     juce::Graphics& g = out;
     const juce::Graphics::ScopedSaveState clipState (g);
     {
-        juce::Path keep;
-        keep.setUsingNonZeroWinding (false);
-        keep.addRectangle (frame.getBounds().toFloat().expanded (4.0f));
-        bool any = false;
         for (int i = 0; i < snap.count; ++i)
         {
             if (visRadius[i] <= 0.0f) continue;
             const auto q = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
             if (! q.visible || q.depth >= pc.depth) continue;
             const float rq = visRadius[i] * q.scale;
+            juce::Path keep; // по одному вырезу на контур: наложившиеся диски в общем контуре «чёт-нечет» отменяли друг друга
+            keep.setUsingNonZeroWinding (false);
+            keep.addRectangle (frame.getBounds().toFloat().expanded (4.0f));
             keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
-            any = true;
+            g.reduceClipRegion (keep);
         }
-        if (any) g.reduceClipRegion (keep);
     }
 
     // мягкое пятно, вытянутое вдоль оси: круг с радиальным градиентом под растяжением и поворотом

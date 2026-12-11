@@ -1,0 +1,94 @@
+// Celestial library (black_hole.mat): чёрная дыра на плоскости к камере.
+// Black hole on a camera-facing quad, fully procedural: event horizon, photon ring, tilted accretion disc with
+// Doppler brightening, and the lensed image of the far side of the disc arching over and under the horizon.
+// The bending of the BACKGROUND is done in sky_equirect.mat (bhCenter / bhRadius / bhStrength).
+// Quad half-size = 1.0 in these units; `horizon` is the shadow radius as a fraction of it.
+material {
+    name : BlackHole,
+    shadingModel : unlit,
+    blending : transparent,
+    culling : none,
+    depthWrite : false,
+    flipUV : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float, name : time },
+        { type : float, name : horizon },
+        { type : float, name : tilt },
+        { type : float, name : intensity },
+        { type : float3, name : hotColor },
+        { type : float3, name : coolColor }
+    ]
+}
+fragment {
+    float spiral(float ang, float rad, float t) {
+        float lr = log(max(rad, 1e-3));
+        float a1 = 0.5 + 0.5 * sin(ang * 3.0 + lr * 10.0 + t * 0.9);
+        float a2 = 0.5 + 0.5 * sin(ang * 7.0 + lr * 23.0 + t * 1.6 + 1.3);
+        float a3 = 0.5 + 0.5 * sin(ang * 2.0 + lr * 5.0 + t * 0.5 + 4.0);
+        float g1 = 0.5 + 0.5 * sin(ang * 2.0 + lr * 64.0 + t * 1.2);
+        float g2 = 0.5 + 0.5 * sin(ang * 5.0 + lr * 131.0 + t * 2.1 + 2.0);
+        float grooves = 0.62 + 0.26 * g1 + 0.12 * g2;
+        return (0.55 + 0.62 * pow(a1, 1.4) * (0.55 + 0.45 * a3) + 0.22 * a2 * a2) * grooves;
+    }
+    float streaks(float ang, float rad, float t) {
+        return 0.62 + 0.22 * sin(ang * 5.0 + rad * 34.0 - t * 1.7) + 0.16 * sin(ang * 11.0 - rad * 61.0 + t * 2.6);
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 q = getUV0() * 2.0 - 1.0;
+        q.y = -q.y;
+        float t = materialParams.time;
+        float rs = materialParams.horizon / 2.6;                    // Schwarzschild radius; the shadow is 2.6 rs wide
+        float rin = rs * 3.0;
+        float rout = 0.70;
+        float ct = cos(materialParams.tilt); float st = sin(materialParams.tilt);
+        vec3 n = vec3(0.0, ct, st);                                  // disc normal in camera space
+        vec3 du = vec3(1.0, 0.0, 0.0);
+        vec3 dw = vec3(0.0, st, -ct);
+        // Trace the light ray backwards through curved space: every pixel bends around the hole, so the far side of
+        // the disc shows up arched over the top and tucked under the bottom of the shadow.
+        vec3 pos = vec3(q, 1.7);
+        vec3 vel = vec3(0.0, 0.0, -1.0);
+        vec3 hv = cross(pos, vel);
+        float h2 = dot(hv, hv);
+        vec3 col = vec3(0.0);
+        float alpha = 0.0;
+        float minR = 10.0;
+        float captured = 0.0;
+        for (int i = 0; i < 90; i++) {
+            float r = length(pos);
+            minR = min(minR, r);
+            if (r < rs) { captured = 1.0; break; }
+            if (r > 2.0 && dot(pos, vel) > 0.0) break;
+            float ds = clamp(r * 0.11, 0.006, 0.14);
+            vec3 acc = -1.5 * rs * h2 * pos / (r * r * r * r * r);
+            vel += acc * ds;
+            vec3 np = pos + vel * ds;
+            float d0 = dot(pos, n); float d1 = dot(np, n);
+            if (d0 * d1 < 0.0) {
+                vec3 hit = mix(pos, np, d0 / (d0 - d1));
+                float rho = length(hit);
+                float band = smoothstep(rin, rin * 1.18, rho) * (1.0 - smoothstep(rout * 0.80, rout, rho));
+                if (band > 0.0) {
+                    float dang = atan(dot(hit, dw), dot(hit, du));
+                    float e = band * pow(rin / rho, 0.85) * spiral(dang, rho, t) * (1.0 + 0.6 * cos(dang));
+                    e *= 1.5 * materialParams.intensity;
+                    vec3 c = mix(materialParams.coolColor, materialParams.hotColor, clamp(e * 0.5, 0.0, 1.0)) * e;
+                    float a = clamp(e * 1.7, 0.0, 0.97);
+                    col += (1.0 - alpha) * c;
+                    alpha += (1.0 - alpha) * a;
+                }
+            }
+            pos = np;
+        }
+        float ring = (1.0 - captured) * exp(-pow((minR - rs * 1.5) / (rs * 0.22), 2.0));   // photon ring
+        float glow = 0.08 * exp(-length(q) * 3.2);
+        float extra = (ring * 1.3 + glow) * materialParams.intensity * (1.0 - alpha) * (1.0 - captured);
+        col += mix(materialParams.coolColor, materialParams.hotColor, clamp(extra, 0.0, 1.0)) * extra;
+        float fade = clamp((1.0 - length(q)) * 12.0, 0.0, 1.0);
+        col *= fade;
+        float outA = clamp(max(max(alpha, captured), min(extra, 1.0)) * fade, 0.0, 1.0);
+        material.baseColor = vec4(col, outA);
+    }
+}

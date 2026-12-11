@@ -279,6 +279,15 @@ void Library::load()
                 }
             if (a.glb.existsAsFile() && a.surface.existsAsFile()) assets.push_back (a);
         }
+    // чёрные дыры: целиком процедурные (материал blackhole) — файлов не нужно; светят как звезда (свет диска)
+    if (auto* holes = m["black_holes"].getArray())
+        for (const auto& c : *holes)
+        {
+            Asset a;
+            a.id = c["id"].toString(); a.name = c["display_name"].toString(); a.cat = Cat::Star; a.hole = true;
+            a.glowColour[0] = 1.0f; a.glowColour[1] = 0.55f; a.glowColour[2] = 0.22f;
+            assets.push_back (a);
+        }
     // астероиды: модель-камень с одной картой цвета; на сцене ведут себя как корабль без огней, сопел и следа
     if (auto* rocks = m["asteroids"].getArray())
         for (const auto& c : *rocks)
@@ -443,7 +452,7 @@ void Visuals::setList (int scene, SceneList to)
                      X (skyBrightness) X (starBrightness) X (starDensity) X (starSize) X (skyYaw) X (skyPitch) \
                      X (fov) X (panX) X (panY) X (camSpin) X (bodyScale) X (meteorEvery) X (meteorK) \
                      X (ringFade) X (ringNear) X (ringFar) X (ringSpin) X (ringDash) \
-                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (pathTurns) X (skySpin) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
+                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (pathTurns) X (skySpin) X (coma) X (bhLens) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
                      X (ringPulse) X (ringPulseRate) X (atmoRim) X (flare) X (vignette) X (mono) X (bodyDim) X (haze) X (ringTone) X (ringInner) X (shellLine) \
                      X (pathTone) X (pathChevron) X (pathHead) X (fog) X (fogStart) \
                      X (starContrast) X (starLift) X (pathDash) X (sunGlow) X (sunGlowSize) X (sunCore) \
@@ -456,6 +465,7 @@ void Visuals::fromJson (const juce::var& v)
     if (! v.isObject()) return;
     if (v.hasProperty ("assetRoot")) assetRoot = v["assetRoot"].toString();
     if (v.hasProperty ("snap")) snap = (int) v["snap"];
+    gotoScene = v.hasProperty ("goto") ? (int) v["goto"] : -1;
     const auto t = v["tweaks"];
 #define TB_READ(name) base.name = num (t, #name, base.name); // нет в JSON — остаётся как было
     TB_TWEAKS (TB_READ)
@@ -469,7 +479,7 @@ void Visuals::fromJson (const juce::var& v)
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
                                           num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
-                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "tail", 0.0f), num (b, "jet", 0.0f) });
+                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "tail", 0.0f), num (b, "tint", -1.0f), num (b, "jet", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
             s.scale = num (p.value, "scale", 1.0f);
             if (const auto c = p.value["cam"]; c.isObject())
@@ -532,6 +542,7 @@ juce::String Visuals::toJson() const
             if (b.jet != 0.0f) bo->setProperty ("jet", (double) b.jet);
             if (b.drift != 0.0f) bo->setProperty ("drift", (double) b.drift);
             if (b.tail != 0.0f) bo->setProperty ("tail", (double) b.tail);
+            if (b.tint >= 0.0f) bo->setProperty ("tint", (double) b.tint);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);

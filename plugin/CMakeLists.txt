@@ -280,7 +280,7 @@ if(THREEBODY_FILAMENT)
     set(S3D_MAT_API -a vulkan -a opengl) # OpenGL — только для отладки (THREEBODY_GL=1, Standalone)
   endif()
   set(S3D_MATS)
-  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow sunglow)
+  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow sunglow blackhole)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
         COMMAND ${FILAMENT_DIR}/bin/matc${CMAKE_EXECUTABLE_SUFFIX} -p desktop ${S3D_MAT_API}

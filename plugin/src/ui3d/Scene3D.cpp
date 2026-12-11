@@ -368,7 +368,7 @@ struct Scene3D::Impl
              *coronaMat = nullptr, *atmoMat = nullptr;
     // библиотека Celestial: звезда, корпус корабля, свечения, небо
     Material *libStarMat = nullptr, *libShipMat = nullptr, *glowMat = nullptr, *skyMat = nullptr;
-    Material *shellMat = nullptr, *noteRingMat = nullptr, *trailMat = nullptr, *flameMat = nullptr, *softGlowMat = nullptr;
+    Material *shellMat = nullptr, *noteRingMat = nullptr, *trailMat = nullptr, *flameMat = nullptr, *softGlowMat = nullptr, *blackHoleMat = nullptr;
     Material* sunGlowMat = nullptr;
     // вид друга: тональная кривая ACES_LEGACY, световое окружение lighting_space_studio_ibl.ktx, свет корабля (канал 1)
     ColorGrading* aces = nullptr;
@@ -405,6 +405,8 @@ struct Scene3D::Impl
     Mesh sphereMesh, saturnRingMesh, thinRingMesh, quadMesh;
     Texture* lookTex[kNumLooks] {};
     Texture* lookGlow[kNumLooks] {};   // что светится само (лава); у остальных — blackTex
+    float3 holePos { 0, 0, 0 }, holeEye { 0, 0, 0 }; // чёрная дыра в этом кадре (для изгиба неба); holeHalf = 0 — нет
+    float holeHalf = 0.0f;
     Texture* blackTex = nullptr;
     Texture* flatNormalTex = nullptr; // ровная нормаль и шероховатость камня — для моделей без своих карт (астероиды)
     Texture* roughTex = nullptr;
@@ -424,6 +426,9 @@ struct Scene3D::Impl
         MaterialInstance *libStar = nullptr, *glowMi = nullptr;
         MaterialInstance* sunGlowMi = nullptr; // широкий мягкий ореол звезды (softglow) — на плоскости короны
         bool ballIn = false, ringIn = false, thinIn = false, coronaIn = false, atmoIn = false, glowIn = false;
+        utils::Entity hole;                 // чёрная дыра: плоскость к камере
+        MaterialInstance* holeMi = nullptr;
+        bool holeIn = false;
         Kind kind = Kind::Planet;
         int look = -1;
         int asset = -2;                    // ассет библиотеки, с которым настроены материалы (−2 — ещё никак)
@@ -519,7 +524,8 @@ struct Scene3D::Impl
         flameMat = loadMat (S3DData::flame_filamat, S3DData::flame_filamatSize);
         softGlowMat = loadMat (S3DData::softglow_filamat, S3DData::softglow_filamatSize);
         sunGlowMat = loadMat (S3DData::sunglow_filamat, S3DData::sunglow_filamatSize);
-        if (! shellMat || ! noteRingMat || ! trailMat || ! flameMat || ! softGlowMat || ! sunGlowMat) return false;
+        blackHoleMat = loadMat (S3DData::blackhole_filamat, S3DData::blackhole_filamatSize);
+        if (! shellMat || ! noteRingMat || ! trailMat || ! flameMat || ! softGlowMat || ! sunGlowMat || ! blackHoleMat) return false;
         aces = ColorGrading::Builder().toneMapping (ColorGrading::ToneMapping::ACES_LEGACY).build (*engine);
 
         sphereMesh.build (*engine, sphere (64));
@@ -546,6 +552,15 @@ struct Scene3D::Impl
             s.coronaMi = coronaMat->createInstance();
             s.atmoMi = atmoMat->createInstance();
             s.sunGlowMi = sunGlowMat->createInstance();
+            s.hole = em.create();
+            s.holeMi = blackHoleMat->createInstance();
+            s.holeMi->setParameter ("horizon", 0.14f);
+            s.holeMi->setParameter ("intensity", 1.6f);
+            s.holeMi->setParameter ("hotColor", float3 { 1.0f, 0.86f, 0.6f });
+            s.holeMi->setParameter ("coolColor", float3 { 1.0f, 0.36f, 0.08f });
+            RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.holeMi).culling (false)
+                .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
+                .castShadows (false).receiveShadows (false).priority (6).build (*engine, s.hole);
             RenderableManager::Builder (1).boundingBox (quadMesh.box).material (0, s.coronaMi)
                 .geometry (0, RenderableManager::PrimitiveType::TRIANGLES, quadMesh.vb, quadMesh.ib, 0, quadMesh.count)
                 .castShadows (false).receiveShadows (false).priority (6).build (*engine, s.corona);
@@ -694,8 +709,8 @@ struct Scene3D::Impl
         delete names; names = nullptr;
         for (auto& s : slots)
         {
-            for (auto e : { s.ball, s.ring, s.thinRing, s.corona, s.atmo, s.glowQuad }) { engine->destroy (e); em.destroy (e); }
-            for (auto* mi : { s.planet, s.star, s.saturn, s.thin, s.coronaMi, s.atmoMi, s.libStar, s.glowMi, s.sunGlowMi }) if (mi) engine->destroy (mi);
+            for (auto e : { s.ball, s.ring, s.thinRing, s.corona, s.atmo, s.glowQuad, s.hole }) { engine->destroy (e); em.destroy (e); }
+            for (auto* mi : { s.planet, s.star, s.saturn, s.thin, s.coronaMi, s.atmoMi, s.libStar, s.glowMi, s.sunGlowMi, s.holeMi }) if (mi) engine->destroy (mi);
         }
         engine->destroy (rings); em.destroy (rings);
         if (ringMi) engine->destroy (ringMi);
@@ -730,7 +745,7 @@ struct Scene3D::Impl
         if (roughTex) engine->destroy (roughTex);
         for (auto* t : { sunTex, saturnRingTex, skyEquirect, skyCube, skyReflect }) if (t) engine->destroy (t);
         for (auto* m : { planetMat, starMat, ringMat, saturnRingMat, coronaMat, atmoMat, libStarMat, libShipMat, glowMat, skyMat,
-                         shellMat, noteRingMat, trailMat, flameMat, softGlowMat, sunGlowMat })
+                         shellMat, noteRingMat, trailMat, flameMat, softGlowMat, sunGlowMat, blackHoleMat })
             if (m) engine->destroy (m);
         if (swap) engine->destroy (swap);
         if (camera) engine->destroyCameraComponent (cameraEntity);
@@ -1114,6 +1129,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     p[3][3] = 0.0; // mat4 {} — единичная
     d.camera->setCustomProjection (p, nearP, farP);
     const float3 eye = mirror (c.eye);
+    d.holeHalf = 0.0f;
     // базис камеры в мире Filament: вправо, вверх, назад (от цели к камере)
     float3 camRight, camUp, camBack;
     {
@@ -1177,15 +1193,24 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
     bool shipLit = false; // свет корабля настроен (по первому кораблю)
 
     // атмосфера планеты внутри края диска: откуда свет (ближняя звезда или далёкое солнце) и цвет свечения
-    auto setPlanetAtmo = [&] (Impl::Slot& s, float3 pos, const celestial::Asset* A, float atmoK)
+    // Направление от тела к свету звёзд. Не «ближайшая звезда»: когда тело проходит между звёздами, ближайшая меняется
+    // скачком и блик/ореол атмосферы перещёлкивался. Смесь направлений с весом 1/d⁴ — почти та же ближайшая звезда,
+    // но переход плавный.
+    auto toStarLight = [&] (float3 pos, float3 fallback)
     {
-        float3 toL = -normalize (mirror (f.sunDir));
-        float bestL = 1e30f;
+        float3 sum { 0, 0, 0 };
         for (int k = 0; k < nStars; ++k)
         {
-            const float dd = length (starPos[k] - pos);
-            if (dd < bestL && dd > 1e-4f) { bestL = dd; toL = (starPos[k] - pos) / dd; }
+            const float3 v = starPos[k] - pos;
+            const float d2 = dot (v, v);
+            if (d2 < 1e-8f) continue;
+            sum += v * (1.0f / (d2 * d2 * std::sqrt (d2)));
         }
+        return length (sum) > 1e-12f ? normalize (sum) : fallback;
+    };
+    auto setPlanetAtmo = [&] (Impl::Slot& s, float3 pos, const celestial::Asset* A, float atmoK)
+    {
+        const float3 toL = toStarLight (pos, -normalize (mirror (f.sunDir)));
         s.planet->setParameter ("lightDir", toL);
         // контровой свет: камера смотрит на планету навстречу свету
         const float3 look = pos - eye;
@@ -1216,6 +1241,8 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
         const bool shipAsset = A != nullptr && A->cat == celestial::Cat::Ship && d.loadShip (s, b.asset, *A);
         if (A != nullptr && A->cat == celestial::Cat::Ship && ! shipAsset) A = nullptr; // не загрузился — прежний вид
         if (! shipAsset) d.showShip (s, false);
+        const bool holeAsset = A != nullptr && A->hole;
+        if (! holeAsset) d.show (s.hole, s.holeIn, false);
         const int asset = A != nullptr ? b.asset : -1;
         const bool reconfigure = s.asset != asset || ! s.ballIn;
         float3 lightCol = col * 0.4f + float3 { 0.6f, 0.56f, 0.5f };
@@ -1227,7 +1254,19 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             const float shipScale = b.radius;                   // модель: длина 2 → 2 радиуса тела
             const float k75 = shipScale / 0.75f;                // у друга корабль в масштабе 0.75 — его числа × k75
             const float3 want = mirror (b.dir);
-            if (length (want) > 1e-6f) sh.heading = normalize (sh.heading + (normalize (want) - sh.heading) * 0.25f);
+            if (length (want) > 1e-6f)
+            {
+                // разворот — плавной дугой: при резкой смене курса (остриё траектории) нос доворачивается за ~полсекунды,
+                // а при развороте «назад» идёт вбок по дуге, а не проскакивает через ноль
+                float3 w = normalize (want);
+                if (dot (w, sh.heading) < -0.6f)
+                {
+                    float3 side = cross (float3 { 0, 1, 0 }, sh.heading);
+                    if (length (side) < 1e-4f) side = float3 { 1, 0, 0 };
+                    w = normalize (w + normalize (side) * 1.2f);
+                }
+                sh.heading = normalize (sh.heading + (w - sh.heading) * 0.07f);
+            }
             const float3 F = A->hasForward ? normalize (float3 { A->forward[0], A->forward[1], A->forward[2] })
                          : A->hasBack ? -normalize (float3 { A->back[0], A->back[1], A->back[2] }) : float3 { 0, 0, 1 };
             float3 Um = std::abs (F.y) > 0.9f ? float3 { 0, 0, 1 } : float3 { 0, 1, 0 };
@@ -1407,6 +1446,25 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             d.show (s.ring, s.ringIn, false);
             d.show (s.thinRing, s.thinIn, false);
         }
+        else if (holeAsset)
+        {
+            // ── чёрная дыра: плоскость к камере; радиус тела — половина диска аккреции (тень — около трети радиуса) ──
+            const float half = b.radius * 3.0f;
+            const float3 hp = pos + camBack * (b.radius * 0.6f);
+            // по вертикали плоскость перевёрнута: UV нашей плоскости идут снизу вверх, а материал ждёт сверху вниз —
+            // иначе ближняя сторона диска ложилась поверх тени сверху, а не снизу
+            tm.setTransform (tm.getInstance (s.hole), mat4f::translation (hp) * faceCamera (hp) * mat4f::scaling (float3 { half, -half, 1 }));
+            if (half > d.holeHalf) { d.holeHalf = half; d.holePos = pos; d.holeEye = eye; }
+            s.holeMi->setParameter ("time", tAnim);
+            s.holeMi->setParameter ("tilt", std::max (0.10f, std::asin (juce::jlimit (0.0f, 1.0f, std::abs (camBack.y)))));
+            d.show (s.hole, s.holeIn, true);
+            d.show (s.ball, s.ballIn, false);
+            d.show (s.glowQuad, s.glowIn, false);
+            d.show (s.corona, s.coronaIn, false);
+            d.show (s.atmo, s.atmoIn, false);
+            d.show (s.ring, s.ringIn, false);
+            d.show (s.thinRing, s.thinIn, false);
+        }
         else if (A != nullptr)
         {
             // ── ассет библиотеки: звезда или планета + свечение на плоскости к камере ──
@@ -1496,13 +1554,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 float3 shade { 0.0f, 0.0f, 0.0f };
                 if (! isStar && tw.atmoShade > 0.0f)
                 {
-                    float3 toLight = -normalize (mirror (f.sunDir));
-                    float best = 1e30f;
-                    for (int k = 0; k < nStars; ++k)
-                    {
-                        const float dd = length (starPos[k] - pos);
-                        if (dd < best && dd > 1e-4f) { best = dd; toLight = (starPos[k] - pos) / dd; }
-                    }
+                    const float3 toLight = toStarLight (pos, -normalize (mirror (f.sunDir)));
                     const float2 inPlane { dot (toLight, face[0].xyz), dot (toLight, face[1].xyz) };
                     const float len = length (inPlane);
                     if (len > 1e-3f) shade = float3 { inPlane.x / len, inPlane.y / len, tw.atmoShade * std::min (1.0f, len * 6.0f) };
@@ -1511,13 +1563,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 float glowBack = 0.0f, glowFront = 0.0f;
                 if (! isStar)
                 {
-                    float3 toL = -normalize (mirror (f.sunDir));
-                    float bestL = 1e30f;
-                    for (int k = 0; k < nStars; ++k)
-                    {
-                        const float dd = length (starPos[k] - pos);
-                        if (dd < bestL && dd > 1e-4f) { bestL = dd; toL = (starPos[k] - pos) / dd; }
-                    }
+                    const float3 toL = toStarLight (pos, -normalize (mirror (f.sunDir)));
                     const float3 look = pos - eye;
                     const float cb = length (look) > 1e-4f ? dot (normalize (look), toL) : 0.0f;
                     const float bk = juce::jlimit (0.0f, 1.0f, (cb - 0.15f) / 0.75f);
@@ -1581,13 +1627,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
             const bool rim = ! isStar && tw.atmoRim * b.atmo > 0.001f;
             if (rim)
             {
-                float3 travel = normalize (mirror (f.sunDir)); // куда летит свет
-                float best = 1e30f;
-                for (int k = 0; k < nStars; ++k)
-                {
-                    const float dd = length (pos - starPos[k]);
-                    if (dd < best && dd > 1e-4f) { best = dd; travel = (pos - starPos[k]) / dd; }
-                }
+                const float3 travel = -toStarLight (pos, -normalize (mirror (f.sunDir))); // куда летит свет
                 tm.setTransform (tm.getInstance (s.atmo), mat4f::translation (pos) * mat4f::scaling (float3 { 1.04f * b.radius }));
                 const float mono = juce::jlimit (0.0f, 1.0f, tw.mono);
                 const float3 cold { 0.72f, 0.84f, 1.0f };
@@ -1721,7 +1761,7 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
         // звезда библиотеки — как у друга: медленно (0.02 рад/с), ось наклонена от камеры, чтобы не видеть полюс развёртки
         const double rate = libStarLook ? 0.02 : starLook ? (double) L.spin : 0.12;
         const float spin = (float) std::fmod (f.time * rate * (double) b.spin + i * 1.7, juce::MathConstants<double>::twoPi);
-        if (shipAsset) continue;
+        if (shipAsset || holeAsset) continue;
         const mat4f tilt = libStarLook ? mat4f::rotation (-0.6f, camRight) : mat4f();
         tm.setTransform (tm.getInstance (s.ball), mat4f::translation (pos) * tilt * mat4f::rotation (spin, float3 { 0, 1, 0 })
                                                   * mat4f::scaling (float3 { b.radius }));
@@ -1765,6 +1805,18 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                           1.0f - 2.0f * c.cx / (float) w, -1.0f + 2.0f * c.cy / (float) h };
         d.skyMi->setParameter ("rot", skyRot);
         d.skyMi->setParameter ("proj", pj);
+        {
+            // чёрная дыра на сцене: небо вокруг неё изгибается (центр и радиус тени — на плоскости взгляда)
+            float4 bh { 0, 0, 0, 0 };
+            if (d.holeHalf > 0.0f)
+            {
+                const float3 v = d.holePos - d.holeEye;
+                const float zc = -dot (v, camBack);
+                if (zc > 1e-3f) bh = { dot (v, camRight) / zc, dot (v, camUp) / zc, 0.14f * d.holeHalf / zc, tw.bhLens };
+            }
+            d.skyMi->setParameter ("bh", bh);
+            d.skyMi->setParameter ("bhTime", tAnim);
+        }
         d.skyMi->setParameter ("brightness", f.skyBrightness);
         // метеор: раз в несколько секунд — короткий штрих по небу. Путь — в направлениях неба: за камерой не едет.
         {

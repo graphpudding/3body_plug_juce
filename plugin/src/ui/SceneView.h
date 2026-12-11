@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "SceneSource.h"
 #include "Raster.h"
@@ -158,6 +159,9 @@ private:
     float visRockAngle[tb::kMaxBodies] {};      // фаза кружения пары камней (та же, что ушла в 3D-сцену)
     float visRockPair[tb::kMaxBodies] {};       // > 0 — пара камней, кружащих друг вокруг друга: радиус тела в мире
     std::array<double, tb::kMaxBodies> pathPeriod {}; // траектория: принятый период орбиты тела (см. pathTurns)
+    float visHue[tb::kMaxBodies] {};            // свой оттенок свечения тела, град (< 0 — цвет ассета)
+    std::array<float, tb::kMaxBodies> tailLen {};  // хвост кометы: текущая (сглаженная) длина по пути
+    bool visHole[tb::kMaxBodies] {};            // тело — чёрная дыра
     bool visRock[tb::kMaxBodies] {};            // телу назначена модель астероида
     float visTail[tb::kMaxBodies] {};           // хвост кометы: длина в радиусах тела (0 — нет)
     void drawTails (juce::Graphics&);
@@ -171,6 +175,10 @@ private:
     void writeLiveStatus();
     void saveLiveFrame();
     bool liveInit = false, liveStatusDue = false;
+public:
+    std::function<void (int)> onLiveGoto;       // живой режим просит открыть систему (поле "goto" файла)
+private:
+    int liveGoto = -1;                          // последнее отработанное поле "goto"
     int liveSnapIn = 0;                         // кадр — через столько перерисовок (ассеты успевают загрузиться)
     float camSway = 0.0f, camSwayPeriod = 20.0f, swayOffset = 0.0f; // покачивание камеры по азимуту
     int liveGen = 0, liveSnap = 0, liveScene = -2, liveCount = -1, liveTicks = 0;

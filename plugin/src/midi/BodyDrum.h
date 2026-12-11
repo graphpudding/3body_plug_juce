@@ -110,8 +110,9 @@ public:
             }
             g.setOpacity (alpha);
             if (centre) drawSpaceIcon (g, disc, col.withAlpha (alpha));
+            else if (isHole (k)) drawHoleIcon (g, disc, alpha);
             else if (isRock (k)) drawRockIcon (g, disc, alpha, rockVariant (k), k);
-            else if (isShip (k)) drawShipIcon (g, disc, col, alpha);
+            else if (isShip (k)) { if (! drawCraftIcon (g, disc, col, alpha, shipNumber (k))) drawShipIcon (g, disc, col, alpha); }
             else g.drawImage (iconFor (k), disc, juce::RectanglePlacement::stretchToFit);
             g.setOpacity (1.0f);
 
@@ -323,6 +324,37 @@ private:
         return false;
     }
 
+    // тело на сцене — чёрная дыра
+    bool isHole (int i) const
+    {
+#if THREEBODY_FILAMENT
+        if (const auto& lib = celestial::Library::get(); lib.ok())
+            if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
+                return lib.assets[(size_t) a].hole;
+#endif
+        juce::ignoreUnused (i);
+        return false;
+    }
+
+    // значок чёрной дыры: тёмный круг, яркое кольцо и наклонённый диск аккреции
+    static void drawHoleIcon (juce::Graphics& g, juce::Rectangle<float> r, float alpha)
+    {
+        const auto c = r.getCentre();
+        const float s = r.getWidth();
+        const auto hot = juce::Colour (0xffffdc9a), cool = juce::Colour (0xffff5c14);
+        juce::ColourGradient disc (hot.withAlpha (0.95f * alpha), c.x, c.y, cool.withAlpha (0.0f), c.x + s * 0.5f, c.y, true);
+        disc.addColour (0.45, cool.withAlpha (0.75f * alpha));
+        g.setGradientFill (disc);
+        g.fillEllipse (c.x - s * 0.5f, c.y - s * 0.17f, s, s * 0.34f);
+        g.setColour (hot.withAlpha (0.9f * alpha));
+        g.drawEllipse (c.x - s * 0.22f, c.y - s * 0.22f, s * 0.44f, s * 0.44f, s * 0.035f);
+        g.setColour (juce::Colours::black.withAlpha (alpha));
+        g.fillEllipse (c.x - s * 0.19f, c.y - s * 0.19f, s * 0.38f, s * 0.38f);
+        juce::ColourGradient front (hot.withAlpha (0.9f * alpha), c.x, c.y + s * 0.05f, cool.withAlpha (0.0f), c.x + s * 0.5f, c.y + s * 0.05f, true);
+        g.setGradientFill (front);
+        g.fillEllipse (c.x - s * 0.5f, c.y + s * 0.02f, s, s * 0.09f);
+    }
+
     // какой камень у тела: 0 — пара, 1 — большой, 2 — малый (по ассету библиотеки)
     int rockVariant (int i) const
     {
@@ -362,6 +394,115 @@ private:
         juce::ignoreUnused (variant, index);
         g.setColour (juce::Colour (0xff8a8f9c).withAlpha (alpha));
         g.fillEllipse (r.reduced (r.getWidth() * 0.2f));
+    }
+
+    // номер аппарата в библиотеке (spacecraft_NN) — у разных аппаратов разные значки
+    int shipNumber (int i) const
+    {
+#if THREEBODY_FILAMENT
+        if (const auto& lib = celestial::Library::get(); lib.ok())
+            if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
+                return lib.assets[(size_t) a].id.getTrailingIntValue();
+#endif
+        juce::ignoreUnused (i);
+        return 0;
+    }
+
+    // Значки аппаратов, отличных от «обычного спутника» (его рисует drawShipIcon): зонд с тарелкой, шар с усами,
+    // телескоп, станция, корабли. false — для этого номера своего значка нет.
+    static bool drawCraftIcon (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour tint, float alpha, int number)
+    {
+        if (number == 2 || number <= 0 || number > 11) return false;
+        const juce::Graphics::ScopedSaveState state (g);
+        const float s = r.getWidth();
+        const auto c = r.getCentre();
+        const auto metal = juce::Colour (0xffdfe6f6).withAlpha (alpha), dark = juce::Colour (0xff7d88a8).withAlpha (alpha);
+        const auto blue = tint.interpolatedWith (juce::Colour (0xff3a67d8), 0.6f).withAlpha (alpha);
+        const auto glow = juce::Colour (0xff4fe3a0).withAlpha (alpha), hot = juce::Colour (0xffffb45a).withAlpha (alpha);
+        auto panel = [&] (float x, float y, float w, float h)
+        {
+            juce::ColourGradient pg (blue, x, y, juce::Colour (0xff16264f).withAlpha (alpha), x + w, y + h, false);
+            g.setGradientFill (pg);
+            g.fillRoundedRectangle (x, y, w, h, s * 0.015f);
+        };
+        auto hull = [&] (juce::Rectangle<float> b, float round)
+        {
+            juce::ColourGradient bg (metal, b.getX(), b.getY(), dark, b.getRight(), b.getBottom(), false);
+            g.setGradientFill (bg);
+            g.fillRoundedRectangle (b, round);
+        };
+        const float lw = juce::jmax (1.0f, s * 0.025f);
+        switch (number)
+        {
+            case 3: // связной спутник: длинные панели крестом и маленький корпус
+                g.addTransform (juce::AffineTransform::rotation (0.45f, c.x, c.y));
+                panel (c.x - s * 0.44f, c.y - s * 0.07f, s * 0.30f, s * 0.14f);
+                panel (c.x + s * 0.14f, c.y - s * 0.07f, s * 0.30f, s * 0.14f);
+                hull ({ c.x - s * 0.13f, c.y - s * 0.13f, s * 0.26f, s * 0.26f }, s * 0.04f);
+                g.setColour (glow); g.fillEllipse (c.x - s * 0.04f, c.y - s * 0.04f, s * 0.08f, s * 0.08f);
+                break;
+            case 4: // зонд: большая тарелка и длинная штанга
+            {
+                g.addTransform (juce::AffineTransform::rotation (-0.6f, c.x, c.y));
+                g.setColour (dark); g.drawLine (c.x - s * 0.40f, c.y + s * 0.10f, c.x + s * 0.40f, c.y + s * 0.10f, lw);
+                g.drawLine (c.x, c.y + s * 0.10f, c.x, c.y + s * 0.36f, lw);
+                juce::Path dish;
+                dish.addPieSegment (c.x - s * 0.30f, c.y - s * 0.40f, s * 0.60f, s * 0.60f, juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi * 3.0f, 0.0f);
+                juce::ColourGradient dg (metal, c.x, c.y - s * 0.1f, dark, c.x, c.y + s * 0.2f, false);
+                g.setGradientFill (dg); g.fillPath (dish);
+                g.setColour (hot); g.fillEllipse (c.x + s * 0.34f, c.y + s * 0.06f, s * 0.08f, s * 0.08f);
+                break;
+            }
+            case 7: // шар с четырьмя усами
+            {
+                g.setColour (metal.withMultipliedAlpha (0.85f));
+                for (float a : { -0.55f, -0.2f, 0.2f, 0.55f })
+                    g.drawLine (c.x - s * 0.05f, c.y, c.x - s * 0.05f + std::cos (a + 2.6f) * -s * 0.46f, c.y + std::sin (a) * s * 0.50f, lw * 0.8f);
+                juce::ColourGradient bg (juce::Colours::white.withAlpha (alpha), c.x + s * 0.05f, c.y - s * 0.10f, dark, c.x + s * 0.30f, c.y + s * 0.22f, true);
+                g.setGradientFill (bg);
+                g.fillEllipse (c.x - s * 0.04f, c.y - s * 0.20f, s * 0.40f, s * 0.40f);
+                break;
+            }
+            case 8: // телескоп: труба и две панели по бокам
+                g.addTransform (juce::AffineTransform::rotation (-0.7f, c.x, c.y));
+                panel (c.x - s * 0.40f, c.y - s * 0.16f, s * 0.20f, s * 0.32f);
+                panel (c.x + s * 0.20f, c.y - s * 0.16f, s * 0.20f, s * 0.32f);
+                hull ({ c.x - s * 0.15f, c.y - s * 0.36f, s * 0.30f, s * 0.72f }, s * 0.06f);
+                g.setColour (juce::Colour (0xff10182c).withAlpha (alpha)); g.fillEllipse (c.x - s * 0.11f, c.y - s * 0.34f, s * 0.22f, s * 0.10f);
+                break;
+            case 9: // станция: длинная ферма, модули и четыре панели
+                g.addTransform (juce::AffineTransform::rotation (0.25f, c.x, c.y));
+                for (float sx : { -1.0f, 1.0f })
+                    for (float sy : { -1.0f, 1.0f })
+                        panel (c.x + sx * s * 0.30f - s * 0.07f, c.y + (sy < 0 ? -s * 0.34f : s * 0.08f), s * 0.14f, s * 0.26f);
+                hull ({ c.x - s * 0.44f, c.y - s * 0.04f, s * 0.88f, s * 0.08f }, s * 0.02f);
+                hull ({ c.x - s * 0.10f, c.y - s * 0.22f, s * 0.20f, s * 0.44f }, s * 0.05f);
+                break;
+            default: // корабли: корпус с носом, крылья или опоры, пламя сопла
+            {
+                g.addTransform (juce::AffineTransform::rotation (number == 10 ? 0.0f : 0.8f, c.x, c.y));
+                const bool wings = number == 1 || number == 6, lander = number == 10, panels = number == 11;
+                const float bw = (number == 1 ? 0.18f : 0.26f) * s, top = c.y - s * 0.40f, bot = c.y + s * 0.24f;
+                if (! lander) { juce::ColourGradient fg (hot, c.x, bot, hot.withAlpha (0.0f), c.x, bot + s * 0.22f, false); g.setGradientFill (fg);
+                                juce::Path fl; fl.addTriangle (c.x - bw * 0.35f, bot, c.x + bw * 0.35f, bot, c.x, bot + s * 0.22f); g.fillPath (fl); }
+                if (wings) { juce::Path w; const float span = (number == 6 ? 0.42f : 0.30f) * s;
+                             w.addTriangle (c.x, c.y - s * 0.08f, c.x - span, bot, c.x + span, bot); g.setColour (dark); g.fillPath (w); }
+                if (panels) { panel (c.x - s * 0.44f, c.y - s * 0.02f, s * 0.26f, s * 0.12f); panel (c.x + s * 0.18f, c.y - s * 0.02f, s * 0.26f, s * 0.12f); }
+                if (lander) { g.setColour (dark); for (float sx : { -1.0f, 1.0f }) g.drawLine (c.x + sx * bw * 0.4f, c.y + s * 0.10f, c.x + sx * s * 0.36f, c.y + s * 0.38f, lw * 1.2f); }
+                juce::Path body;
+                if (lander) body.addRoundedRectangle (c.x - s * 0.22f, c.y - s * 0.26f, s * 0.44f, s * 0.38f, s * 0.08f);
+                else { body.startNewSubPath (c.x, top); body.quadraticTo (c.x + bw * 0.5f, top + s * 0.14f, c.x + bw * 0.5f, c.y - s * 0.10f);
+                       body.lineTo (c.x + bw * 0.5f, bot); body.lineTo (c.x - bw * 0.5f, bot); body.lineTo (c.x - bw * 0.5f, c.y - s * 0.10f);
+                       body.quadraticTo (c.x - bw * 0.5f, top + s * 0.14f, c.x, top); body.closeSubPath(); }
+                juce::ColourGradient bg (metal, c.x - bw * 0.5f, top, dark, c.x + bw * 0.5f, bot, false);
+                g.setGradientFill (bg); g.fillPath (body);
+                g.setColour (number == 5 ? hot : tint.withAlpha (0.9f * alpha));
+                g.fillRoundedRectangle (c.x - bw * 0.36f, c.y - s * 0.06f, bw * 0.72f, s * 0.05f, s * 0.02f);
+                g.setColour (juce::Colour (0xff10182c).withAlpha (alpha)); g.fillEllipse (c.x - s * 0.045f, c.y - s * 0.22f, s * 0.09f, s * 0.09f);
+                break;
+            }
+        }
+        return true;
     }
 
     // значок спутника: корпус, две солнечные панели, тарелка антенны, огонёк

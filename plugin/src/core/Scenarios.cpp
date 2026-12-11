@@ -375,7 +375,7 @@ Body around (Body b, std::uint32_t centre, double periMin = 0, double apoMax = 0
 // Одна комета: гамма вверх-вниз за виток.
 void musComet (BodySystem& s)
 {
-    Body c = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    Body c = star ("Black hole", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
     const double a = 13, e = 0.85;
     c.octaveField = 1.04 * a * (1 + e);
     add (s, c);
@@ -1152,7 +1152,7 @@ static void markStars (BodySystem& s, Scenario sc)
         auto& b = s[i];
         if (b.role != Role::Carrier) continue;
         const std::string name (b.name);
-        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Star A" || name == "Core";
+        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Star A" || name == "Core" || name == "Black hole";
     }
 }
 

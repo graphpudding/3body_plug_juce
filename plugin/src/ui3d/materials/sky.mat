@@ -17,6 +17,8 @@ material {
         { type : float, name : starBrightness },
         { type : float, name : starDensity },
         { type : float, name : starSize },
+        { type : float4, name : bh },
+        { type : float, name : bhTime },
         { type : float4, name : meteorA },
         { type : float4, name : meteorB }
     ]
@@ -58,8 +60,25 @@ fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
         highp vec2 p = variable_ndc.xy;
-        highp vec3 ray = vec3((p.x + materialParams.proj.z) * materialParams.proj.x,
-                              (p.y + materialParams.proj.w) * materialParams.proj.y, -1.0);
+        highp vec2 pl = vec2((p.x + materialParams.proj.z) * materialParams.proj.x,
+                             (p.y + materialParams.proj.w) * materialParams.proj.y);
+        // Чёрная дыра гнёт небо вокруг себя (bh.w = 0 — выключено): bh.xy — центр дыры на плоскости взгляда, bh.z — радиус
+        // тени там же. Тонкая линза: луч, видимый на расстоянии d от дыры, пришёл с d − θE²/d; у кольца Эйнштейна небо
+        // размазывается в дуги, внутри — переворачивается. (Библиотека Celestial, sky_equirect.mat.)
+        if (materialParams.bh.w > 0.0) {
+            highp vec2 dv = pl - materialParams.bh.xy;
+            highp float d = max(length(dv), 1e-5);
+            highp float te = materialParams.bh.z * materialParams.bh.w;
+            highp float x = d / max(te, 1e-5);
+            highp float fall = exp(-x * 0.32);
+            highp float wave = sin(x * 5.5 - materialParams.bhTime * 1.1) * 0.06 * te * fall;
+            highp float tw = 1.3 * fall / (0.4 + x * x) + 0.05 * fall * sin(x * 3.0 - materialParams.bhTime * 0.7);
+            highp float cs = cos(tw); highp float sn = sin(tw);
+            highp vec2 nn = dv / d;
+            nn = vec2(nn.x * cs - nn.y * sn, nn.x * sn + nn.y * cs);
+            pl = materialParams.bh.xy + nn * (d - te * te / d + wave);
+        }
+        highp vec3 ray = vec3(pl, -1.0);
         highp vec3 dir = normalize(materialParams.rot * ray);
         float u = atan(dir.x, -dir.z) * 0.15915494 + 0.5;
         float v = acos(clamp(dir.y, -1.0, 1.0)) * 0.31830989;

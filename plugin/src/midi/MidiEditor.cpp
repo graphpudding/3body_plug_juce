@@ -51,6 +51,12 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     systemButton.onClick = [this] { systemPicker.open(); };
     systemPicker.onOpenChanged = [this] (bool open) { viewport.setVisible (! open); synthCorner.setSuppressed (open); }; // в меню систем нижняя панель не нужна
     systemButton.onSystemChanged = [this] { resized(); };
+    scene.onLiveGoto = [this] (int s)
+    {
+        s = juce::jlimit (0, tb::kNumScenarios - 1, s);
+        if (s != (int) processorRef.getConfig().scenario) processorRef.loadScenario ((tb::Scenario) s, false);
+        panel.selectionChanged();
+    };
     systemPicker.onChoose = [this] (int s)
     {
         if (s != (int) processorRef.getConfig().scenario) processorRef.loadScenario ((tb::Scenario) s, false);
