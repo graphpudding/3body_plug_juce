@@ -152,6 +152,9 @@ private:
     bool render3d();
     void drawSelection (juce::Graphics&);
     void drawPaths (juce::Graphics&);           // траектории тел: пройденный путь — тонкая линия с точками
+    float visJet[tb::kMaxBodies] {};            // джеты тела: длина в радиусах (0 — нет)
+    juce::Colour visTint[tb::kMaxBodies];        // цвет свечения тела (ассета) — для джетов
+    void drawJets (juce::Graphics&);
     bool visStar[tb::kMaxBodies] {};            // тело в последнем 3D-кадре — звезда (от неё блики объектива)
     void drawLensFlare (juce::Graphics&);
     float visRadius[tb::kMaxBodies] {};         // видимые радиусы тел в последнем 3D-кадре (траектория за телом не рисуется)

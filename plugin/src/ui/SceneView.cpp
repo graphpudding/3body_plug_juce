@@ -451,6 +451,7 @@ void SceneView::paint (juce::Graphics& g)
         else
         {
             if (showTrails) drawPaths (fg);
+            drawJets (fg);
             drawLensFlare (fg);
             drawSelection (fg);
         }
@@ -856,6 +857,7 @@ bool SceneView::render3d()
     Scene3D::Body bodies[tb::kMaxBodies];
     float minPx[tb::kMaxBodies] {}; // не меньше ~10 px в диаметре — после размера из dev-панели
     bool stars = false;
+    std::fill (std::begin (visJet), std::end (visJet), 0.0f);
     for (int i = 0; i < n; ++i)
     {
         auto& b = bodies[i];
@@ -929,6 +931,7 @@ bool SceneView::render3d()
             b.spin = bv.spin;
             b.selfIllum = juce::jmax (0.0f, bv.glow + vis.tweaks.planetGlow);
             b.atmo = juce::jlimit (0.0f, 3.0f, bv.atmo);
+            visJet[i] = bv.jet;
             const bool ship = a >= 0 && lib.assets[(size_t) a].cat == celestial::Cat::Ship;
             b.radius *= juce::jmax (0.05f, bv.size) * (ship ? vis.tweaks.shipSize : 1.0f)
                       * juce::jmax (0.05f, vis.tweaks.bodyScale) * juce::jmax (0.05f, sv != nullptr ? sv->scale : 1.0f);
@@ -940,6 +943,16 @@ bool SceneView::render3d()
         if (bodies[i].kind != Scene3D::Kind::Star) bodies[i].radius = juce::jmax (bodies[i].radius, minPx[i]);
     for (int i = 0; i < tb::kMaxBodies; ++i) visRadius[i] = i < n ? bodies[i].radius : 0.0f;
     for (int i = 0; i < tb::kMaxBodies; ++i) visAsset[i] = i < n ? bodies[i].asset : -1;
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        visTint[i] = juce::Colours::white;
+        if (i >= n) { visJet[i] = 0.0f; continue; }
+        if (const auto& lb = celestial::Library::get(); lb.ok() && bodies[i].asset >= 0 && bodies[i].asset < (int) lb.assets.size())
+        {
+            const auto& gc = lb.assets[(size_t) bodies[i].asset].glowColour;
+            visTint[i] = juce::Colour::fromFloatRGBA (gc[0], gc[1], gc[2], 1.0f);
+        }
+    }
     for (int i = 0; i < tb::kMaxBodies; ++i) visStar[i] = i < n && bodies[i].kind == Scene3D::Kind::Star;
     f.bodies = bodies;
     f.bodyCount = n;
@@ -1110,6 +1123,7 @@ bool SceneView::render3d()
 void SceneView::liveTick()
 {
     auto& vis = celestial::Visuals::get();
+    vis.setActiveScene (processor.sceneKey()); // ручки вида этой сцены — поверх общих
     const double nowMs = juce::Time::getMillisecondCounterHiRes();
     const float dt = liveLastMs > 0 ? (float) juce::jlimit (0.0, 0.1, (nowMs - liveLastMs) / 1000.0) : 0.0f;
     liveLastMs = nowMs;
@@ -1467,6 +1481,107 @@ void SceneView::drawPaths (juce::Graphics& g)
     }
 }
 
+// Джет системы (пульсары): один на всю систему — из точки между звёздами, у которых задан jet, вверх и вниз от
+// плоскости орбит. Рисуется в плоскости экрана только мягкими пятнами (без многоугольников — у них видны рёбра):
+// вытянутое свечение вдоль оси, быстрый поток сгустков от центра наружу, тонкая дрожащая нить; всё бьётся в ритме.
+void SceneView::drawJets (juce::Graphics& out)
+{
+    V3 c {};
+    float rad = 0.0f, lenK = 0.0f;
+    int count = 0;
+    juce::Colour col = juce::Colours::white;
+    for (int i = 0; i < snap.count; ++i)
+    {
+        if (visJet[i] <= 0.01f || visRadius[i] <= 0.0f) continue;
+        c.x += snap.bodies[i].x; c.y += snap.bodies[i].y; c.z += snap.bodies[i].z;
+        rad += visRadius[i]; lenK = juce::jmax (lenK, visJet[i]);
+        col = count == 0 ? visTint[i] : col.interpolatedWith (visTint[i], 0.5f);
+        ++count;
+    }
+    if (count == 0) return;
+    c.x /= (float) count; c.y /= (float) count; c.z /= (float) count;
+    rad /= (float) count;
+    const auto pc = project (c);
+    if (! pc.visible) return;
+    const float R = rad * pc.scale * juce::jlimit (0.2f, 4.0f, celestial::Visuals::get().tweaks.jetWidth), len = lenK * rad;
+    const double t = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    col = col.interpolatedWith (juce::Colours::white, 0.35f);
+    // удар пульсара: ~0.9 раза в секунду короткая вспышка, между ними джет не гаснет совсем
+    const float beat = (float) std::pow (0.5 + 0.5 * std::sin (t * juce::MathConstants<double>::twoPi * 0.9), 3.0);
+    const auto& jt = celestial::Visuals::get().tweaks;
+    const float power = (0.62f + 0.38f * beat) * juce::jlimit (0.0f, 4.0f, jt.jetK);
+
+    // Глубина: тела ближе к камере, чем ось джета, закрывают его. Их диски исключаются из области рисования
+    // (обрезка по контуру «всё, кроме дисков») — джет рисуется прямо в кадр, без отдельного слоя.
+    juce::Graphics& g = out;
+    const juce::Graphics::ScopedSaveState clipState (g);
+    {
+        juce::Path keep;
+        keep.setUsingNonZeroWinding (false);
+        keep.addRectangle (frame.getBounds().toFloat().expanded (4.0f));
+        bool any = false;
+        for (int i = 0; i < snap.count; ++i)
+        {
+            if (visRadius[i] <= 0.0f) continue;
+            const auto q = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
+            if (! q.visible || q.depth >= pc.depth) continue;
+            const float rq = visRadius[i] * q.scale;
+            keep.addEllipse (q.x - rq, q.y - rq, rq * 2.0f, rq * 2.0f);
+            any = true;
+        }
+        if (any) g.reduceClipRegion (keep);
+    }
+
+    // мягкое пятно, вытянутое вдоль оси: круг с радиальным градиентом под растяжением и поворотом
+    auto blob = [&g] (juce::Point<float> at, juce::Point<float> dir, float along, float across, juce::Colour inner, float alpha)
+    {
+        if (alpha <= 0.003f || along <= 0.5f || across <= 0.5f) return;
+        // круг радиуса along в экранных пикселях, сжатый поперёк оси и повёрнутый вдоль неё (градиент сжимается вместе с ним)
+        const juce::Graphics::ScopedSaveState state (g);
+        g.addTransform (juce::AffineTransform::scale (1.0f, across / along, at.x, at.y).rotated (std::atan2 (dir.y, dir.x), at.x, at.y));
+        juce::ColourGradient gr (inner.withAlpha (juce::jmin (1.0f, alpha)), at.x, at.y, inner.withAlpha (0.0f), at.x + along, at.y, true);
+        gr.addColour (0.35, inner.withAlpha (alpha * 0.45f));
+        gr.addColour (0.70, inner.withAlpha (alpha * 0.10f));
+        g.setGradientFill (gr);
+        g.fillEllipse (at.x - along, at.y - along, along * 2.0f, along * 2.0f);
+    };
+
+    for (int side = 0; side < 2; ++side)
+    {
+        const float sgn = side == 0 ? 1.0f : -1.0f;
+        const auto pe = project ({ c.x, c.y + sgn * len, c.z });
+        if (! pe.visible) continue;
+        const juce::Point<float> a (pc.x, pc.y), b (pe.x, pe.y);
+        const float L = a.getDistanceFrom (b);
+        if (L < R * 1.5f) continue; // смотрим почти вдоль оси
+        const juce::Point<float> d = (b - a) / L, nrm (-d.y, d.x);
+
+        // свечение вдоль оси: широкое и узкое, ярче у основания
+        blob (a + d * (L * 0.30f), d, L * 0.62f, R * 1.9f, col, 0.10f * power);
+        blob (a + d * (L * 0.22f), d, L * 0.42f, R * 0.75f, col, 0.22f * power);
+        blob (a + d * (L * 0.10f), d, L * 0.20f, R * 0.40f, juce::Colours::white, 0.30f * power);
+
+        // поток: сгустки быстро летят наружу, слегка гуляют поперёк, растягиваются и тают
+        for (int q = 0; q < 16; ++q)
+        {
+            const float ph = (float) q * 0.6180339f, sp = 0.55f + 0.5f * (float) std::fmod (ph * 7.31f, 1.0f);
+            const float u = (float) std::fmod (t * (double) sp + (double) ph + side * 0.37, 1.0);
+            const float wob = (float) std::sin (q * 1.7 + u * 5.0) * R * (0.04f + 0.75f * u); // расходятся конусом, не мечутся
+            const auto at = a + d * (L * 0.96f * std::pow (u, 0.85f)) + nrm * wob;
+            const float wave = 0.65f + 0.35f * (float) std::sin (u * 14.0 - t * 11.0); // бегущая рябь яркости
+            const float al = 0.40f * (1.0f - u) * (1.0f - u) * juce::jmin (1.0f, u * 12.0f) * wave * power;
+            blob (at, d, R * (0.55f + 1.7f * u), R * (0.10f + 0.85f * u), q % 3 == 0 ? juce::Colours::white : col, al);
+        }
+
+        // яркий узкий луч у основания — ровный, без дрожания; дальше джет расходится мягким конусом
+        blob (a + d * (L * 0.16f), d, L * 0.34f, R * 0.13f, juce::Colours::white, 0.85f * power);
+        blob (a + d * (L * 0.30f), d, L * 0.50f, R * 0.26f, col.interpolatedWith (juce::Colours::white, 0.5f), 0.40f * power);
+        blob (a + d * (L * 0.72f), d, L * 0.40f, R * 2.6f, col, 0.07f * power);
+    }
+    // вспышка в точке между звёздами — в такт удару
+    blob ({ pc.x, pc.y }, { 1.0f, 0.0f }, R * (1.3f + 0.9f * beat), R * (1.3f + 0.9f * beat), juce::Colours::white, 0.22f + 0.30f * beat);
+}
+
 // Блики объектива от звезды (фейк, в плоскости экрана): цепочка мягких пятен и колец по оси, проходящей через
 // звезду и «оптический центр» кадра, плюс тонкая горизонтальная полоска. Тело перед звездой гасит блики.
 void SceneView::drawLensFlare (juce::Graphics& g)
@@ -1474,9 +1589,17 @@ void SceneView::drawLensFlare (juce::Graphics& g)
     const float k = juce::jlimit (0.0f, 2.0f, celestial::Visuals::get().tweaks.lensFlare);
     if (k <= 0.001f) return;
     const float W = (float) frame.getWidth(), H = (float) frame.getHeight();
+    // блики — от одной звезды: самой крупной на экране (две цепочки бликов в кадре — уже шум)
+    int lead = -1; float leadR = 0.0f;
     for (int i = 0; i < snap.count; ++i)
     {
         if (! visStar[i]) continue;
+        const auto q = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
+        if (q.visible && visRadius[i] * q.scale > leadR) { leadR = visRadius[i] * q.scale; lead = i; }
+    }
+    for (int i = 0; i < snap.count; ++i)
+    {
+        if (i != lead) continue;
         const auto p = project ({ snap.bodies[i].x, snap.bodies[i].y, snap.bodies[i].z });
         if (! p.visible) continue;
         const float R = juce::jmax (4.0f, visRadius[i] * p.scale);

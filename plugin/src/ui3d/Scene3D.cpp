@@ -1786,12 +1786,22 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 farBody = std::max (farBody, length (mirror (f.bodies[i].pos) - eye) + 1.5f * f.bodies[i].radius);
             if (nearRing > 1e-3f && nearRing < 1e29f) shellPush = std::max (1.0f, farBody / nearRing);
         }
+        // центры всех наборов колец: для мягкого стыка колец разных носителей (ringBlend)
+        std::vector<float3> ringCentres;
+        if (tw.ringBlend > 0.001f)
+            for (int r = 0; r < nRings; ++r)
+            {
+                const float3 cc = mirror (f.rings[r].centre);
+                bool known = false;
+                for (const auto& o : ringCentres) known = known || length (o - cc) < 1e-3f;
+                if (! known) ringCentres.push_back (cc);
+            }
         for (int r = 0; r < nRings; ++r)
         {
             const auto& ring = f.rings[r];
             const float3 cc = mirror (ring.centre);
             const float3 tint { ring.tint[0], ring.tint[1], ring.tint[2] };
-            const float4 ringCol { tint, ring.ringK * tw.layers }, shellCol { tint, ring.shellK * tw.layers };
+            const float4 ringColBase { tint, ring.ringK * tw.layers }, shellCol { tint, ring.shellK * tw.layers };
             const float halfPx = 1.5f * f.pxScale * std::max (0.1f, ring.width) * ringSpread; // лента кольца — 3 px × толщина (линия — 60 % ширины)
             for (int k = 0; k <= kRingSegments; ++k)
             {
@@ -1800,6 +1810,21 @@ bool Scene3D::render (const Frame& f, juce::Image& frame)
                 const float3 dir { std::cos (a2), 0, std::sin (a2) };
                 const float3 at = cc + dir * ring.radius;
                 const float half = halfPx * length (at - eye) / std::max (1.0f, c.focal);
+                // стык с кольцами другого носителя: точка кольца, которая ближе к чужому центру, чем к своему, гаснет
+                // (плавно, по обе стороны от «границы» между носителями) — два набора колец сливаются, а не наслаиваются
+                float4 ringCol = ringColBase;
+                if (ringCentres.size() > 1)
+                {
+                    float w = 1.0f;
+                    for (const auto& o : ringCentres)
+                    {
+                        const float D = length (o - cc);
+                        if (D < 1e-3f) continue;
+                        const float x = juce::jlimit (0.0f, 1.0f, (length (at - o) - ring.radius) / (0.5f * D) * 0.5f + 0.5f);
+                        w = std::min (w, x * x * (3.0f - 2.0f * x));
+                    }
+                    ringCol.w *= 1.0f - juce::jlimit (0.0f, 1.0f, tw.ringBlend) * (1.0f - w);
+                }
                 if (ring.inner >= 0.0f) // полоса-заливка между кольцами (uv1.x > 150)
                 {
                     rp[v] = cc + dir * ring.inner;  ru[v] = { t, 0 }; ru1[v] = { ring.seed + 200.0f, ring.spin }; rc[v++] = ringCol;
