@@ -532,7 +532,7 @@ void ThreeBodyMidiProcessor::flush (juce::MidiBuffer& midi, int sampleOffset)
         if (! e.midi)
         {
 #if THREEBODY_SOUND
-            if (soundOn) sound->event (e, kBendRange); // встроенный звук: нота — в синт пары «тело + поле»
+            if (soundOn) { sound->event (e, kBendRange); if (e.type == tb::MidiEvent::NoteOn) soundNotes.fetch_add (1, std::memory_order_relaxed); } // встроенный звук: нота — в синт пары «тело + поле»
 #endif
             continue;
         }
@@ -705,6 +705,9 @@ void ThreeBodyMidiProcessor::soundRender (juce::AudioBuffer<float>& buffer, int 
     };
     limit (l, n);
     if (r != nullptr) limit (r, n);
+    float pk = soundPeakHold.load (std::memory_order_relaxed);
+    for (int k = 0; k < n; ++k) pk = std::max (pk, std::abs (l[k]));
+    soundPeakHold.store (pk, std::memory_order_relaxed);
 }
 #endif
 

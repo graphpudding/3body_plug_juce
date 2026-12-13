@@ -149,6 +149,9 @@ public:
 
     // Выделенное тело (вид "selected"; −1 — самое тяжёлое): им управляет блок слева.
     int selectedBody();
+    // проверка встроенного звука (живой режим и значок «звук выключен»)
+    float takeSoundPeak() noexcept { return soundPeakHold.exchange (0.0f); }
+    int soundNoteCount() const noexcept { return soundNotes.load(); }
     void selectBody (int i);
 
     // ── SceneSource ──
@@ -207,6 +210,8 @@ private:
     std::unique_ptr<SoundBank> sound;
     bool soundOn = false;        // аудиопоток: звук включён (в этом блоке)
     float soundGain = 0;         // аудиопоток: сглаженная громкость
+    std::atomic<float> soundPeakHold { 0.0f }; // проверка звука: наибольший уровень выхода с прошлого опроса
+    std::atomic<int> soundNotes { 0 };         // и сколько нот ушло во встроенные синты
     void soundRender (juce::AudioBuffer<float>& buffer, int start, int n);
 #endif
 

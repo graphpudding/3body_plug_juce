@@ -176,6 +176,7 @@ private:
     void saveLiveFrame();
     bool liveInit = false, liveStatusDue = false;
 public:
+    std::function<juce::var()> liveExtra;       // добавка в status.json (редактор кладёт сюда проверку звука)
     std::function<void (int)> onLiveGoto;       // живой режим просит открыть систему (поле "goto" файла)
 private:
     int liveGoto = -1;                          // последнее отработанное поле "goto"

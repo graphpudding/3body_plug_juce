@@ -37,24 +37,73 @@ struct SoundBank::Holder final : juce::AudioProcessor
     juce::AudioProcessorValueTreeState state;
 };
 
+// Параметры синта Orbit: десять ручек (0..1), выключатели шести эффектов, привязки каждой ручки к полёту (биты
+// источников), три тумблера и громкость.
+struct OrbitParams
+{
+    static void addParameters (juce::AudioProcessorValueTreeState::ParameterLayout& l, const juce::String& pre)
+    {
+        using F = juce::AudioParameterFloat; using B = juce::AudioParameterBool; using I = juce::AudioParameterInt;
+        for (int k = 0; k < orbit::kKnobs; ++k)
+        {
+            l.add (std::make_unique<F> (juce::ParameterID { pre + "k" + juce::String (k), 1 }, "Knob " + juce::String (k + 1), 0.0f, 1.0f, 0.5f));
+            l.add (std::make_unique<I> (juce::ParameterID { pre + "l" + juce::String (k), 1 }, "Link " + juce::String (k + 1), 0, 31, 0));
+            if (k < 6) l.add (std::make_unique<B> (juce::ParameterID { pre + "on" + juce::String (k), 1 }, "On " + juce::String (k + 1), true));
+        }
+        l.add (std::make_unique<B> (juce::ParameterID { pre + "mono", 1 }, "Mono", false));
+        l.add (std::make_unique<B> (juce::ParameterID { pre + "glide", 1 }, "Glide", false));
+        l.add (std::make_unique<B> (juce::ParameterID { pre + "sync", 1 }, "Sync", false));
+        l.add (std::make_unique<F> (juce::ParameterID { pre + "gain", 1 }, "Level", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));
+    }
+};
+
 // Синт одной пары: оба типа живут всегда (переключение без аллокаций в аудиопотоке), считается
 // выбранный и тот, у кого ещё звучит хвост.
 struct SoundBank::Slot
 {
     Holder<space::va_plugin::SpaceVAEmbedded> vaParams { "SpaceVA", kVAPrefix };
     Holder<space::noise_plugin::SpaceNoiseEmbedded> noiseParams { "SpaceNoise", kNoisePrefix };
+    Holder<OrbitParams> orbitParams { "Orbit", kOrbitPrefix };
     space::va_plugin::SpaceVAEmbedded va;
     space::noise_plugin::SpaceNoiseEmbedded noise;
+    orbit::Synth orbit;
+    // Orbit: сырые значения параметров — аудиопоток читает их без локов
+    std::atomic<float>* ok[orbit::kKnobs] {}; std::atomic<float>* ol[orbit::kKnobs] {}; std::atomic<float>* oon[6] {};
+    std::atomic<float>* omono = nullptr; std::atomic<float>* oglide = nullptr; std::atomic<float>* osync = nullptr; std::atomic<float>* ogain = nullptr;
+    void bindOrbit()
+    {
+        auto& st = orbitParams.state; const juce::String pre (kOrbitPrefix);
+        for (int k = 0; k < orbit::kKnobs; ++k)
+        {
+            ok[k] = st.getRawParameterValue (pre + "k" + juce::String (k)); ol[k] = st.getRawParameterValue (pre + "l" + juce::String (k));
+            if (k < 6) oon[k] = st.getRawParameterValue (pre + "on" + juce::String (k));
+        }
+        omono = st.getRawParameterValue (pre + "mono"); oglide = st.getRawParameterValue (pre + "glide");
+        osync = st.getRawParameterValue (pre + "sync"); ogain = st.getRawParameterValue (pre + "gain");
+    }
+    orbit::Controls orbitControls() const noexcept
+    {
+        orbit::Controls c;
+        for (int k = 0; k < orbit::kKnobs; ++k)
+        {
+            const bool on = k >= 6 || oon[k]->load (std::memory_order_relaxed) > 0.5f;
+            c.knob[(size_t) k] = on ? ok[k]->load (std::memory_order_relaxed) : 0.0f; // выключенный эффект — ручка в нуле
+            c.links[(size_t) k] = on ? (std::uint8_t) juce::roundToInt (ol[k]->load (std::memory_order_relaxed)) : (std::uint8_t) 0;
+        }
+        c.mono = omono->load (std::memory_order_relaxed) > 0.5f; c.glide = oglide->load (std::memory_order_relaxed) > 0.5f;
+        c.sync = osync->load (std::memory_order_relaxed) > 0.5f; c.gainDb = ogain->load (std::memory_order_relaxed);
+        return c;
+    }
     int body = 0, field = 0;
     std::atomic<int> type { VA };
     std::atomic<int> preset[kNumTypes] {};
-    int quiet[kNumTypes] { 1 << 30, 1 << 30 }; // сэмплов без голосов — после хвоста синт не считается
+    int quiet[kNumTypes] { 1 << 30, 1 << 30, 1 << 30 }; // сэмплов без голосов — после хвоста синт не считается
     int tailSamples[kNumTypes] {};
     int playing = VA;                           // аудиопоток: куда сейчас идут ноты
     double pending = 0;                         // аудиопоток: время без кадра (молчащий синт считается реже)
     bool configured[kNumTypes] {};              // аудиопоток: синт хоть раз получил настройки (до первой ноты)
 
-    int voices (int t) noexcept { return t == VA ? va.engine().getNumActiveVoices() : noise.engine().getNumActiveVoices(); }
+    int voices (int t) noexcept { return t == VA ? va.engine().getNumActiveVoices() : t == Noise ? noise.engine().getNumActiveVoices() : orbit.activeVoices(); }
     bool silent (int t) noexcept { return voices (t) == 0 && quiet[t] > tailSamples[t]; }
 };
 
@@ -67,6 +116,12 @@ constexpr int kMaxChunk = 64;
 
 int defaultVA (int body, int field) { return field == SoundBank::kSpaceField ? 1 : kClearVA[(body + field) % 6]; }
 int defaultNoise (int body, int field) { return kNoiseSet[(body * 3 + field) % 16]; }
+int defaultOrbit (int body, int field) { return (body * 7 + field * 3) % (int) orbit::presets().size(); }
+
+void setParam (juce::AudioProcessorValueTreeState& st, const juce::String& id, float value)
+{
+    if (auto* p = st.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
+}
 } // namespace
 
 SoundBank::SoundBank() = default;
@@ -94,12 +149,15 @@ SoundBank::Slot& SoundBank::pair (int body, int field)
     s->noise.applyPreset (defaultNoise (body, field));
     s->preset[VA].store (defaultVA (body, field));
     s->preset[Noise].store (defaultNoise (body, field));
+    s->bindOrbit();
+    applyOrbit (*s, defaultOrbit (body, field));
     // яркость / Intensity — от скорости и ускорения; сближения в звук не идут (у VA их нет вовсе)
     if (auto* close = s->noiseParams.state.getParameter ("sn_phys_close")) close->setValueNotifyingHost (0.0f);
     if (sampleRate > 0)
     {
         s->va.prepare (sampleRate, maxBlock);
         s->noise.prepare (sampleRate, maxBlock);
+        s->orbit.prepare (sampleRate);
     }
     auto* raw = s.get();
     owned.push_back (std::move (s));
@@ -127,8 +185,8 @@ void SoundBank::prepare (double sr, int block)
     {
         s->va.prepare (sr, block);
         s->noise.prepare (sr, block);
-        s->quiet[VA] = s->quiet[Noise] = 1 << 30;
-        s->configured[VA] = s->configured[Noise] = false;
+        s->orbit.prepare (sr);
+        for (int t = 0; t < kNumTypes; ++t) { s->quiet[t] = 1 << 30; s->configured[t] = false; }
     }
 }
 
@@ -158,7 +216,7 @@ bool SoundBank::beginBlock (const tb::BodySystem& sys, bool paused, double block
         if (want != s.playing)
         {
             // сменили синт: старый отпускает ноты (хвост доигрывает), новый получит их заново
-            if (s.playing == VA) s.va.engine().allNotesOff(); else s.noise.engine().allNotesOff();
+            if (s.playing == VA) s.va.engine().allNotesOff(); else if (s.playing == Noise) s.noise.engine().allNotesOff(); else s.orbit.allNotesOff();
             s.playing = want;
             switched = true;
         }
@@ -182,10 +240,30 @@ bool SoundBank::beginBlock (const tb::BodySystem& sys, bool paused, double block
                 s.va.beginBlock (&frame);
                 s.tailSamples[t] = (int) (s.va.getTailSeconds() * sampleRate) + 1024;
             }
-            else
+            else if (t == Noise)
             {
                 s.noise.beginBlock (&frame);
                 s.tailSamples[t] = (int) (s.noise.getTailSeconds() * sampleRate) + 1024;
+            }
+            else
+            {
+                // Orbit: движение тела относительно своего поля (носитель или центр сцены у Space)
+                orbit::Motion m;
+                if (s.body < frame.count)
+                {
+                    const auto& b = frame.bodies[(size_t) s.body];
+                    for (int a = 0; a < 3; ++a) { m.pos[a] = b.position[a]; m.vel[a] = b.velocity[a]; m.acc[a] = b.acceleration[a]; }
+                    m.sceneX = b.position[0];
+                    if (s.field < frame.count)
+                    {
+                        const auto& c = frame.bodies[(size_t) s.field];
+                        for (int a = 0; a < 3; ++a) { m.centre[a] = c.position[a]; m.vel[a] -= c.velocity[a]; m.acc[a] -= c.acceleration[a]; }
+                    }
+                }
+                m.paused = frame.paused;
+                m.blockSeconds = frame.blockSeconds;
+                s.orbit.beginBlock (s.orbitControls(), m);
+                s.tailSamples[t] = (int) (s.orbit.tailSeconds() * sampleRate) + 1024;
             }
         }
     }
@@ -209,7 +287,15 @@ void SoundBank::event (const tb::MidiEvent& e, int bendRange) noexcept
             case tb::MidiEvent::Controller: break;
         }
     };
-    if (s.playing == VA) send (s.va.engine()); else send (s.noise.engine());
+    if (s.playing == VA) send (s.va.engine());
+    else if (s.playing == Noise) send (s.noise.engine());
+    else switch (e.type)
+    {
+        case tb::MidiEvent::NoteOn:     s.orbit.noteOn (e.data1, (float) e.data2 / 127.0f); break;
+        case tb::MidiEvent::NoteOff:    s.orbit.noteOff (e.data1); break;
+        case tb::MidiEvent::PitchBend:  s.orbit.setPitchBend (semis); break;
+        case tb::MidiEvent::Controller: break;
+    }
     if (e.type == tb::MidiEvent::NoteOn) s.quiet[s.playing] = 0;
 }
 
@@ -228,7 +314,7 @@ void SoundBank::renderAdd (float* l, float* r, int n, float gain) noexcept
             for (int pos = 0; pos < n; pos += kMaxChunk)
             {
                 const int m = std::min (kMaxChunk, n - pos);
-                if (t == VA) s.va.render (bl, br, m); else s.noise.render (bl, br, m);
+                if (t == VA) s.va.render (bl, br, m); else if (t == Noise) s.noise.render (bl, br, m); else s.orbit.render (bl, br, m);
                 if (r != nullptr)
                     for (int k = 0; k < m; ++k) { l[pos + k] += gain * bl[k]; r[pos + k] += gain * br[k]; }
                 else
@@ -242,33 +328,33 @@ void SoundBank::renderAdd (float* l, float* r, int n, float gain) noexcept
 void SoundBank::allNotesOff() noexcept
 {
     for (auto& cell : table)
-        if (auto* s = cell.load (std::memory_order_acquire)) { s->va.engine().allNotesOff(); s->noise.engine().allNotesOff(); }
+        if (auto* s = cell.load (std::memory_order_acquire)) { s->va.engine().allNotesOff(); s->noise.engine().allNotesOff(); s->orbit.allNotesOff(); }
 }
 
 void SoundBank::resetAll() noexcept
 {
     for (auto& cell : table)
-        if (auto* s = cell.load (std::memory_order_acquire)) { s->va.resetAll(); s->noise.resetAll(); }
+        if (auto* s = cell.load (std::memory_order_acquire)) { s->va.resetAll(); s->noise.resetAll(); s->orbit.resetAll(); }
 }
 
 double SoundBank::tailSeconds() const noexcept
 {
     double t = 0;
     for (const auto& cell : table)
-        if (auto* s = cell.load (std::memory_order_acquire)) t = std::max ({ t, s->va.getTailSeconds(), s->noise.getTailSeconds() });
+        if (auto* s = cell.load (std::memory_order_acquire)) t = std::max ({ t, s->va.getTailSeconds(), s->noise.getTailSeconds(), s->orbit.tailSeconds() });
     return t;
 }
 
 int SoundBank::activeVoices (int body, int field) const noexcept
 {
     auto* s = pairAt (body, field);
-    return s == nullptr ? 0 : s->voices (VA) + s->voices (Noise);
+    return s == nullptr ? 0 : s->voices (VA) + s->voices (Noise) + s->voices (Orbit);
 }
 
 juce::AudioProcessorValueTreeState& SoundBank::params (int body, int field, int t)
 {
     auto& s = pair (body, field);
-    return t == VA ? s.vaParams.state : s.noiseParams.state;
+    return t == VA ? s.vaParams.state : t == Noise ? s.noiseParams.state : s.orbitParams.state;
 }
 
 int SoundBank::typeOf (int body, int field) { return pair (body, field).type.load(); }
@@ -282,22 +368,56 @@ int SoundBank::numPresets (int t) const
 {
     static const space::va_plugin::SpaceVAEmbedded va;
     static const space::noise_plugin::SpaceNoiseEmbedded noise;
-    return t == VA ? va.getNumPresets() : noise.getNumPresets();
+    return t == VA ? va.getNumPresets() : t == Noise ? noise.getNumPresets() : (int) orbit::presets().size();
 }
 
 juce::String SoundBank::presetName (int t, int i) const
 {
     static const space::va_plugin::SpaceVAEmbedded va;
     static const space::noise_plugin::SpaceNoiseEmbedded noise;
+    if (t == Orbit) return i >= 0 && i < (int) orbit::presets().size() ? juce::String (orbit::presets()[(size_t) i].name) : juce::String();
     return t == VA ? va.getPresetName (i) : noise.getPresetName (i);
 }
 
-int SoundBank::presetOf (int body, int field, int t) { return pair (body, field).preset[juce::jlimit (0, 1, t)].load(); }
+int SoundBank::presetOf (int body, int field, int t) { return pair (body, field).preset[juce::jlimit (0, kNumTypes - 1, t)].load(); }
+
+int SoundBank::presetFamily (int t, int i) const
+{
+    return t == Orbit && i >= 0 && i < (int) orbit::presets().size() ? orbit::presets()[(size_t) i].family : 0;
+}
+
+float SoundBank::orbitShown (int body, int field, int knob) const noexcept
+{
+    auto* s = pairAt (body, field);
+    return s == nullptr || knob < 0 || knob >= orbit::kKnobs ? 0.0f : s->orbit.shownKnob (knob);
+}
+
+// Orbit: инструмент — указатель на его описание синту и стартовые ручки, привязки, тумблеры в параметры
+void SoundBank::applyOrbit (Slot& s, int index)
+{
+    const auto& all = orbit::presets();
+    index = juce::jlimit (0, (int) all.size() - 1, index);
+    const auto& p = all[(size_t) index];
+    const auto c = orbit::defaultControls (p);
+    auto& st = s.orbitParams.state; const juce::String pre (kOrbitPrefix);
+    for (int k = 0; k < orbit::kKnobs; ++k)
+    {
+        setParam (st, pre + "k" + juce::String (k), c.knob[(size_t) k]);
+        setParam (st, pre + "l" + juce::String (k), (float) c.links[(size_t) k]);
+        if (k < 6) setParam (st, pre + "on" + juce::String (k), 1.0f);
+    }
+    setParam (st, pre + "mono", c.mono ? 1.0f : 0.0f);
+    setParam (st, pre + "glide", c.glide ? 1.0f : 0.0f);
+    setParam (st, pre + "sync", c.sync ? 1.0f : 0.0f);
+    s.orbit.setPreset (&p);
+    s.preset[Orbit].store (index);
+}
 
 void SoundBank::applyPreset (int body, int field, int t, int index)
 {
     if (t < 0 || t >= kNumTypes) return;
     auto& s = pair (body, field);
+    if (t == Orbit) { applyOrbit (s, index); return; }
     if (t == VA) s.va.applyPreset (index); else s.noise.applyPreset (index);
     s.preset[t].store (index);
 }
@@ -313,8 +433,10 @@ juce::ValueTree SoundBank::saveState() const
         b.setProperty ("type", s->type.load(), nullptr);
         b.setProperty ("presetVA", s->preset[VA].load(), nullptr);
         b.setProperty ("presetNoise", s->preset[Noise].load(), nullptr);
+        b.setProperty ("presetOrbit", s->preset[Orbit].load(), nullptr);
         b.addChild (s->vaParams.state.copyState(), -1, nullptr);
         b.addChild (s->noiseParams.state.copyState(), -1, nullptr);
+        b.addChild (s->orbitParams.state.copyState(), -1, nullptr);
         t.addChild (b, -1, nullptr);
     }
     return t;
@@ -329,7 +451,7 @@ void SoundBank::loadState (const juce::ValueTree& t)
         const int body = b.getProperty ("body", -1), field = b.getProperty ("field", -1);
         if (body < 0 || body >= tb::kMaxBodies || field < 0 || field >= kFields) continue;
         auto& s = pair (body, field);
-        for (auto* st : { &s.vaParams.state, &s.noiseParams.state })
+        for (auto* st : { &s.vaParams.state, &s.noiseParams.state, &s.orbitParams.state })
         {
             const auto p = b.getChildWithName (st->state.getType());
             if (p.isValid()) st->replaceState (p.createCopy());
@@ -337,5 +459,12 @@ void SoundBank::loadState (const juce::ValueTree& t)
         s.type.store (juce::jlimit (0, kNumTypes - 1, (int) b.getProperty ("type", VA)));
         s.preset[VA].store ((int) b.getProperty ("presetVA", defaultVA (body, field)));
         s.preset[Noise].store ((int) b.getProperty ("presetNoise", defaultNoise (body, field)));
+        {
+            // Orbit: ручки уже восстановлены из состояния — синту нужен только сам инструмент
+            const auto& all = orbit::presets();
+            const int oi = juce::jlimit (0, (int) all.size() - 1, (int) b.getProperty ("presetOrbit", defaultOrbit (body, field)));
+            s.orbit.setPreset (&all[(size_t) oi]);
+            s.preset[Orbit].store (oi);
+        }
     }
 }

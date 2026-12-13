@@ -240,11 +240,54 @@ public:
     void setSynth (int type) { synth = type; repaint(); }
     std::function<void (int)> onPickSynth;
 
-    static const char* synthName (int type) { return type == 1 ? "Space Noise" : "Space VA"; }
+    static const char* synthName (int type) { return type == 2 ? "Orbit" : type == 1 ? "Space Noise" : "Space VA"; }
 
     // иконка синта: цветной квадрат со знаком — волна (VA) или зерно шума (Noise)
-    static void drawSynthIcon (juce::Graphics& g, juce::Rectangle<float> r, int type)
+    // у инструментов Orbit (type 2) цвет и знак — по семейству: пэд, бас, ритм, клавишные
+    static void drawSynthIcon (juce::Graphics& g, juce::Rectangle<float> r, int type, int family = 0)
     {
+        if (type == 2)
+        {
+            static const juce::uint32 cols[4][2] { { 0xffd16cff, 0xff5a2a9a }, { 0xffff9a4a, 0xff9a2a3a }, { 0xffd8e04a, 0xff2a8a5a }, { 0xff4ad0ff, 0xff2a4aa8 } };
+            const int f = juce::jlimit (0, 3, family);
+            juce::ColourGradient fill (juce::Colour (cols[f][0]), r.getX(), r.getY(), juce::Colour (cols[f][1]), r.getRight(), r.getBottom(), false);
+            g.setGradientFill (fill);
+            g.fillRoundedRectangle (r, r.getWidth() * 0.22f);
+            g.setColour (juce::Colours::white.withAlpha (0.92f));
+            const float w = r.getWidth(), cx = r.getCentreX(), cy = r.getCentreY(), pen = juce::jmax (1.4f, w * 0.055f);
+            const juce::PathStrokeType st (pen, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+            juce::Path p;
+            if (f == 0) // пэд: три мягкие волны одна над другой
+                for (int row = -1; row <= 1; ++row)
+                    for (int k = 0; k <= 24; ++k)
+                    {
+                        const float t = (float) k / 24.0f, x = cx + (t - 0.5f) * w * 0.62f;
+                        const float y = cy + (float) row * w * 0.17f - std::sin (t * 6.2832f + (float) row) * w * 0.05f;
+                        if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+                    }
+            else if (f == 1) // бас: одна крупная волна
+                for (int k = 0; k <= 24; ++k)
+                {
+                    const float t = (float) k / 24.0f, x = cx + (t - 0.5f) * w * 0.64f, y = cy - std::sin (t * 6.2832f) * w * 0.24f;
+                    if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+                }
+            else if (f == 2) // ритм: столбики разной высоты
+            {
+                static const float hs[5] { 0.50f, 0.22f, 0.38f, 0.16f, 0.44f };
+                for (int k = 0; k < 5; ++k)
+                    g.fillRoundedRectangle (cx + ((float) k - 2.0f) * w * 0.14f - w * 0.04f, cy + w * 0.26f - w * hs[k], w * 0.08f, w * hs[k], w * 0.03f);
+            }
+            else // клавишные: звезда-искра
+            {
+                for (int k = 0; k < 4; ++k)
+                {
+                    const float a = (float) k * 0.7854f, len = (k % 2 == 0 ? 0.30f : 0.17f) * w;
+                    p.startNewSubPath (cx - std::cos (a) * len, cy - std::sin (a) * len); p.lineTo (cx + std::cos (a) * len, cy + std::sin (a) * len);
+                }
+            }
+            if (! p.isEmpty()) g.strokePath (p, st);
+            return;
+        }
         const auto c1 = type == 1 ? juce::Colour (0xff22c7b8) : juce::Colour (0xff8a6cff);
         const auto c2 = type == 1 ? juce::Colour (0xff0e5a8a) : juce::Colour (0xff3a2a9a);
         juce::ColourGradient fill (c1, r.getX(), r.getY(), c2, r.getRight(), r.getBottom(), false);

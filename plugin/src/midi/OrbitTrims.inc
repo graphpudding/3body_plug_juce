@@ -1,0 +1,35 @@
+        { 0.815f, 0.771f }, // 1 Aurora Pad
+        { 0.708f, 1.007f }, // 2 Glass Choir
+        { 0.541f, 3.968f }, // 3 Slow Tide
+        { 1.093f, 1.661f }, // 4 Nebula Strings
+        { 0.728f, 0.960f }, // 5 Halo
+        { 6.992f, 3.573f }, // 6 Dust Cloud
+        { 0.560f, 0.738f }, // 7 Warm Drift
+        { 0.309f, 0.190f }, // 8 Deep Field
+        { 2.255f, 0.915f }, // 9 Solar Wind
+        { 1.872f, 1.042f }, // 10 Crystal Bloom
+        { 0.475f, 0.264f }, // 11 Sub Orbit
+        { 0.686f, 1.195f }, // 12 Pulse Core
+        { 1.050f, 0.380f }, // 13 Grain Bass
+        { 1.799f, 0.966f }, // 14 Acid Line
+        { 0.877f, 0.507f }, // 15 Tidal Wobble
+        { 1.826f, 1.149f }, // 16 Iron String
+        { 0.616f, 1.226f }, // 17 Dark Matter
+        { 1.234f, 1.259f }, // 18 Reese Drift
+        { 0.949f, 1.025f }, // 19 Granular Growl
+        { 1.390f, 1.298f }, // 20 Step Bass
+        { 0.408f, 0.332f }, // 21 Orbit Kick
+        { 3.373f, 2.659f }, // 22 Dust Hats
+        { 0.485f, 0.473f }, // 23 Meteor Toms
+        { 1.977f, 1.416f }, // 24 Pulse Gate
+        { 1.024f, 0.934f }, // 25 Click Swarm
+        { 0.485f, 0.448f }, // 26 Metal Rain
+        { 0.715f, 0.723f }, // 27 Snare Field
+        { 1.491f, 1.703f }, // 28 Morse
+        { 0.841f, 0.682f }, // 29 Pluck Engine
+        { 1.111f, 1.371f }, // 30 Shaker Drift
+        { 1.127f, 0.775f }, // 31 Star Pluck
+        { 0.417f, 0.384f }, // 32 Comet Bells
+        { 0.349f, 0.301f }, // 33 Glass Keys
+        { 3.897f, 2.736f }, // 34 Arp Constellation
+        { 0.404f, 0.219f }, // 35 Lunar Organ

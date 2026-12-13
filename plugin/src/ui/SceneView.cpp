@@ -1276,6 +1276,7 @@ void SceneView::writeLiveStatus()
     o->setProperty ("panelRight", leftInset);
     o->setProperty ("panelBottom", bottomInset);
     o->setProperty ("fps", paintsPerSec);
+    if (liveExtra) o->setProperty ("sound", liveExtra());
     o->setProperty ("assets", lib.root().getFullPathName());
     dir.getChildFile ("status.json").replaceWithText (juce::JSON::toString (root, false), false, false, "\n");
 }

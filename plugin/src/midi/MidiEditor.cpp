@@ -51,6 +51,37 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     systemButton.onClick = [this] { systemPicker.open(); };
     systemPicker.onOpenChanged = [this] (bool open) { viewport.setVisible (! open); synthCorner.setSuppressed (open); }; // в меню систем нижняя панель не нужна
     systemButton.onSystemChanged = [this] { resized(); };
+    scene.liveExtra = [this]
+    {
+        auto* o = new juce::DynamicObject();
+        auto& ap = processorRef.getAPVTS();
+        if (auto* v = ap.getRawParameterValue (mid::sound)) o->setProperty ("on", v->load() > 0.5f);
+        if (auto* v = ap.getRawParameterValue (mid::soundVolume)) o->setProperty ("volumeDb", v->load());
+        o->setProperty ("peakSinceLastSnap", processorRef.takeSoundPeak());
+        o->setProperty ("notes", processorRef.soundNoteCount());
+#if THREEBODY_SOUND
+        const auto& sys = processorRef.getBaseSystem();
+        juce::Array<juce::var> pairs;
+        for (int b = 0; b < sys.count; ++b)
+        {
+            if (sys[b].role != tb::Role::Extractor) continue;
+            for (int f = 0; f <= SoundBank::kSpaceField; ++f)
+            {
+                if (f != SoundBank::kSpaceField && (f >= sys.count || sys[f].role != tb::Role::Carrier)) continue;
+                auto& bank = processorRef.soundBank();
+                const int t = bank.typeOf (b, f);
+                auto* q = new juce::DynamicObject();
+                q->setProperty ("body", juce::String (sys[b].name));
+                q->setProperty ("field", f == SoundBank::kSpaceField ? juce::String ("Space") : juce::String (sys[f].name));
+                q->setProperty ("type", t);
+                q->setProperty ("preset", bank.presetName (t, bank.presetOf (b, f, t)));
+                pairs.add (juce::var (q));
+            }
+        }
+        o->setProperty ("pairs", pairs);
+#endif
+        return juce::var (o);
+    };
     scene.onLiveGoto = [this] (int s)
     {
         s = juce::jlimit (0, tb::kNumScenarios - 1, s);
