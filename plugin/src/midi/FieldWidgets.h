@@ -248,8 +248,9 @@ public:
     {
         if (type == 2)
         {
-            static const juce::uint32 cols[4][2] { { 0xffd16cff, 0xff5a2a9a }, { 0xffff9a4a, 0xff9a2a3a }, { 0xffd8e04a, 0xff2a8a5a }, { 0xff4ad0ff, 0xff2a4aa8 } };
-            const int f = juce::jlimit (0, 3, family);
+            static const juce::uint32 cols[6][2] { { 0xffd16cff, 0xff5a2a9a }, { 0xffff9a4a, 0xff9a2a3a }, { 0xffd8e04a, 0xff2a8a5a }, { 0xff4ad0ff, 0xff2a4aa8 },
+                                                    { 0xffff7ab8, 0xff6a2a8a }, { 0xffff6a5a, 0xff5a1a5a } };
+            const int f = juce::jlimit (0, 5, family);
             const juce::Colour top { cols[f][0] }, bottom { cols[f][1] };
             juce::ColourGradient fill (top, r.getX(), r.getY(), bottom, r.getRight(), r.getBottom(), false);
             g.setGradientFill (fill);
@@ -277,6 +278,16 @@ public:
                 static const float hs[5] { 0.50f, 0.22f, 0.38f, 0.16f, 0.44f };
                 for (int k = 0; k < 5; ++k)
                     g.fillRoundedRectangle (cx + ((float) k - 2.0f) * w * 0.14f - w * 0.04f, cy + w * 0.26f - w * hs[k], w * 0.08f, w * hs[k], w * 0.03f);
+            }
+            else if (f == 4) // секвенции: ступеньки
+            {
+                static const float ys[4] { 0.16f, -0.02f, -0.18f, 0.04f };
+                for (int k = 0; k < 4; ++k)
+                    g.fillRoundedRectangle (cx + ((float) k - 2.0f) * w * 0.16f + w * 0.015f, cy + ys[k] * w - w * 0.045f, w * 0.13f, w * 0.09f, w * 0.03f);
+            }
+            else if (f == 5) // эффекты: расходящиеся кольца
+            {
+                for (int k = 0; k < 3; ++k) p.addEllipse (cx - w * (0.08f + 0.1f * (float) k), cy - w * (0.08f + 0.1f * (float) k), w * (0.16f + 0.2f * (float) k), w * (0.16f + 0.2f * (float) k));
             }
             else // клавишные: звезда-искра
             {

@@ -1,4 +1,5 @@
 #include "Scenarios.h"
+#include "Music.h"
 #include <string>
 #include "OrbitControl.h"
 #include "Simulation.h"
@@ -433,8 +434,8 @@ void musMoon (BodySystem& s)
 // комета, периоды 3:2. Две мелодии в двух ладах; пара медленно кружит.
 void musTwoKeys (BodySystem& s)
 {
-    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
-    Body b = star ("Minor", 500, 2, 0.45f, 0.65f, 1.0f);
+    Body a = star ("Aurum", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Azure", 500, 2, 0.45f, 0.65f, 1.0f);
     binaryPair (a, b, 36, 0);
     // апоцентры ≤ ¼ расстояния пары — кометы не перетягивает к соседу
     const double a1 = 4, e1 = 0.7, a2 = a1 * std::pow (1.5, 2.0 / 3.0), e2 = 0.6;
@@ -451,8 +452,8 @@ void musTwoKeys (BodySystem& s)
 // две ноты сразу, каждая по своему ладу.
 void musChords (BodySystem& s)
 {
-    Body a = star ("Dorian", 520, 9, 1.0f, 0.74f, 0.3f);
-    Body b = star ("Lydian", 480, 11, 0.45f, 0.65f, 1.0f);
+    Body a = star ("Aurum", 520, 9, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Azure", 480, 11, 0.45f, 0.65f, 1.0f);
     binaryPair (a, b, 2, 0);
     const double ae = 16, ee = 0.4; // перицентр ≈ 5 × размера пары — орбита устойчива
     a.octaveField = b.octaveField = 1.04 * (ae * (1 + ee) + 1.2);
@@ -466,8 +467,8 @@ void musChords (BodySystem& s)
 // вдоль оси сквозь их центр — вверх-вниз по нотам, как маятник.
 void musPendulum (BodySystem& s)
 {
-    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
-    Body b = star ("Minor Pent", 500, 4, 0.45f, 0.65f, 1.0f);
+    Body a = star ("Aurum", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Azure", 500, 4, 0.45f, 0.65f, 1.0f);
     binaryPair (a, b, 10, 0);
     // старт в центре: ½v² − 2·500/5 = −1000/r_max → r_max ≈ 9.8 (подъём ≈ 8.4)
     Body e = makeBody ("Pendulum", kLight, 0.6f, kMusCol[2][0], kMusCol[2][1], kMusCol[2][2], Role::Extractor);
@@ -497,8 +498,8 @@ void musBreathing (BodySystem& s)
 // Ансамбль: тесная пара носителей и четыре кометы с периодами 1 : 3/2 : 2 : 3.
 void musEnsemble (BodySystem& s)
 {
-    Body a = star ("Major", 600, 1, 1.0f, 0.74f, 0.3f);
-    Body b = star ("Minor Pent", 400, 4, 0.45f, 0.65f, 1.0f);
+    Body a = star ("Aurum", 600, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Azure", 400, 4, 0.45f, 0.65f, 1.0f);
     binaryPair (a, b, 1.5, 0);
     // перицентры ≥ 4 размеров пары — кометы не выбрасывает
     const double ratio[4] { 1, 1.5, 2, 3 }, ecc[4] { 0.4, 0.5, 0.55, 0.6 }, peri[4] { 0, 90, 200, 300 },
@@ -559,8 +560,8 @@ void betweenSetup (BodySystem& s, double trailTime)
 // Восьмёрка вокруг двух равных звёзд: мелодия A, переход, мелодия B.
 void btwTwoStar8 (BodySystem& s)
 {
-    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
-    add (s, fixedStar ("Dorian", 500, 9, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Aurum", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Azure", 500, 9, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
     add (s, wanderer ("Wanderer", 2, { 5.626, 0, -3.180 }, { 13.455, 0, 1.186 }));
     betweenSetup (s, 8);
 }
@@ -568,8 +569,8 @@ void btwTwoStar8 (BodySystem& s)
 // Тяжёлая и лёгкая звезда: розетка вокруг тяжёлой с заходами к лёгкой.
 void btwWeave (BodySystem& s)
 {
-    add (s, fixedStar ("Minor Pent", 800, 4, { -4, 0, 0 }, 15, 1.0f, 0.62f, 0.3f));
-    add (s, fixedStar ("Major Pent", 200, 5, { 10, 0, 0 }, 9, 0.6f, 0.9f, 1.0f));
+    add (s, fixedStar ("Aurum", 800, 4, { -4, 0, 0 }, 15, 1.0f, 0.62f, 0.3f));
+    add (s, fixedStar ("Azure", 200, 5, { 10, 0, 0 }, 9, 0.6f, 0.9f, 1.0f));
     add (s, wanderer ("Weaver", 0, { 11.055, 0, -2.547 }, { -9.229, 0, -1.211 }));
     betweenSetup (s, 8);
 }
@@ -577,8 +578,8 @@ void btwWeave (BodySystem& s)
 // Качели: тело падает к середине между звёздами, проходит её и уходит на другую сторону.
 void btwSwing (BodySystem& s)
 {
-    add (s, fixedStar ("Mixolydian", 500, 12, { -7, 0, 0 }, 14, 1.0f, 0.74f, 0.3f));
-    add (s, fixedStar ("Major", 500, 1, { 7, 0, 0 }, 14, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Aurum", 500, 12, { -7, 0, 0 }, 14, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Azure", 500, 1, { 7, 0, 0 }, 14, 0.45f, 0.65f, 1.0f));
     add (s, wanderer ("Swing", 1, { 2.586, 0, -3.114 }, { 8.053, 0, -5.305 }));
     betweenSetup (s, 8);
 }
@@ -589,7 +590,7 @@ void btwTriangle (BodySystem& s)
     const double R = 10; // звёзды шире — между ними есть где петлять, не задевая их
     for (int k = 0; k < 3; ++k)
     {
-        static const char* names[3] { "Major", "Dorian", "Mixolydian" };
+        static const char* names[3] { "Aurum", "Azure", "Jade" };
         static const int scales[3] { 1, 9, 12 };
         const double a = k * 120 * kDeg + 90 * kDeg;
         add (s, fixedStar (names[k], 400, scales[k], { R * std::cos (a), 0, R * std::sin (a) }, 16,
@@ -606,9 +607,9 @@ void btwTriangle (BodySystem& s)
 // Три звезды в ряд: тело ходит вдоль ряда — лады сменяются по цепочке.
 void btwLine (BodySystem& s)
 {
-    add (s, fixedStar ("Lydian", 300, 11, { -12, 0, 0 }, 11, 0.75f, 0.6f, 1.0f));
-    add (s, fixedStar ("Major", 400, 1, { 0, 0, 0 }, 11, 1.0f, 0.74f, 0.3f));
-    add (s, fixedStar ("Mixolydian", 300, 12, { 12, 0, 0 }, 11, 0.5f, 1.0f, 0.95f));
+    add (s, fixedStar ("Aurum", 300, 11, { -12, 0, 0 }, 11, 0.75f, 0.6f, 1.0f));
+    add (s, fixedStar ("Azure", 400, 1, { 0, 0, 0 }, 11, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Jade", 300, 12, { 12, 0, 0 }, 11, 0.5f, 1.0f, 0.95f));
     // периодическая траектория (как у Triangle): тело ходит вдоль ряда, петляя между звёздами,
     // к звезде не ближе 1.27 × нужного зазора; каждый период — снова с начала
     add (s, wanderer ("Wanderer", 1, { -2.2666666666666675, 0, 0 }, { 0, 0, 12.800000000000001 }));
@@ -619,9 +620,9 @@ void btwLine (BodySystem& s)
 // Три звезды: главная тональность и две редкие (равные — тройка крутится треугольником Лагранжа).
 void btwThreeKeys (BodySystem& s)
 {
-    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 21, 1.0f, 0.62f, 0.3f));
-    add (s, fixedStar ("Dorian", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.45f, 0.65f, 1.0f));
-    add (s, fixedStar ("Minor Pent", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
+    add (s, fixedStar ("Aurum", 900, 2, { 0, 0, 0 }, 21, 1.0f, 0.62f, 0.3f));
+    add (s, fixedStar ("Azure", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Jade", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
     add (s, wanderer ("Wanderer", 3, { 11.642, 0, 11.721 }, { -9.855, 0, -0.872 }));
     betweenSetup (s, 8);
 }
@@ -629,8 +630,8 @@ void btwThreeKeys (BodySystem& s)
 // Два тела, две звезды: восьмёрка вокруг обеих и тесная вытянутая орбита у одной.
 void btwTwoBodies (BodySystem& s)
 {
-    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
-    add (s, fixedStar ("Natural Minor", 500, 2, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
+    add (s, fixedStar ("Aurum", 500, 1, { -6, 0, 0 }, 13, 1.0f, 0.74f, 0.3f));
+    add (s, fixedStar ("Azure", 500, 2, { 6, 0, 0 }, 13, 0.45f, 0.65f, 1.0f));
     add (s, wanderer ("Eight", 2, { 1.770, 0, -1.707 }, { -8.412, 0, 8.850 }));
     add (s, wanderer ("Close", 1, { 9.504, 0, -0.190 }, { 0.579, 0, -12.232 }));
     betweenSetup (s, 8);
@@ -640,8 +641,8 @@ void btwTwoBodies (BodySystem& s)
 // много минут тело может вылететь, тогда Reset.
 void btwBinaryWanderer (BodySystem& s)
 {
-    Body a = star ("Major", 500, 1, 1.0f, 0.74f, 0.3f);
-    Body b = star ("Dorian", 500, 9, 0.45f, 0.65f, 1.0f);
+    Body a = star ("Aurum", 500, 1, 1.0f, 0.74f, 0.3f);
+    Body b = star ("Azure", 500, 9, 0.45f, 0.65f, 1.0f);
     binaryPair (a, b, 12, 0);
     a.octaveField = b.octaveField = 13;
     add (s, a); add (s, b);
@@ -813,8 +814,8 @@ void cosYinYang (BodySystem& s, double a, double e, double soft, double mMoon)
 // Очки: две планеты кружат парой, у каждой — своя луна на вытянутой орбите: два «окуляра».
 void cosGoggles (BodySystem& s)
 {
-    Body a = planetBody ("Major", 500, 2.1f, 1);
-    Body b = planetBody ("Minor", 500, 2.1f, 2, kMusCol[4]);
+    Body a = planetBody ("Aurum", 500, 2.1f, 1);
+    Body b = planetBody ("Azure", 500, 2.1f, 2, kMusCol[4]);
     binaryPair (a, b, 40, 0);
     const double am = 7, e1 = 0.3, e2 = 0.3;
     Body ma = moon ("Moon A", 0, 0.85f, 500, am, e1, 0, 90, 4, a.position, a.velocity);
@@ -828,25 +829,25 @@ void cosGoggles (BodySystem& s)
 // Between stars, но носители — планеты, тела крупнее.
 void cosFigure8 (BodySystem& s)
 {
-    add (s, fixedStar ("Major", 500, 1, { -6, 0, 0 }, 13, 0.95f, 0.78f, 0.55f));
-    add (s, fixedStar ("Dorian", 500, 9, { 6, 0, 0 }, 13, 0.55f, 0.7f, 0.95f));
+    add (s, fixedStar ("Aurum", 500, 1, { -6, 0, 0 }, 13, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Azure", 500, 9, { 6, 0, 0 }, 13, 0.55f, 0.7f, 0.95f));
     add (s, wanderer ("Moon", 2, { 5.626, 0, -3.180 }, { 13.455, 0, 1.186 }));
     betweenSetup (s, 8);
 }
 
 void cosDragonfly (BodySystem& s)
 {
-    add (s, fixedStar ("Mixolydian", 500, 12, { -7, 0, 0 }, 14, 0.95f, 0.78f, 0.55f));
-    add (s, fixedStar ("Major", 500, 1, { 7, 0, 0 }, 14, 0.55f, 0.7f, 0.95f));
+    add (s, fixedStar ("Aurum", 500, 12, { -7, 0, 0 }, 14, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Azure", 500, 1, { 7, 0, 0 }, 14, 0.55f, 0.7f, 0.95f));
     add (s, wanderer ("Dragonfly", 1, { 2.586, 0, -3.114 }, { 8.053, 0, -5.305 }));
     betweenSetup (s, 8);
 }
 
 void cosBumblebee (BodySystem& s)
 {
-    add (s, fixedStar ("Minor", 900, 2, { 0, 0, 0 }, 21, 0.95f, 0.78f, 0.55f));
-    add (s, fixedStar ("Dorian", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.55f, 0.7f, 0.95f));
-    add (s, fixedStar ("Minor Pent", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
+    add (s, fixedStar ("Aurum", 900, 2, { 0, 0, 0 }, 21, 0.95f, 0.78f, 0.55f));
+    add (s, fixedStar ("Azure", 200, 9, { 9 * std::sqrt (3.0), 0, -9 }, 10, 0.55f, 0.7f, 0.95f));
+    add (s, fixedStar ("Jade", 200, 4, { 9 * std::sqrt (3.0), 0, 9 }, 9, 0.6f, 1.0f, 0.7f));
     add (s, wanderer ("Bumblebee", 3, { 11.642, 0, 11.721 }, { -9.855, 0, -0.872 }));
     betweenSetup (s, 8);
 }
@@ -1156,6 +1157,27 @@ static void markStars (BodySystem& s, Scenario sc)
     }
 }
 
+// 3Body MIDI: своя гармония у каждой системы — лад и тоника носителей, которым сценарий лада не задал (у систем с
+// расписанными ладами — «Две тональности», «Между звёздами» — всё остаётся как есть). Светлые и тёмные чередуются;
+// набор синтов системы подобран под тот же характер (MidiProcessor: soundPalette). Gravity swarm и Butterfly II —
+// как настроены вручную, их не трогаем.
+struct Harmony { const char* scale; int root; };
+static Harmony harmonyOf (Scenario sc)
+{
+    // 12 характеров по три лада; порядок — как у наборов синтов (см. kPools в MidiProcessor.cpp)
+    static const char* const scales[12][3] {
+        { "Major Pentatonic", "Lydian", "Yo" },              { "Natural Minor", "Phrygian", "In Sen" },
+        { "Dorian", "Minor Pentatonic", "Mixolydian" },      { "Lydian", "Major", "Chinese" },
+        { "Minor Pentatonic", "Blues", "Phrygian" },         { "Yo", "Pelog", "Egyptian" },
+        { "Major", "Mixolydian", "Egyptian" },               { "Hijaz", "Byzantine", "Hirajoshi" },
+        { "Natural Minor", "Dorian", "Kumoi" },              { "Dorian", "Major Pentatonic", "Kumoi" },
+        { "Harmonic Minor", "Hungarian Minor", "Iwato" },    { "Whole Tone", "Prometheus", "Diminished" } };
+    static const int roots[8] { 48, 45, 50, 43, 52, 47, 53, 46 };
+    const int i = (int) sc;
+    if (sc == Scenario::Swarm || sc == Scenario::FigButterfly2) return { nullptr, -1 };
+    return { scales[i % 12][(i / 12) % 3], roots[(i * 3) % 8] };
+}
+
 BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool forMidi)
 {
     BodySystem s;
@@ -1219,6 +1241,21 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool 
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
+    if (forMidi)
+        if (const auto h = harmonyOf (sc); h.scale != nullptr)
+        {
+            const int idx = scaleIndexByName (h.scale);
+            bool any = false;
+            for (int i = 0; i < s.count; ++i)
+                if (s[i].scale == kDefaultScale && idx >= 0)
+                {
+                    s[i].scale = idx; // и у извлекателей: станет носителем — заиграет в ладу системы
+                    if (s[i].notes.root < 0) s[i].notes.root = h.root;
+                    any = any || s[i].role == Role::Carrier;
+                }
+            if (s.space.scale == kDefaultScale && idx >= 0) { s.space.scale = idx; if (s.space.notes.root < 0) s.space.notes.root = h.root - 12; }
+            (void) any;
+        }
     layoutForScheme (s, sc, forMidi);
     if (forMidi) spinBetween (s, sc);
     if (forMidi) enlargeBodies (s, sc);

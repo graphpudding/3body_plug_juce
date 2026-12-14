@@ -1,3 +1,6 @@
+#if ! defined (_WIN32)
+ #include <sys/resource.h>
+#endif
 #include "SceneView.h"
 #include "Theme.h"
 #include "Raster.h"
@@ -196,7 +199,9 @@ void SceneView::timerCallback()
     const auto all = getLocalBounds();
     if (panelBounds.isEmpty() || processor.cameraControls())
     {
-        repaint();
+        // не чаще fpsCap: на экране 120 Гц это вдвое меньше работы (кадр сцены — самое дорогое в окне)
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (frameInterval() <= 0 || nowMs - lastTickRepaint >= frameInterval() - 2.0) { lastTickRepaint = nowMs; repaint(); }
     }
     else
     {
@@ -236,6 +241,16 @@ void SceneView::updateCamTarget()
     camAtMs = now;
     camOffset = { camOffset.x * decay, camOffset.y * decay, camOffset.z * decay };
     camTarget = { want.x + camOffset.x, want.y + camOffset.y, want.z + camOffset.z };
+}
+
+double SceneView::frameInterval() const
+{
+#if THREEBODY_FILAMENT
+    const float cap = celestial::Visuals::get().tweaks.fpsCap;
+    return processor.cameraControls() && cap >= 5.0f ? 1000.0 / (double) cap : 0.0;
+#else
+    return 0.0;
+#endif
 }
 
 void SceneView::interpolateSnapshot()
@@ -410,6 +425,31 @@ void SceneView::paint (juce::Graphics& g)
     // иначе растянутая картинка мылит. Подписи рисуются поверх в логических.
     pxScale = processor.cameraControls()
                 ? juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor()) : 1.0f;
+#if THREEBODY_FILAMENT
+    if (processor.cameraControls())
+    {
+        // потолок по числу пикселей: кадр сцены читается с видеокарты и собирается на процессоре, на Retina и во
+        // весь экран это миллионы пикселей на кадр; подписи и весь интерфейс рисуются поверх в полную чёткость
+        const float mp = celestial::Visuals::get().tweaks.renderMP;
+        if (mp > 0.05f)
+            pxScale = juce::jmax (1.0f, juce::jmin (pxScale, std::sqrt (mp * 1.0e6f / (float) juce::jmax (1, getWidth() * getHeight()))));
+        // перерисовать просят чаще, чем нужен новый кадр (мигнул значок в интерфейсе) — показать готовый
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (frameReady && frame.isValid() && frameInterval() > 0 && nowMs - lastFrameAt < frameInterval() - 2.0 && liveSnapIn <= 0
+            && frame.getWidth() == juce::jmax (1, juce::roundToInt ((float) getWidth() * pxScale)))
+        {
+            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            g.drawImageTransformed (frame, juce::AffineTransform::scale (1.0f / pxScale));
+            pxScale = 1.0f;
+            updateCamera();
+            drawLabels (g);
+            drawReadout (g);
+            ++reusedCounter;
+            return;
+        }
+        lastFrameAt = nowMs;
+    }
+#endif
     updateCamera();
     const int fw = juce::jmax (1, juce::roundToInt ((float) getWidth() * pxScale));
     const int fh = juce::jmax (1, juce::roundToInt ((float) getHeight() * pxScale));
@@ -468,10 +508,14 @@ void SceneView::paint (juce::Graphics& g)
     if (! in3d) drawBloom();
     lap (4);
 
+    frameReady = in3d;
     if (frame.getWidth() == getWidth()) // масштаб 1 — без пересчёта
         g.drawImageAt (frame, 0, 0);
     else
+    {
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
         g.drawImageTransformed (frame, juce::AffineTransform::scale (1.0f / pxScale));
+    }
     pxScale = 1.0f; // подписи, мышь — в логических координатах
     updateCamera();
     drawLabels (g);
@@ -492,6 +536,17 @@ void SceneView::paint (juce::Graphics& g)
         if (now - paintWindowStart >= 1000.0)
         {
             paintsPerSec = paintCounter;
+            reusedPerSec = reusedCounter; reusedCounter = 0;
+#if ! JUCE_WINDOWS
+            {
+                // сколько ядер процессора занимает всё приложение (все потоки) — для замера производительности
+                struct rusage ru {};
+                getrusage (RUSAGE_SELF, &ru);
+                const double cpuS = (double) ru.ru_utime.tv_sec + (double) ru.ru_stime.tv_sec + 1e-6 * (double) (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec);
+                if (procCpuAt > 0) procCores = (cpuS - procCpuLast) / juce::jmax (0.001, (now - procCpuAt) / 1000.0);
+                procCpuLast = cpuS; procCpuAt = now;
+            }
+#endif
             paintMsAvg = paintAccum / juce::jmax (1, paintCounter);
             paintCounter = 0; paintAccum = 0; paintWindowStart = now;
         }
@@ -1280,6 +1335,21 @@ void SceneView::writeLiveStatus()
     o->setProperty ("panelRight", leftInset);
     o->setProperty ("panelBottom", bottomInset);
     o->setProperty ("fps", paintsPerSec);
+    {
+        auto* pf = new juce::DynamicObject();
+        pf->setProperty ("framesPerSec", paintsPerSec);
+        pf->setProperty ("reusedPerSec", reusedPerSec);
+        pf->setProperty ("paintMs", paintMsAvg);
+        pf->setProperty ("frameW", frame.getWidth()); pf->setProperty ("frameH", frame.getHeight());
+        pf->setProperty ("audioCpu", snap.cpu);
+        pf->setProperty ("processCores", procCores);
+        if (scene3d != nullptr)
+        {
+            const auto st = scene3d->stats();
+            pf->setProperty ("gpuFrames", st.shown); pf->setProperty ("renderMs", st.renderMs); pf->setProperty ("copyMs", st.copyMs);
+        }
+        o->setProperty ("perf", juce::var (pf));
+    }
     if (liveExtra) o->setProperty ("sound", liveExtra());
     o->setProperty ("assets", lib.root().getFullPathName());
     dir.getChildFile ("status.json").replaceWithText (juce::JSON::toString (root, false), false, false, "\n");

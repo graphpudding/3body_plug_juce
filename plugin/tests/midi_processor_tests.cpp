@@ -397,8 +397,10 @@ static void testSound()
     CHECK (rms > 1e-3 && peak <= 1.0f, "sound on: audible and not clipping (peak %.2f)", (double) peak);
     CHECK (wrong == 0, "sound: only extractor + field synths play (%d)", wrong);
     CHECK (comets == 3, "sound: each comet plays its own synth in the Sun's field (%d)", comets);
-    CHECK (bank.typeOf (1, 0) == SB::VA && bank.presetOf (1, 0, SB::VA) != bank.presetOf (2, 0, SB::VA),
-           "sound: Space VA by default, neighbours get different presets");
+    // у системы — свой набор синтов: соседние тела получают разные инструменты
+    CHECK (bank.typeOf (1, 0) != bank.typeOf (2, 0)
+           || bank.presetOf (1, 0, bank.typeOf (1, 0)) != bank.presetOf (2, 0, bank.typeOf (2, 0)),
+           "sound: neighbours get different instruments by default");
 
     // Stop: ноты гаснут, хвосты доигрывают и затихают
     ph.playing = false;
@@ -421,7 +423,7 @@ static void testSound()
     CHECK (qb.typeOf (1, 0) == SB::Noise && qb.presetOf (1, 0, SB::Noise) == 10
            && std::abs (qb.params (1, 0, SB::Noise).getParameter ("sn_macro")->getValue() - 0.9f) < 1e-3,
            "sound state: type %d, preset %d", qb.typeOf (1, 0), qb.presetOf (1, 0, SB::Noise));
-    CHECK (qb.typeOf (2, 0) == SB::VA && qb.presetOf (2, 0, SB::VA) == bank.presetOf (2, 0, SB::VA),
+    CHECK (qb.typeOf (2, 0) == bank.typeOf (2, 0) && qb.presetOf (2, 0, bank.typeOf (2, 0)) == bank.presetOf (2, 0, bank.typeOf (2, 0)),
            "sound state: other pairs untouched");
     CHECK (q->getAPVTS().getRawParameterValue (mid::sound)->load() > 0.5f, "sound state: Sound on");
 

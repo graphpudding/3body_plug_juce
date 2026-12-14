@@ -9,7 +9,7 @@
 
 namespace tb {
 
-constexpr int kNumScales = 13;
+constexpr int kNumScales = 35; // новые — только в конец: номер лада сохраняется в проекте
 constexpr int kMaxBands = 60;   // колец на носитель (как в веб-версии)
 constexpr int kVoidSource = 31; // «источник» голоса пустоты в ключе
 constexpr int kSpaceSource = 30; // 3Body MIDI: «источник» — кольца Space (Sequence)

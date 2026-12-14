@@ -108,7 +108,8 @@ public:
         }
 
         // масса и скорость ломают орбиты — только в режиме «Mass & speed (risky)»
-        if (advanced && ! isCentre)
+        // …и у тела без своей орбиты (маятник между двумя планетами): других ручек физики у него нет
+        if ((advanced || ! (nominal.valid || isRoot)) && ! isCentre)
         {
             mass.setTooltip ("Mass. Risky: can throw bodies out of the system");
             speed.setTooltip ("Speed. Risky: can throw bodies out of the system");
@@ -174,7 +175,7 @@ public:
             muteButton.onClick = [this] { processor.setBodyMute (idx, muteButton.getToggleState()); };
             addAndMakeVisible (muteButton);
 #if THREEBODY_SOUND
-            addSynthRows(); // свой синт у каждой пары «этот извлекатель + поле»
+            if (! MidiPanel::kHud) addSynthRows(); // в HUD всё про синт (и громкость) — в колонке справа: внизу только физика тела
 #endif
         }
 
@@ -728,8 +729,26 @@ private:
         scaleValue = base.scale;
 
         scale.addItem ("Default", 1);
-        for (int i = 0; i < tb::kNumScales; ++i)
-            scale.addItem (tb::scaleName (i), i + 2);
+        {
+            // по разделам: обычные, лады (modes), народные, созвучия; номер пункта = номер лада + 2
+            struct Section { const char* title; std::initializer_list<const char*> names; };
+            const Section sections[] {
+                { "Standard", { "Major", "Natural Minor", "Harmonic Minor", "Melodic Minor", "Major Pentatonic", "Minor Pentatonic", "Blues",
+                                "Chromatic", "Whole Tone", "Diminished", "Augmented" } },
+                { "Modes",    { "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian", "Lydian Dominant" } },
+                { "World",    { "Hirajoshi", "In Sen", "Iwato", "Kumoi", "Yo", "Pelog", "Chinese", "Egyptian", "Hijaz", "Byzantine",
+                                "Hungarian Minor", "Persian", "Prometheus" } },
+                { "Chords",   { "Fifths", "Major Triad", "Minor Triad", "Major 7", "Minor 7" } } };
+            std::vector<bool> used ((size_t) tb::kNumScales, false);
+            for (const auto& sec : sections)
+            {
+                scale.addSectionHeading (sec.title);
+                for (const char* n : sec.names)
+                    if (const int i = tb::scaleIndexByName (n); i >= 0) { scale.addItem (n, i + 2); used[(size_t) i] = true; }
+            }
+            for (int i = 0; i < tb::kNumScales; ++i) // на случай лада, не попавшего в разделы
+                if (! used[(size_t) i]) scale.addItem (tb::scaleName (i), i + 2);
+        }
         scale.addItem ("Custom", kCustomId);
         scale.setSelectedId (scaleValue == tb::kCustomScale ? kCustomId : scaleValue >= 0 ? scaleValue + 2 : 1, juce::dontSendNotification);
         scale.onChange = [this]

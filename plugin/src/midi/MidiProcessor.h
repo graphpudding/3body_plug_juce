@@ -6,6 +6,7 @@
 
 #include <JuceHeader.h>
 #include <atomic>
+#include <map>
 
 #include "MidiParams.h"
 #include "core/Scenarios.h"
@@ -28,6 +29,8 @@ struct MidiSystemConfig
         bool hasOrbit = false; double orbitShape = 0, orbitSize = 1; // ручки орбиты: e и × полуоси
         bool hasNotes = false; tb::FieldNotes notes;     // носитель: тоника, октавы, сдвиг, направление, свой лад, кривая колец
         bool mute = false;                          // тело летает, но нот не шлёт
+        int transpose = 0;                          // извлекатель: сдвиг нот в полутонах
+        std::array<std::int8_t, tb::kMaxBodies> transposeBy {}; // добавка в поле конкретного носителя
         bool split = false;                         // извлекатель: свой MIDI-канал на каждое поле и на Space
     };
 
@@ -119,6 +122,13 @@ public:
 
     // Каналы (режим Channels): Split — свой канал извлекателю на каждое поле и на Space.
     void setBodySplit (int i, bool split);
+    void setBodyTranspose (int i, int semis, int carrier = -1); // извлекатель: ноты тела — на столько полутонов (carrier ≥ 0 — только в поле этого носителя)
+    int bodyTranspose (int i, int carrier = -1) const
+    {
+        if (i < 0 || i >= tb::kMaxBodies) return 0;
+        return carrier >= 0 && carrier < tb::kMaxBodies ? config.edits[(size_t) i].transposeBy[(size_t) carrier] : config.edits[(size_t) i].transpose;
+    }
+    void clearCarrierTranspose (int i);         // убрать добавки по носителям (синт снова один на тело)
     tb::ChannelMap channelMap() const { return tb::makeChannelMap (baseSystem); }
     bool canSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true) <= 16; }
     int channelsIfSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true); }
@@ -200,6 +210,11 @@ private:
     std::unique_ptr<SoundBank> sound;
     bool soundOn = false;        // аудиопоток: звук включён (в этом блоке)
     float soundGain = 0;         // аудиопоток: сглаженная громкость
+    void soundPalette (tb::Scenario s);        // сказать банку набор синтов этой системы
+    void soundDefaults (tb::Scenario s);       // поставить системе её набор (зашитый вручную или по палитре)
+    static constexpr int kSoundDefaultsVersion = 3; // 3: у тела один синт на все поля носителей
+    std::map<int, juce::ValueTree> soundSets;  // message thread: набор синтов каждой системы (у системы — свои)
+    float pauseGain = 1;         // аудиопоток: затухание на паузе (0 — тишина, синты замерли)
     std::atomic<float> soundPeakHold { 0.0f }; // проверка звука: наибольший уровень выхода с прошлого опроса
     std::atomic<int> soundNotes { 0 };         // и сколько нот ушло во встроенные синты
     void soundRender (juce::AudioBuffer<float>& buffer, int start, int n);

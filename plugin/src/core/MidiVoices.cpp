@@ -260,6 +260,13 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             out[n++] = t;
         }
     }
+    for (int k = 0; k < n; ++k) // сдвиг нот извлекателя (октавы, транспонирование)
+        if (out[k].body >= 0 && out[k].body < sys.count)
+        {
+            const auto& b = sys[out[k].body];
+            const int src = out[k].source;
+            out[k].transpose = std::clamp (b.transpose + (src >= 0 && src < kMaxBodies ? (int) b.transposeBy[src] : 0), -48, 48);
+        }
     return n;
 }
 
@@ -462,9 +469,9 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
 
         // кольцо — с гистерезисом: смена ноты, только когда тело заметно зашло в соседнее кольцо
         auto ringOf = [&] (double x) { return std::clamp ((int) std::floor (x), 0, t.lastRing); };
-        const double contPitch = t.isVoid ? t.pitch
+        const double contPitch = (double) t.transpose + (t.isVoid ? t.pitch
                                : t.layout >= 0 ? snappedPitch (t.ring, layouts[t.layout], p.snap)
-                               : snappedPitch (std::min (t.ring, t.lastRing + 0.5), t.root, t.scale, p.snap);
+                               : snappedPitch (std::min (t.ring, t.lastRing + 0.5), t.root, t.scale, p.snap));
 
         if (v == nullptr)
         {
@@ -514,7 +521,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             ring = -1;
         else if (fresh || ring < 0 || t.ring < ring - kHysteresis || t.ring >= ring + 1 + kHysteresis)
             ring = ringOf (t.ring);
-        const int note = t.isVoid ? (int) std::lround (t.pitch) : noteOf (t, ring);
+        const int note = t.transpose + (t.isVoid ? (int) std::lround (t.pitch) : noteOf (t, ring));
 
         if (fresh || v->note < 0 || note != v->note)
         {
@@ -558,8 +565,9 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         while (pos > 0 && px[pos - 1] < t.proximity) --pos;
         if (pos >= BodyVoiceInfo::kMaxNotes) continue;
         const int last = std::min (info.noteCount, BodyVoiceInfo::kMaxNotes - 1);
-        for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; px[j] = px[j - 1]; }
+        for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; info.fromSpace[j] = info.fromSpace[j - 1]; px[j] = px[j - 1]; }
         info.pitches[pos] = (float) v->note;
+        info.fromSpace[pos] = t.source >= kMaxBodies;
         px[pos] = t.proximity;
         info.noteCount = std::min (info.noteCount + 1, BodyVoiceInfo::kMaxNotes);
         info.channelMask |= 1u << v->channel;

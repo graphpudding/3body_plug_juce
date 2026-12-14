@@ -187,6 +187,12 @@ list(APPEND S3D_TEXTURES ${S3D_FONTS})
 # значки барабана тел (камень-астероид — снят с модели библиотеки) — src/midi/BodyDrum.h
 file(GLOB S3D_ICONS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/icons/*.png)
 list(APPEND S3D_TEXTURES ${S3D_ICONS})
+# заставки инструментов в выборе синта (сгенерированы, 648x276) — src/midi/SynthCorner.h
+file(GLOB S3D_COVERS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/covers/*.jpg)
+list(APPEND S3D_TEXTURES ${S3D_COVERS})
+# наборы синтов систем, настроенные вручную (Gravity swarm, Butterfly II) — src/midi/MidiProcessor.cpp
+file(GLOB S3D_SOUNDS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/sounds/*.xml)
+list(APPEND S3D_TEXTURES ${S3D_SOUNDS})
 juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
 set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

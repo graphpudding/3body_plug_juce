@@ -113,6 +113,7 @@ struct BodyVoiceInfo
     static constexpr int kMaxNotes = 4;
     int noteCount = 0;
     float pitches[kMaxNotes] {};
+    bool fromSpace[kMaxNotes] {}; // нота из Space (заливка, кольца, пустота), а не из поля носителя
 
     std::uint32_t channelMask = 0; // каналы, на которых сейчас звучат ноты тела (бит ch, 1…16)
     std::uint32_t sourceMask = 0;  // откуда: бит носителя; бит 31 — Space
@@ -156,6 +157,7 @@ private:
         double ring = 0;        // координата кольца: кольцо k — [k, k+1)
         int lastRing = 0;       // последнее кольцо поля
         int root = 48, scale = 0;
+        int transpose = 0;      // сдвиг нот тела, полутоны
         int layout = -1;        // раскладка колец (3Body MIDI): номер носителя или kSpaceLayout
         double pitch = 0;       // пустота: нота космоса
         double proximity = 0;   // 0…1
