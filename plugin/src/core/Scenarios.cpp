@@ -1,4 +1,5 @@
 #include "Scenarios.h"
+#include "Music.h"
 #include <string>
 #include "OrbitControl.h"
 #include "Simulation.h"
@@ -1156,6 +1157,27 @@ static void markStars (BodySystem& s, Scenario sc)
     }
 }
 
+// 3Body MIDI: своя гармония у каждой системы — лад и тоника носителей, которым сценарий лада не задал (у систем с
+// расписанными ладами — «Две тональности», «Между звёздами» — всё остаётся как есть). Светлые и тёмные чередуются;
+// набор синтов системы подобран под тот же характер (MidiProcessor: soundPalette). Gravity swarm и Butterfly II —
+// как настроены вручную, их не трогаем.
+struct Harmony { const char* scale; int root; };
+static Harmony harmonyOf (Scenario sc)
+{
+    // 12 характеров по три лада; порядок — как у наборов синтов (см. kPools в MidiProcessor.cpp)
+    static const char* const scales[12][3] {
+        { "Major Pentatonic", "Lydian", "Yo" },              { "Natural Minor", "Phrygian", "In Sen" },
+        { "Dorian", "Minor Pentatonic", "Mixolydian" },      { "Lydian", "Major", "Chinese" },
+        { "Minor Pentatonic", "Blues", "Phrygian" },         { "Yo", "Pelog", "Egyptian" },
+        { "Major", "Mixolydian", "Egyptian" },               { "Hijaz", "Byzantine", "Hirajoshi" },
+        { "Natural Minor", "Dorian", "Kumoi" },              { "Dorian", "Major Pentatonic", "Kumoi" },
+        { "Harmonic Minor", "Hungarian Minor", "Iwato" },    { "Whole Tone", "Prometheus", "Diminished" } };
+    static const int roots[8] { 48, 45, 50, 43, 52, 47, 53, 46 };
+    const int i = (int) sc;
+    if (sc == Scenario::Swarm || sc == Scenario::FigButterfly2) return { nullptr, -1 };
+    return { scales[i % 12][(i / 12) % 3], roots[(i * 3) % 8] };
+}
+
 BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool forMidi)
 {
     BodySystem s;
@@ -1219,6 +1241,21 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool 
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
+    if (forMidi)
+        if (const auto h = harmonyOf (sc); h.scale != nullptr)
+        {
+            const int idx = scaleIndexByName (h.scale);
+            bool any = false;
+            for (int i = 0; i < s.count; ++i)
+                if (s[i].scale == kDefaultScale && idx >= 0)
+                {
+                    s[i].scale = idx; // и у извлекателей: станет носителем — заиграет в ладу системы
+                    if (s[i].notes.root < 0) s[i].notes.root = h.root;
+                    any = any || s[i].role == Role::Carrier;
+                }
+            if (s.space.scale == kDefaultScale && idx >= 0) { s.space.scale = idx; if (s.space.notes.root < 0) s.space.notes.root = h.root - 12; }
+            (void) any;
+        }
     layoutForScheme (s, sc, forMidi);
     if (forMidi) spinBetween (s, sc);
     if (forMidi) enlargeBodies (s, sc);

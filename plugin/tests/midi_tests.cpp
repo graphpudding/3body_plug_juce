@@ -16,6 +16,19 @@
 
 using namespace tb;
 
+// У систем теперь своя тоника (Scenarios.cpp: harmonyOf): октава считается от тоники носителей системы.
+static void carrierRoots (const tb::BodySystem& sys, int common, double& lo, double& hi)
+{
+    lo = 1e9; hi = -1e9;
+    for (int i = 0; i < sys.count; ++i)
+        if (sys[i].role == tb::Role::Carrier)
+        {
+            const double r = sys[i].notes.root >= 0 ? sys[i].notes.root : common;
+            lo = std::min (lo, r); hi = std::max (hi, r);
+        }
+    if (lo > hi) lo = hi = common;
+}
+
 static int failures = 0;
 #define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("FAIL %s:%d: ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
 
@@ -512,7 +525,8 @@ static void testOctave()
         }
         std::printf ("  octave %-22s pitch %.1f..%.1f (Root %d), in field %.0f%%\n",
                      scenarioLabel ((Scenario) sc), lo, hi, p.root, ticks > 0 ? 100.0 * sounding / ticks : 0.0);
-        CHECK (lo >= p.root - 0.05 && hi <= p.root + 12.05, "scenario %d: pitch out of the octave", sc);
+        double rLo, rHi; carrierRoots (sim.system(), p.root, rLo, rHi);
+        CHECK (lo >= rLo - 0.05 && hi <= rHi + 12.05, "scenario %d: pitch out of the octave", sc);
     }
     std::printf ("octave ok\n");
 }
@@ -635,7 +649,8 @@ static void testPresets()
             CHECK (seam < 2e-4 * size, "%s: loop seam %.2g", scenarioLabel ((Scenario) sc), seam);
         }
         CHECK (hi - lo >= 7, "%s: narrow range %.0f..%.0f", scenarioLabel ((Scenario) sc), lo, hi);
-        CHECK (lo >= p.root && hi <= p.root + 12, "%s: out of the octave", scenarioLabel ((Scenario) sc));
+        double rLo, rHi; carrierRoots (start, p.root, rLo, rHi);
+        CHECK (lo >= rLo && hi <= rHi + 12, "%s: out of the octave", scenarioLabel ((Scenario) sc));
         ev.clear();
         mv.allNotesOff (ev);
         synth.play (ev);

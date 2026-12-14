@@ -76,6 +76,14 @@ public:
     void applyPreset (int body, int field, int t, int index);
     // Orbit: семейство инструмента и ручка «как сейчас» — с учётом привязок к полёту (для огонька на дуге)
     int presetFamily (int type, int index) const;
+    // сделать синт пары (куда) точной копией другой пары: тип, инструмент и все ручки (общий синт Space у всех тел)
+    void copyPair (int fromBody, int fromField, int toBody, int toField);
+    // Набор синтов системы: какой инструмент у пары «тело + поле» по умолчанию. Новые пары создаются уже с ним;
+    // applyPalette — поставить его всем существующим парам (вход в систему, где ещё ничего не настраивали).
+    struct Choice { int type = VA; int index = 1; };
+    Choice find (const char* spec) const;            // "o:Felt Keys", "v:Nebula Pad", "n:Pulsar"; не нашли — Space VA № 1
+    void setPalette (std::vector<Choice> bodies, Choice space, int rotation);
+    void applyPalette();
     float orbitShown (int body, int field, int knob) const noexcept;
     juce::ValueTree saveState() const;
     void loadState (const juce::ValueTree& t);
@@ -87,6 +95,9 @@ private:
     Slot* pairAt (int body, int field) const noexcept;
     Slot& pair (int body, int field);   // message thread: есть или создать
     void applyOrbit (Slot& s, int index);
+    void applyChoice (Slot& s, Choice c);
+    Choice choiceFor (int body, int field) const;
+    std::vector<Choice> palette; Choice paletteSpace; int paletteRot = 0;
 
     std::vector<std::unique_ptr<Slot>> owned;           // message thread: все созданные синты
     std::array<std::atomic<Slot*>, kPairs> table {};    // аудиопоток: пара → синт (nullptr — нет)

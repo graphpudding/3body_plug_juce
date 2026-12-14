@@ -6,6 +6,9 @@
 #if THREEBODY_SOUND
  #include "SoundBank.h"
 #endif
+#if THREEBODY_FILAMENT
+ #include "Scene3DData.h"
+#endif
 
 namespace {
 constexpr int kChunk = 32;           // control-тик: шаги физики и обновление голосов
@@ -38,7 +41,7 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
 
     rebuildBaseSystem();
 #if THREEBODY_SOUND
-    sound->ensurePairs (baseSystem);
+    soundDefaults (config.scenario);
 #endif
     pendingConfig = config;
     voices.reset();
@@ -69,6 +72,57 @@ void ThreeBodyMidiProcessor::prepareToPlay (double sr, int samplesPerBlock)
     soundGain = juce::Decibels::decibelsToGain (pSoundVolume->load());
 #endif
 }
+
+#if THREEBODY_SOUND
+// Наборы синтов систем. 12 характеров (светлые, нейтральные, тёмные — вперемешку), в каждом шесть инструментов для
+// тел и один фоновый для Space. Система берёт характер по своему номеру (как и лад — см. harmonyOf в Scenarios.cpp)
+// и раздаёт инструменты телам со своим сдвигом, так что у двух систем одного характера расклад разный.
+namespace
+{
+struct Pool { const char* bodies[6]; const char* space; };
+const Pool kPools[12] {
+    { { "o:Felt Keys", "o:Silk Choir", "o:Kalimba Sky", "o:Morning Light", "o:Sky Arp", "o:Glass Harp" },           "o:Angel Air" },       // рассвет
+    { { "o:Deep Field", "o:Sub Orbit", "o:Comet Bells", "o:Dark Matter", "o:Halo", "o:Metal Rain" },                "o:Deep Drone" },      // глубина
+    { { "o:Pulse Sequence", "o:Pluck Engine", "o:Sub Orbit", "o:Arp Constellation", "o:Dust Hats", "o:Clear Tone" }, "o:Aurora Pad" },      // пульс
+    { { "o:Glass Keys", "o:Glass Choir", "o:Star Pluck", "o:Bright Halo", "o:Bell Pattern", "o:Crystal Bloom" },    "o:Bright Halo" },     // стекло
+    { { "o:Acid Line", "o:Pulse Core", "o:Click Swarm", "o:Reese Drift", "o:Orbit Kick", "o:Pulse Gate" },          "o:Deep Field" },      // кислота
+    { { "o:Deep Marimba", "o:Kalimba Sky", "o:Meteor Toms", "o:Bell Pattern", "o:Shaker Drift", "o:Step Bass" },    "o:Slow Tide" },       // дерево и металл
+    { { "o:Mallet Choir", "o:Sky Choir", "o:Clear Tone", "o:Halo", "o:Pure Voice", "o:Comet Bells" },               "o:Silk Choir" },      // хор
+    { { "o:Tidal Wobble", "o:Meteor Toms", "o:Mallet Choir", "o:Granular Growl", "o:Snare Field", "o:Glass Choir" }, "o:Solar Wind" },      // ритуал
+    { { "o:Nebula Strings", "o:Iron String", "o:Glass Harp", "o:Tape Piano", "o:Grain Bass", "o:Star Pluck" },      "o:Dust Cloud" },      // струны
+    { { "o:Tape Piano", "o:Warm Drift", "o:Deep Marimba", "o:Sunrise", "o:Lunar Organ", "o:Felt Keys" },            "o:Sunrise" },         // тепло
+    { { "o:Glass Choir", "o:Iron String", "o:Morse", "o:Slow Tide", "o:Radio Dust", "o:Pure Voice" },               "o:Shimmer Fall" },    // холод
+    { { "o:Solar Wind", "n:Pulsar", "o:Deep Marimba", "n:Telemetry", "o:Dust Cloud", "o:Kalimba Sky" },             "n:Deep Space Drone" } // шумы космоса
+};
+}
+
+void ThreeBodyMidiProcessor::soundPalette (tb::Scenario s)
+{
+    const int i = (int) s;
+    const auto& pool = kPools[i % 12];
+    std::vector<SoundBank::Choice> list;
+    for (const char* b : pool.bodies) list.push_back (sound->find (b));
+    sound->setPalette (std::move (list), sound->find (pool.space), i / 12 + i % 5);
+}
+
+void ThreeBodyMidiProcessor::soundDefaults (tb::Scenario s)
+{
+    soundPalette (s);
+    sound->ensurePairs (baseSystem);
+ #if THREEBODY_FILAMENT
+    // настроенные вручную наборы (Gravity swarm, Butterfly II) — зашиты целиком, со всеми ручками
+    int size = 0;
+    const auto name = "soundset_" + juce::String ((int) s) + "_xml";
+    if (const char* data = S3DData::getNamedResource (name.toRawUTF8(), size); data != nullptr && size > 0)
+        if (const auto tree = juce::ValueTree::fromXml (juce::String::fromUTF8 (data, size)); tree.isValid())
+        {
+            sound->loadState (tree);
+            return;
+        }
+ #endif
+    sound->applyPalette();
+}
+#endif
 
 // ── конфиг UI → аудио ────────────────────────────────────────────────────────
 
@@ -149,6 +203,7 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         b.fieldScale = config.base.field[(size_t) i] * (e.hasField ? e.fieldScale : 1.0);
         if (e.hasNotes) b.notes = e.notes;
         b.splitChannels = e.split;
+        b.transpose = e.transpose;
     }
     baseSystem.spaceMode = config.spaceMode;
     baseSystem.spaceOver = config.spaceOver;
@@ -162,7 +217,13 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
     if (s != config.scenario) // другие тела — Mute сбрасывается, камера — не за телом, которого нет
     {
-        for (auto& e : config.edits) { e.mute = false; e.split = false; }
+        for (auto& e : config.edits) { e.mute = false; e.split = false; e.transpose = 0; }
+#if THREEBODY_SOUND
+        // у каждой системы — свой набор синтов: уходя, запомнить; придя — вернуть. Систему, где ещё не были,
+        // открываем с тем набором, что звучит сейчас (дальше она живёт своей жизнью).
+        soundSets[(int) config.scenario] = sound->saveState();
+        soundPalette (s); // новые пары этой системы родятся уже с её синтами
+#endif
         auto view = getViewState();
         if ((int) view.getProperty ("follow", -2) >= 0) view.setProperty ("follow", -2, nullptr); // снова в центр сцены
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
@@ -176,9 +237,18 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
             extent = std::max (extent, sys[i].position.length() + tb::octaveFieldRadius (sys[i]));
         view.setProperty ("camRadius", juce::jlimit (15.0, 400.0, 1.9 * extent), nullptr);
     }
+    const bool changed = s != config.scenario;
     config.scenario = s;
     config.randomize = randomize;
     resetSystem();
+#if THREEBODY_SOUND
+    if (changed)
+    {
+        // у каждой системы — свой набор синтов: были здесь раньше — вернуть как оставили; впервые — набор системы
+        if (const auto it = soundSets.find ((int) s); it != soundSets.end()) { sound->ensurePairs (baseSystem); sound->loadState (it->second); }
+        else soundDefaults (s);
+    }
+#endif
 }
 
 void ThreeBodyMidiProcessor::resetSystem()
@@ -187,16 +257,19 @@ void ThreeBodyMidiProcessor::resetSystem()
         config.seed = config.seed * 1664525u + 1013904223u;
     // Reset сбрасывает правки тел, но Mute и Split сохраняет (как модули в Pad; разводка в DAW не едет)
     std::array<bool, tb::kMaxBodies> mutes {}, splits {};
+    std::array<int, tb::kMaxBodies> transposes {};
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
         mutes[(size_t) i] = config.edits[(size_t) i].mute;
         splits[(size_t) i] = config.edits[(size_t) i].split;
+        transposes[(size_t) i] = config.edits[(size_t) i].transpose;
     }
     config.edits = {};
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
         config.edits[(size_t) i].mute = mutes[(size_t) i];
         config.edits[(size_t) i].split = splits[(size_t) i];
+        config.edits[(size_t) i].transpose = transposes[(size_t) i];
     }
     ++config.rebuildId;
     rebuildBaseSystem();
@@ -266,6 +339,15 @@ void ThreeBodyMidiProcessor::setSpaceOver (bool over)
 {
     config.spaceOver = over;
     baseSystem.spaceOver = over;
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::setBodyTranspose (int i, int semis)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    semis = juce::jlimit (-36, 36, semis);
+    config.edits[(size_t) i].transpose = semis;
+    baseSystem[i].transpose = semis;
     publishConfig();
 }
 
@@ -346,6 +428,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         sys[i].fieldScale = c.base.field[(size_t) i] * (e.hasField ? e.fieldScale : 1.0);
         if (e.hasNotes) sys[i].notes = e.notes;
         sys[i].splitChannels = e.split;
+        sys[i].transpose = e.transpose;
     }
     tb::fitOctaveFields (sys);
     tb::fitSpaceField (sys);
@@ -417,6 +500,7 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         if (e.hasNotes) sys[i].notes = e.notes; // ноты — без физики, просто взять
         if (e.hasOrbit && (! a.hasOrbit || differs (e.orbitShape, a.orbitShape) || differs (e.orbitSize, a.orbitSize)))
             sim.disableLoop(); // ручки орбиты увели тело с периодической траектории — пусть живёт своей жизнью
+        sys[i].transpose = e.transpose;
         sys[i].splitChannels = e.split;          // раскладку каналов MidiVoices пересчитает сам
     }
     applySpace (c);
@@ -690,9 +774,13 @@ void ThreeBodyMidiProcessor::soundRender (juce::AudioBuffer<float>& buffer, int 
     const float target = soundOn ? juce::Decibels::decibelsToGain (pSoundVolume->load(), -36.0f) : 0.0f;
     soundGain += (target - soundGain) * juce::jmin (1.0f, (float) n / (float) (0.01 * sampleRate));
     if (! soundOn && soundGain < 1e-4f) return; // выключен и затих — не считать
+    // пауза: звук плавно затухает (~0.4 с) и синты замирают; Play — так же плавно возвращается с того же места
+    const bool paused = pRun->load() < 0.5f;
+    pauseGain += ((paused ? 0.0f : 1.0f) - pauseGain) * juce::jmin (1.0f, (float) n / (float) (0.12 * sampleRate));
+    if (paused && pauseGain < 1e-3f) { pauseGain = 0.0f; return; }
     float* l = buffer.getWritePointer (0, start);
     float* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : nullptr;
-    sound->renderAdd (l, r, n, soundGain);
+    sound->renderAdd (l, r, n, soundGain * pauseGain);
     // сумма инструментов — мягкий потолок: до 0.9 без изменений, выше — плавно к 1 (каждый инструмент
     // ограничен сам, а вместе несколько громких тел перегрузили бы выход)
     auto limit = [] (float* x, int m)
@@ -846,7 +934,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasField || e.hasOrbit || e.hasNotes || e.mute || e.split))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasField || e.hasOrbit || e.hasNotes || e.mute || e.split || e.transpose != 0))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -858,6 +946,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.hasOrbit) { b.setProperty ("orbitShape", e.orbitShape, nullptr); b.setProperty ("orbitSize", e.orbitSize, nullptr); }
         if (e.mute)     b.setProperty ("mute", true, nullptr);
         if (e.split)    b.setProperty ("split", true, nullptr);
+        if (e.transpose != 0) b.setProperty ("transpose", e.transpose, nullptr);
         if (e.hasNotes) saveNotes (b, e.notes);
         sys.appendChild (b, nullptr);
     }
@@ -876,6 +965,19 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
 #if THREEBODY_SOUND
     state.removeChild (state.getChildWithName ("Sound"), nullptr);
     state.appendChild (sound->saveState(), nullptr); // синты пар: тип, пресет и все ручки
+    state.setProperty ("soundDefaults", kSoundDefaultsVersion, nullptr);
+    {
+        state.removeChild (state.getChildWithName ("SoundSets"), nullptr);
+        juce::ValueTree sets ("SoundSets");
+        for (const auto& [sc, tree] : soundSets)
+        {
+            if (sc == (int) config.scenario) continue; // текущая система — в "Sound"
+            auto copy = tree.createCopy();
+            copy.setProperty ("scenario", sc, nullptr);
+            sets.appendChild (copy, nullptr);
+        }
+        state.appendChild (sets, nullptr);
+    }
 #endif
 
     if (auto xml = state.createXml())
@@ -894,6 +996,14 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
 #if THREEBODY_SOUND
     const auto soundState = state.getChildWithName ("Sound");
     state.removeChild (soundState, nullptr);
+    const bool oldSoundDefaults = (int) state.getProperty ("soundDefaults", 0) < kSoundDefaultsVersion;
+    {
+        const auto sets = state.getChildWithName ("SoundSets");
+        state.removeChild (sets, nullptr);
+        soundSets.clear();
+        for (const auto& t : sets)
+            if (t.hasProperty ("scenario")) soundSets[(int) t.getProperty ("scenario")] = t.createCopy();
+    }
     if (soundState.isValid()) sound->loadState (soundState);
 #endif
     apvts.replaceState (state);
@@ -930,6 +1040,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             if (b.hasProperty ("scale")) { e.hasScale = true; e.scale = b.getProperty ("scale"); }
             e.mute = (bool) b.getProperty ("mute", false);
             e.split = (bool) b.getProperty ("split", false);
+            e.transpose = juce::jlimit (-36, 36, (int) b.getProperty ("transpose", 0));
             if (b.hasProperty ("fieldScale"))
             { e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) b.getProperty ("fieldScale")); }
             loadNotes (b, e);
@@ -944,6 +1055,16 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
 
     rebuildBaseSystem();
     publishConfig();
+#if THREEBODY_SOUND
+    soundPalette (config.scenario);
+    // состояние из версии, где у систем ещё не было своих наборов синтов: в отдельном приложении — начать с наборов
+    // систем (проекты DAW не трогаем: там звучит то, что сохранено)
+    if (oldSoundDefaults && wrapperType == wrapperType_Standalone)
+    {
+        soundSets.clear();
+        soundDefaults (config.scenario);
+    }
+#endif
     sendChangeMessage();
 }
 

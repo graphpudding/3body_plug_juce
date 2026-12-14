@@ -151,6 +151,7 @@ SoundBank::Slot& SoundBank::pair (int body, int field)
     s->preset[Noise].store (defaultNoise (body, field));
     s->bindOrbit();
     applyOrbit (*s, defaultOrbit (body, field));
+    if (! palette.empty()) applyChoice (*s, choiceFor (body, field)); // система со своим набором синтов
     // яркость / Intensity — от скорости и ускорения; сближения в звук не идут (у VA их нет вовсе)
     if (auto* close = s->noiseParams.state.getParameter ("sn_phys_close")) close->setValueNotifyingHost (0.0f);
     if (sampleRate > 0)
@@ -380,6 +381,62 @@ juce::String SoundBank::presetName (int t, int i) const
 }
 
 int SoundBank::presetOf (int body, int field, int t) { return pair (body, field).preset[juce::jlimit (0, kNumTypes - 1, t)].load(); }
+
+SoundBank::Choice SoundBank::find (const char* spec) const
+{
+    const juce::String s (spec);
+    const int t = s.startsWith ("o:") ? Orbit : s.startsWith ("n:") ? Noise : VA;
+    const auto name = s.substring (2);
+    for (int i = 0; i < numPresets (t); ++i)
+        if (presetName (t, i) == name) return { t, i };
+    jassertfalse;
+    return {};
+}
+
+SoundBank::Choice SoundBank::choiceFor (int body, int field) const
+{
+    if (palette.empty()) return {};
+    if (field == kSpaceField) return paletteSpace;
+    return palette[(size_t) ((body + field + paletteRot) % (int) palette.size())];
+}
+
+void SoundBank::applyChoice (Slot& s, Choice c)
+{
+    if (c.type < 0 || c.type >= kNumTypes) return;
+    c.index = juce::jlimit (0, numPresets (c.type) - 1, c.index);
+    if (c.type == Orbit) applyOrbit (s, c.index);
+    else
+    {
+        if (c.type == VA) s.va.applyPreset (c.index); else s.noise.applyPreset (c.index);
+        s.preset[c.type].store (c.index);
+    }
+    s.type.store (c.type);
+}
+
+void SoundBank::setPalette (std::vector<Choice> bodies, Choice space, int rotation)
+{
+    palette = std::move (bodies); paletteSpace = space; paletteRot = std::abs (rotation);
+}
+
+void SoundBank::applyPalette()
+{
+    if (palette.empty()) return;
+    for (auto& s : owned) applyChoice (*s, choiceFor (s->body, s->field));
+}
+
+void SoundBank::copyPair (int fromBody, int fromField, int toBody, int toField)
+{
+    auto& s = pair (fromBody, fromField);
+    auto& d = pair (toBody, toField);
+    if (&s == &d) return;
+    d.vaParams.state.replaceState (s.vaParams.state.copyState());
+    d.noiseParams.state.replaceState (s.noiseParams.state.copyState());
+    d.orbitParams.state.replaceState (s.orbitParams.state.copyState());
+    for (int t = 0; t < kNumTypes; ++t) d.preset[t].store (s.preset[t].load());
+    const auto& all = orbit::presets();
+    d.orbit.setPreset (&all[(size_t) juce::jlimit (0, (int) all.size() - 1, d.preset[Orbit].load())]);
+    d.type.store (s.type.load());
+}
 
 int SoundBank::presetFamily (int t, int i) const
 {

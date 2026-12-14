@@ -260,6 +260,8 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
             out[n++] = t;
         }
     }
+    for (int k = 0; k < n; ++k) // сдвиг нот извлекателя (октавы, транспонирование)
+        if (out[k].body >= 0 && out[k].body < sys.count) out[k].transpose = std::clamp (sys[out[k].body].transpose, -48, 48);
     return n;
 }
 
@@ -462,9 +464,9 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
 
         // кольцо — с гистерезисом: смена ноты, только когда тело заметно зашло в соседнее кольцо
         auto ringOf = [&] (double x) { return std::clamp ((int) std::floor (x), 0, t.lastRing); };
-        const double contPitch = t.isVoid ? t.pitch
+        const double contPitch = (double) t.transpose + (t.isVoid ? t.pitch
                                : t.layout >= 0 ? snappedPitch (t.ring, layouts[t.layout], p.snap)
-                               : snappedPitch (std::min (t.ring, t.lastRing + 0.5), t.root, t.scale, p.snap);
+                               : snappedPitch (std::min (t.ring, t.lastRing + 0.5), t.root, t.scale, p.snap));
 
         if (v == nullptr)
         {
@@ -514,7 +516,7 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
             ring = -1;
         else if (fresh || ring < 0 || t.ring < ring - kHysteresis || t.ring >= ring + 1 + kHysteresis)
             ring = ringOf (t.ring);
-        const int note = t.isVoid ? (int) std::lround (t.pitch) : noteOf (t, ring);
+        const int note = t.transpose + (t.isVoid ? (int) std::lround (t.pitch) : noteOf (t, ring));
 
         if (fresh || v->note < 0 || note != v->note)
         {

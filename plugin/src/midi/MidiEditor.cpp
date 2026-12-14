@@ -79,6 +79,8 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             }
         }
         o->setProperty ("pairs", pairs);
+        o->setProperty ("setXml", processorRef.soundBank().saveState().toXmlString (juce::XmlElement::TextFormat().singleLine()));
+
 #endif
         return juce::var (o);
     };

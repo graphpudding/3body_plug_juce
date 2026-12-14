@@ -261,7 +261,7 @@ inline std::vector<Preset> makePresets()
         a.pluck = 0; a.osc = 0.6f; a.wave = 0.4f; a.detune = 0.08f; a.cutoff = 0.55f; a.fEnv = 0.5f; a.fDec = 0.12f; a.gate = 1.0f; a.retrig = 1; a.seqAmt = 1; a.rate = 7;
         a.gateLen = 0.6f; a.dec = 0.3f; a.sus = 0.6f; a.rel = 0.3f; a.delay = 0.35f; a.delayTime = 0.285f;
         b = a; b.cutoff = 0.78f; b.rate = 9; b.detune = 0.18f; b.reverb = 0.5f;
-        auto& p = add ("Arp Constellation", Keys, a, b); p.patA = pat ("x.x.x.x.x.x.x.x."); p.patB = pat ("xxxxxxxxxxxxxxxx");
+        auto& p = add ("Arp Constellation", Seq, a, b); p.patA = pat ("x.x.x.x.x.x.x.x."); p.patB = pat ("xxxxxxxxxxxxxxxx");
         seq (p, { 0, 3, 7, 12, 15, 12, 7, 3, 0, 7, 12, 19, 24, 19, 12, 7 }); p.morph = 0.3f; p.links[kMorph] = NEAR_; p.links[kCutoff] = SPEED; p.sync = true;
     }
     {   // 35. орган → с вращением и перегрузом
@@ -270,6 +270,159 @@ inline std::vector<Preset> makePresets()
         a.delay = 0; a.chorus = 0.3f; a.cutoff = 0.9f;
         b = a; b.lfoAmp = 0.5f; b.lfoRate = 5.5f; b.lfoPitch = 0.06f; b.drive = 0.45f; b.osc2Semi = 19; b.chorus = 0.7f;
         auto& p = add ("Lunar Organ", Keys, a, b); p.morph = 0.4f; p.links[kMorph] = SPEED;
+    }
+
+    // ════ ДОБАВЛЕНО ПОЗЖЕ (номера 36+; в меню стоят в своих разделах) ════
+    // ── ясные инструменты: нота слышна сразу и целиком, фактура — внутри звука ──
+    {   // 36. мягкие молоточки с тёплым телом → внутри проступает дыхание
+        Patch a = key, b = key;
+        a.pluck = 0.55f; a.damp = 0.6f; a.bDecay = 1.2f; a.osc = 0.35f; a.wave = 3; a.sub = 0.25f; a.cutoff = 0.5f; a.fEnv = 0.25f; a.fDec = 0.4f; a.atk = 0.004f; a.dec = 1.8f;
+        a.sus = 0.3f; a.rel = 1.2f; a.delay = 0.08f; a.reverb = 0.4f; a.revSize = 0.8f; a.grain = 0.08f; a.gSize = 0.25f; a.gDens = 8;
+        b = a; b.grain = 0.3f; b.cutoff = 0.62f; b.reverb = 0.55f;
+        auto& p = add ("Felt Keys", Keys, a, b); p.tableA = p.tableB = 3; p.morph = 0.3f; p.links[kMorph] = SPEED;
+    }
+    {   // 37. деревянная маримба с низом → звенит дольше
+        Patch a = key, b = key;
+        a.pluck = 0.25f; a.damp = 0.7f; a.bell = 0.75f; a.inharm = 0.18f; a.bDecay = 0.7f; a.sub = 0.45f; a.dec = 0.6f; a.sus = 0.0f; a.rel = 0.5f; a.cutoff = 0.7f;
+        a.delay = 0.1f; a.reverb = 0.3f; a.width = 0.5f;
+        b = a; b.bDecay = 1.8f; b.inharm = 0.3f; b.delay = 0.3f; b.reverb = 0.45f;
+        auto& p = add ("Deep Marimba", Keys, a, b); p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 38. чистый тянущийся тон с щипком в начале → под ним появляется хор
+        Patch a = key, b = key;
+        a.pluck = 0.3f; a.osc = 0.5f; a.wave = 2.7f; a.osc2 = 0.2f; a.osc2Semi = 12; a.detune = 0.03f; a.cutoff = 0.7f; a.atk = 0.01f; a.dec = 1.5f; a.sus = 0.75f; a.rel = 1.0f;
+        a.chorus = 0.25f; a.delay = 0.12f; a.reverb = 0.4f;
+        b = a; b.grain = 0.4f; b.gSize = 0.28f; b.gDens = 12; b.reverb = 0.55f;
+        auto& p = add ("Clear Tone", Keys, a, b); p.tableA = p.tableB = 0; p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 39. калимба → с россыпью эха
+        Patch a = key, b = key;
+        a.pluck = 0.8f; a.damp = 0.45f; a.bDecay = 0.9f; a.bell = 0.3f; a.inharm = 0.4f; a.oct = 1; a.dec = 0.8f; a.sus = 0.0f; a.rel = 0.6f; a.cutoff = 0.85f; a.delay = 0.2f;
+        a.delayTime = 0.3f; a.reverb = 0.35f;
+        b = a; b.delay = 0.45f; b.bell = 0.45f; b.reverb = 0.5f;
+        auto& p = add ("Kalimba Sky", Keys, a, b); p.morph = 0.3f; p.links[kMorph] = SPEED;
+    }
+    {   // 40. длинная струна-арфа → в хвосте звенит стекло
+        Patch a = key, b = key;
+        a.pluck = 1.0f; a.damp = 0.2f; a.bDecay = 3.0f; a.dec = 3.0f; a.sus = 0.4f; a.rel = 2.0f; a.cutoff = 0.9f; a.delay = 0.15f; a.reverb = 0.5f; a.revSize = 0.9f;
+        b = a; b.grain = 0.35f; b.gSize = 0.12f; b.gDens = 14; b.gJit = 0.6f; b.bell = 0.2f; b.inharm = 0.2f;
+        auto& p = add ("Glass Harp", Keys, a, b); p.tableA = p.tableB = 1; p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 41. старое пианино с плёнки: щипок, лёгкая расстройка и плавание → под ним струнные
+        Patch a = key, b = key;
+        a.pluck = 0.7f; a.damp = 0.4f; a.bDecay = 2.0f; a.osc = 0.2f; a.wave = 2.5f; a.detune = 0.06f; a.lfoRate = 0.7f; a.lfoPitch = 0.012f; a.cutoff = 0.6f; a.dec = 2.2f;
+        a.sus = 0.3f; a.rel = 1.2f; a.drive = 0.08f; a.delay = 0.1f; a.reverb = 0.35f; a.noise = 0.012f;
+        b = a; b.grain = 0.35f; b.gSize = 0.25f; b.gDens = 12; b.cutoff = 0.7f;
+        auto& p = add ("Tape Piano", Keys, a, b); p.tableA = p.tableB = 2; p.morph = 0.3f; p.links[kMorph] = SPEED;
+    }
+    {   // 42. удар колокольчика, за ним тянется хор
+        Patch a = key, b = key;
+        a.pluck = 0; a.bell = 0.6f; a.inharm = 0.25f; a.bDecay = 1.4f; a.grain = 0.45f; a.gSize = 0.3f; a.gDens = 12; a.atk = 0.005f; a.dec = 2.0f; a.sus = 0.7f; a.rel = 1.6f;
+        a.cutoff = 0.8f; a.reverb = 0.5f; a.delay = 0.1f;
+        b = a; b.grain = 0.7f; b.bell = 0.4f; b.oct = 1; b.reverb = 0.65f;
+        auto& p = add ("Mallet Choir", Keys, a, b); p.tableA = p.tableB = 0; p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 43. чистый поющий синус → чуть ярче и с вибрато
+        Patch a = key, b = key;
+        a.pluck = 0; a.osc = 0.6f; a.wave = 3; a.sub = 0.2f; a.cutoff = 0.85f; a.atk = 0.02f; a.dec = 0.6f; a.sus = 0.85f; a.rel = 0.5f; a.delay = 0.25f; a.reverb = 0.4f; a.fmRatio = 2;
+        b = a; b.fm = 0.25f; b.lfoRate = 5.0f; b.lfoPitch = 0.02f; b.delay = 0.35f;
+        auto& p = add ("Pure Voice", Keys, a, b); p.morph = 0.3f; p.links[kMorph] = SPEED; p.mono = true; p.glide = true;
+    }
+    // ── светлые пэды и хоры ──
+    {   // 44. светлая пила на октаву выше, открытый фильтр → сверху мерцает стекло
+        Patch a = pad, b = pad;
+        a.oct = 1; a.cutoff = 0.82f; a.detune = 0.1f; a.osc2 = 0.3f; a.osc = 0.45f; a.lfoCut = 0.08f; a.sub = 0.0f; a.fType = 0; a.atk = 0.7f; a.reverb = 0.6f;
+        b = a; b.grain = 0.4f; b.gSize = 0.09f; b.gDens = 22; b.gJit = 0.7f; b.gSpread = 0.12f; b.cutoff = 0.95f;
+        auto& p = add ("Morning Light", Pad, a, b); p.tableA = p.tableB = 1; p.morph = 0.4f; p.links[kMorph] = SPEED;
+    }
+    {   // 45. шёлковый хор → шире, с октавой сверху
+        Patch a = pad, b = pad;
+        a.osc = 0.12f; a.wave = 3; a.grain = 0.85f; a.gSize = 0.32f; a.gDens = 14; a.gPos = 0.4f; a.gJit = 0.25f; a.cutoff = 0.85f; a.atk = 0.6f; a.rel = 2.6f; a.lfoCut = 0.05f;
+        b = a; b.gSpread = 0.12f; b.osc2 = 0.2f; b.osc = 0.2f; b.width = 1.0f; b.reverb = 0.7f; b.chorus = 0.7f;
+        auto& p = add ("Silk Choir", Pad, a, b); p.tableA = p.tableB = 0; p.morph = 0.4f; p.links[kMorph] = NEAR_;
+    }
+    {   // 46. высокий хор с воздухом → растворяется в дыхании
+        Patch a = pad, b = pad;
+        a.osc = 0; a.osc2 = 0; a.grain = 0.9f; a.oct = 1; a.gSize = 0.3f; a.gDens = 12; a.cutoff = 0.9f; a.atk = 0.9f; a.rel = 3.0f; a.noise = 0.03f; a.reverb = 0.7f; a.lfoCut = 0.05f;
+        b = a; b.gJit = 0.8f; b.gDens = 20; b.noise = 0.08f; b.fType = 1.5f; b.cutoff = 0.7f; b.reso = 0.15f;
+        auto& p = add ("Angel Air", Pad, a, b); p.tableA = 0; p.tableB = 3; p.morph = 0.4f; p.links[kMorph] = TURNS;
+    }
+    {   // 47. хор и чистый синус вместе → сверху редкие колокольчики
+        Patch a = pad, b = pad;
+        a.osc = 0.3f; a.wave = 3; a.osc2 = 0.15f; a.grain = 0.6f; a.gSize = 0.3f; a.gDens = 12; a.cutoff = 0.8f; a.atk = 0.5f; a.detune = 0.04f; a.lfoCut = 0.06f;
+        b = a; b.bell = 0.5f; b.inharm = 0.3f; b.bDecay = 2.5f; b.gate = 0.3f; b.retrig = 1; b.rate = 2; b.delay = 0.3f;
+        auto& p = add ("Sky Choir", Pad, a, b); p.tableA = p.tableB = 0; p.patA = p.patB = pat ("x.....x....x...."); p.morph = 0.4f; p.links[kMorph] = SPEED;
+    }
+    {   // 48. тёплый светлый пэд с квинтой → раскрывается
+        Patch a = pad, b = pad;
+        a.wave = 2.5f; a.osc = 0.5f; a.osc2 = 0.3f; a.osc2Semi = 7; a.detune = 0.08f; a.cutoff = 0.68f; a.sub = 0.15f; a.atk = 1.0f; a.lfoCut = 0.1f;
+        b = a; b.wave = 0.8f; b.cutoff = 0.9f; b.osc2Semi = 12; b.chorus = 0.75f; b.width = 1.0f;
+        auto& p = add ("Sunrise", Pad, a, b); p.morph = 0.4f; p.links[kMorph] = PHASE;
+    }
+    {   // 49. стеклянный светлый пэд → звенит выше
+        Patch a = pad, b = pad;
+        a.osc = 0.25f; a.wave = 3; a.osc2 = 0.3f; a.osc2Semi = 12; a.grain = 0.6f; a.gSize = 0.2f; a.gDens = 14; a.cutoff = 0.88f; a.atk = 0.4f; a.lfoCut = 0.05f; a.reverb = 0.65f;
+        b = a; b.oct = 1; b.gSize = 0.1f; b.gDens = 24; b.gJit = 0.6f; b.delay = 0.25f;
+        auto& p = add ("Bright Halo", Pad, a, b); p.tableA = p.tableB = 1; p.morph = 0.4f; p.links[kMorph] = NEAR_;
+    }
+    // ── секвенции ──
+    {   // 50. светлое арпеджио щипком → гуще и с эхом
+        Patch a = key, b = key;
+        a.pluck = 0.9f; a.damp = 0.3f; a.bDecay = 0.8f; a.oct = 1; a.gate = 1.0f; a.retrig = 1; a.seqAmt = 1; a.rate = 6; a.gateLen = 0.7f; a.dec = 0.5f; a.sus = 0.4f; a.rel = 0.4f;
+        a.delay = 0.3f; a.delayTime = 0.33f; a.reverb = 0.4f;
+        b = a; b.rate = 8; b.bell = 0.3f; b.inharm = 0.3f; b.delay = 0.45f;
+        auto& p = add ("Sky Arp", Seq, a, b); p.patA = pat ("x.x.x.x.x.x.x.x."); p.patB = pat ("x.xxx.xxx.xxx.xx");
+        seq (p, { 0, 7, 12, 16, 19, 16, 12, 7, 0, 7, 12, 16, 24, 19, 16, 12 }); p.morph = 0.3f; p.links[kMorph] = NEAR_; p.sync = true;
+    }
+    {   // 51. ровная синтезаторная линия → открывается фильтр
+        Patch a = key, b = key;
+        a.pluck = 0; a.osc = 0.6f; a.wave = 1; a.pw = 0.35f; a.sub = 0.3f; a.cutoff = 0.42f; a.reso = 0.3f; a.fEnv = 0.5f; a.fDec = 0.15f; a.gate = 1.0f; a.retrig = 1; a.seqAmt = 1;
+        a.rate = 6; a.gateLen = 0.5f; a.dec = 0.25f; a.sus = 0.5f; a.rel = 0.2f; a.delay = 0.25f; a.delayTime = 0.25f;
+        b = a; b.cutoff = 0.7f; b.reso = 0.45f; b.wave = 0.3f; b.detune = 0.12f;
+        auto& p = add ("Pulse Sequence", Seq, a, b); p.patA = pat ("x.x.x.x.x.x.x.x."); p.patB = pat ("x.x.xxx.x.x.xxx.");
+        seq (p, { 0, 0, 12, 0, 7, 0, 12, 0, 0, 0, 10, 0, 7, 0, 3, 0 }); p.morph = 0.3f; p.links[kMorph] = NEAR_; p.links[kCutoff] = SPEED; p.sync = true;
+    }
+    {   // 52. колокольчики по ступеням → длиннее и стройнее
+        Patch a = key, b = key;
+        a.pluck = 0.2f; a.bell = 0.8f; a.inharm = 0.4f; a.bDecay = 1.0f; a.oct = 1; a.gate = 1.0f; a.retrig = 1; a.seqAmt = 1; a.rate = 4; a.gateLen = 0.9f; a.dec = 0.9f; a.sus = 0.3f;
+        a.rel = 0.8f; a.delay = 0.3f; a.delayTime = 0.375f; a.reverb = 0.5f;
+        b = a; b.bDecay = 2.2f; b.inharm = 0.15f; b.rate = 6; b.reverb = 0.6f;
+        auto& p = add ("Bell Pattern", Seq, a, b); p.patA = pat ("x..x..x.x..x..x."); p.patB = pat ("x.xx.xx.x.xx.xx.");
+        seq (p, { 0, 0, 0, 7, 0, 0, 12, 0, 5, 0, 0, 7, 0, 0, 12, 0 }); p.morph = 0.3f; p.links[kMorph] = PHASE; p.sync = true;
+    }
+    // ── эффекты ──
+    {   // 53. ветер-подъём: шум в полосе, переход ведёт его вверх
+        Patch a = pad, b = pad;
+        a.osc = 0; a.osc2 = 0; a.noise = 0.8f; a.fType = 1; a.reso = 0.55f; a.cutoff = 0.25f; a.keyTrack = 0.5f; a.atk = 0.8f; a.rel = 2.0f; a.lfoCut = 0.1f; a.delay = 0.2f;
+        b = a; b.cutoff = 0.92f; b.reso = 0.7f; b.delay = 0.4f;
+        auto& p = add ("Riser Wind", Fx, a, b); p.morph = 0.2f; p.links[kMorph] = SPEED; p.links[kWidth] = SIDE;
+    }
+    {   // 54. глубокий дрон → гудит и рычит
+        Patch a = pad, b = pad;
+        a.osc = 0.3f; a.sub = 0.8f; a.oct = -2; a.detune = 0.2f; a.cutoff = 0.35f; a.fm = 0.1f; a.fmRatio = 0.5f; a.atk = 2.0f; a.rel = 4.0f; a.lfoCut = 0.3f; a.lfoRate = 0.07f;
+        b = a; b.fm = 0.7f; b.fmRatio = 1.5f; b.cutoff = 0.55f; b.drive = 0.4f; b.noise = 0.1f;
+        auto& p = add ("Deep Drone", Fx, a, b); p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 55. удар с длинным эхом → эхо разрастается
+        Patch a = perc, b = perc;
+        a.gate = 0; a.retrig = 0; a.dTune = 0.3f; a.dSweep = 0.7f; a.dDecay = 0.5f; a.dNoise = 0.3f; a.dec = 0.6f; a.rel = 0.6f; a.delay = 0.5f; a.delayTime = 0.45f; a.reverb = 0.6f;
+        a.revSize = 0.95f; a.width = 0.9f;
+        b = a; b.delay = 0.8f; b.reverb = 0.8f; b.dNoise = 0.6f; b.drive = 0.3f;
+        auto& p = add ("Impact Echo", Fx, a, b); p.morph = 0.3f; p.links[kMorph] = NEAR_;
+    }
+    {   // 56. радиопыль: шум вспышками → чаще и звонче
+        Patch a = pad, b = pad;
+        a.osc = 0; a.osc2 = 0; a.noise = 0.7f; a.fType = 1.2f; a.reso = 0.6f; a.cutoff = 0.6f; a.keyTrack = 1.0f; a.atk = 0.005f; a.rel = 0.3f; a.gate = 1.0f; a.rate = 9; a.gateLen = 0.3f;
+        a.delay = 0.35f; a.delayTime = 0.2f; a.reverb = 0.3f;
+        b = a; b.rate = 14; b.cutoff = 0.8f; b.reso = 0.8f; b.gateLen = 0.2f;
+        auto& p = add ("Radio Dust", Fx, a, b); p.patA = pat ("x..x.x...x..x.x."); p.patB = pat ("xx.xxx.x.xx.xxx."); p.morph = 0.3f; p.links[kMorph] = SPEED;
+    }
+    {   // 57. мерцающее стекло, плывущее по высоте → осыпается вниз
+        Patch a = pad, b = pad;
+        a.osc = 0; a.osc2 = 0; a.grain = 0.9f; a.oct = 1; a.gSize = 0.08f; a.gDens = 26; a.gJit = 0.9f; a.gSpread = 0.25f; a.cutoff = 0.95f; a.atk = 0.3f; a.rel = 3.0f;
+        a.lfoRate = 0.3f; a.lfoPitch = 0.03f; a.delay = 0.4f; a.reverb = 0.7f;
+        b = a; b.oct = 0; b.gSpread = 0.6f; b.gSize = 0.14f; b.lfoPitch = 0.12f;
+        auto& p = add ("Shimmer Fall", Fx, a, b); p.tableA = p.tableB = 1; p.morph = 0.3f; p.links[kMorph] = TURNS;
     }
     // выравнивание громкости состояний А и Б (замер tools: orbit render): множители к level
     static const float kTrim[][2] {
@@ -300,7 +453,7 @@ inline Controls defaultControls (const Preset& p)
 
 inline const char* familyName (int f)
 {
-    static const char* const n[] { "Pads", "Bass", "Rhythm", "Keys & Seq" };
+    static const char* const n[] { "Pads", "Bass", "Rhythm", "Keys", "Seq", "FX" };
     return f >= 0 && f < kFamilies ? n[f] : "";
 }
 } // namespace orbit

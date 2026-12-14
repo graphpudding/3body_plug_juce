@@ -33,3 +33,25 @@
         { 0.349f, 0.301f }, // 33 Glass Keys
         { 3.897f, 2.736f }, // 34 Arp Constellation
         { 0.404f, 0.219f }, // 35 Lunar Organ
+        { 0.758f, 0.653f }, // 36 Felt Keys
+        { 0.473f, 0.508f }, // 37 Deep Marimba
+        { 0.940f, 0.701f }, // 38 Clear Tone
+        { 1.078f, 0.868f }, // 39 Kalimba Sky
+        { 0.807f, 0.817f }, // 40 Glass Harp
+        { 1.693f, 1.442f }, // 41 Tape Piano
+        { 0.624f, 0.489f }, // 42 Mallet Choir
+        { 0.916f, 0.842f }, // 43 Pure Voice
+        { 0.947f, 0.872f }, // 44 Morning Light
+        { 0.674f, 0.634f }, // 45 Silk Choir
+        { 0.710f, 5.346f }, // 46 Angel Air
+        { 0.724f, 0.844f }, // 47 Sky Choir
+        { 0.830f, 0.606f }, // 48 Sunrise
+        { 0.822f, 0.908f }, // 49 Bright Halo
+        { 1.379f, 1.054f }, // 50 Sky Arp
+        { 0.544f, 1.244f }, // 51 Pulse Sequence
+        { 0.762f, 0.729f }, // 52 Bell Pattern
+        { 5.146f, 0.721f }, // 53 Riser Wind
+        { 0.465f, 0.246f }, // 54 Deep Drone
+        { 0.347f, 0.289f }, // 55 Impact Echo
+        { 2.683f, 1.487f }, // 56 Radio Dust
+        { 0.970f, 0.750f }, // 57 Shimmer Fall

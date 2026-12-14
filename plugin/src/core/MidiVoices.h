@@ -156,6 +156,7 @@ private:
         double ring = 0;        // координата кольца: кольцо k — [k, k+1)
         int lastRing = 0;       // последнее кольцо поля
         int root = 48, scale = 0;
+        int transpose = 0;      // сдвиг нот тела, полутоны
         int layout = -1;        // раскладка колец (3Body MIDI): номер носителя или kSpaceLayout
         double pitch = 0;       // пустота: нота космоса
         double proximity = 0;   // 0…1

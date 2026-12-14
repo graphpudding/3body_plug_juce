@@ -140,7 +140,11 @@ private:
 
     std::unique_ptr<juce::VBlankAttachment> vblank; // 3Body MIDI: перерисовка в такт монитору
     // 3Body MIDI: честный замер — сколько раз в секунду рисуется окно и сколько стоит весь paint
-    int paintsPerSec = 0, paintCounter = 0;
+    int paintsPerSec = 0, paintCounter = 0, reusedPerSec = 0, reusedCounter = 0;
+    double lastTickRepaint = 0, lastFrameAt = 0; // ограничение частоты кадров сцены
+    double procCpuLast = 0, procCpuAt = 0, procCores = 0; // замер: ядер процессора на всё приложение
+    bool frameReady = false;                     // в frame лежит готовый кадр 3D — его можно показать ещё раз
+    double frameInterval() const;                // мс между кадрами сцены (0 — без ограничения)
     double paintMsAvg = 0, paintAccum = 0, paintWindowStart = 0;
     juce::Image frame, bloomImage;
     juce::Rectangle<int> sceneArea;

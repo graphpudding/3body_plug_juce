@@ -218,9 +218,13 @@ private:
     juce::Rectangle<float> resetArea() const { return { 86.0f, 11.0f, 30.0f, 30.0f }; }
     void timerCallback() override
     {
-        if (spinLeft > 0) spinLeft = juce::jmax (0.0f, spinLeft - 0.06f);
-        repaint();
+        // перерисовка — только когда есть что менять: кнопки стоят на месте почти всегда
+        const bool spinning = spinLeft > 0;
+        if (spinning) spinLeft = juce::jmax (0.0f, spinLeft - 0.06f);
+        const float rv = run != nullptr ? run->getValue() : 0.0f;
+        if (spinning || rv != lastRun || hot != lastHot) { lastRun = rv; lastHot = hot; repaint(); }
     }
+    float lastRun = -1.0f; int lastHot = -2;
 
     ThreeBodyMidiProcessor& processor;
     juce::RangedAudioParameter* run = nullptr;

@@ -41,7 +41,7 @@ constexpr int kTables = 4;
 constexpr float kTableNote = 48.0f; // высота записи в таблицах — C3
 
 enum Knob { kReverb = 0, kDelay, kRhythm, kMorph, kDrive, kChorus, kAttack, kRelease, kCutoff, kWidth };
-enum Family { Pad = 0, Bass, Rhythm, Keys, kFamilies };
+enum Family { Pad = 0, Bass, Rhythm, Keys, Seq, Fx, kFamilies };
 
 // Одно состояние инструмента. Только float: переход А→Б — покомпонентная смесь.
 struct Patch
