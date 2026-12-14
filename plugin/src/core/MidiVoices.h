@@ -113,6 +113,7 @@ struct BodyVoiceInfo
     static constexpr int kMaxNotes = 4;
     int noteCount = 0;
     float pitches[kMaxNotes] {};
+    bool fromSpace[kMaxNotes] {}; // нота из Space (заливка, кольца, пустота), а не из поля носителя
 
     std::uint32_t channelMask = 0; // каналы, на которых сейчас звучат ноты тела (бит ch, 1…16)
     std::uint32_t sourceMask = 0;  // откуда: бит носителя; бит 31 — Space

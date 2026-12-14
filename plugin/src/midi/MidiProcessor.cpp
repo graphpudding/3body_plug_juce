@@ -862,8 +862,13 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
                 if ((s.orbitAround & (1u << j)) && sys[j].role == tb::Role::Carrier && tb::octaveFieldRadius (sys[j]) > 0
                     && sys[j].mass > best) { best = sys[j].mass; b.ringCarrier = j; }
         }
-        b.noteCount = juce::jmin (info.noteCount, 4);
-        for (int k = 0; k < b.noteCount; ++k) b.pitches[k] = info.pitches[k];
+        // подписи у тела — только ноты, которые оно берёт в полях носителей. Ноты Space (заливка, кольца) звучат
+        // отдельно и к телу не приписываются: иначе кажется, будто тело играет интервал
+        b.noteCount = 0;
+        for (int k = 0; k < juce::jmin (info.noteCount, 4); ++k)
+            if (! info.fromSpace[k]) b.pitches[b.noteCount++] = info.pitches[k];
+        if (info.noteCount > 0 && b.noteCount == 0) b.sounding = false; // звучит только Space — у тела подписи нет
+        else if (b.noteCount > 0) b.pitch = b.pitches[0];
         b.channelMask = info.channelMask;
         b.sourceMask = info.sourceMask;
     }

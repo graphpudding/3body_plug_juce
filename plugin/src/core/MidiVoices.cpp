@@ -560,8 +560,9 @@ void MidiVoices::update (const BodySystem& sys, const MidiVoiceParams& p, double
         while (pos > 0 && px[pos - 1] < t.proximity) --pos;
         if (pos >= BodyVoiceInfo::kMaxNotes) continue;
         const int last = std::min (info.noteCount, BodyVoiceInfo::kMaxNotes - 1);
-        for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; px[j] = px[j - 1]; }
+        for (int j = last; j > pos; --j) { info.pitches[j] = info.pitches[j - 1]; info.fromSpace[j] = info.fromSpace[j - 1]; px[j] = px[j - 1]; }
         info.pitches[pos] = (float) v->note;
+        info.fromSpace[pos] = t.source >= kMaxBodies;
         px[pos] = t.proximity;
         info.noteCount = std::min (info.noteCount + 1, BodyVoiceInfo::kMaxNotes);
         info.channelMask |= 1u << v->channel;
