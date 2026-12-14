@@ -8,9 +8,7 @@
 #include "MidiProcessor.h"
 #include "ui/Theme.h"
 #include "ui/SceneView.h"
-#if THREEBODY_FILAMENT
  #include "ui3d/Celestial.h"
-#endif
 
 class BodyDrum : public juce::Component, private juce::Timer
 {
@@ -230,12 +228,10 @@ private:
     juce::Colour bodyTint (int i) const
     {
         const auto& b = processor.getBaseSystem()[i];
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return juce::Colour::fromFloatRGBA (lib.assets[(size_t) a].glowColour[0], lib.assets[(size_t) a].glowColour[1],
                                                     lib.assets[(size_t) a].glowColour[2], 1.0f);
-#endif
         return juce::Colour::fromFloatRGBA (b.color[0], b.color[1], b.color[2], 1.0f);
     }
 
@@ -303,11 +299,9 @@ private:
     // тело на сцене — корабль или спутник (ассет библиотеки из раздела кораблей)
     bool isShip (int i) const
     {
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return lib.assets[(size_t) a].cat == celestial::Cat::Ship;
-#endif
         juce::ignoreUnused (i);
         return false;
     }
@@ -315,11 +309,9 @@ private:
     // тело на сцене — астероид (модель-камень из библиотеки)
     bool isRock (int i) const
     {
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return lib.assets[(size_t) a].rock;
-#endif
         juce::ignoreUnused (i);
         return false;
     }
@@ -327,11 +319,9 @@ private:
     // тело на сцене — чёрная дыра
     bool isHole (int i) const
     {
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return lib.assets[(size_t) a].hole;
-#endif
         juce::ignoreUnused (i);
         return false;
     }
@@ -358,11 +348,9 @@ private:
     // какой камень у тела: 0 — пара, 1 — большой, 2 — малый (по ассету библиотеки)
     int rockVariant (int i) const
     {
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return lib.assets[(size_t) a].rocks >= 2 ? 0 : lib.assets[(size_t) a].id.endsWith ("_02") ? 2 : 1;
-#endif
         juce::ignoreUnused (i);
         return 1;
     }
@@ -371,7 +359,6 @@ private:
     // не были одинаковыми: свой снимок на вид камня, малый — мельче, и у каждого тела свой поворот (и отражение).
     static void drawRockIcon (juce::Graphics& g, juce::Rectangle<float> r, float alpha, int variant, int index)
     {
-#if THREEBODY_FILAMENT
         static const juce::Image imgs[3] {
             juce::ImageFileFormat::loadFrom (S3DData::drum_rock_png, (size_t) S3DData::drum_rock_pngSize),
             juce::ImageFileFormat::loadFrom (S3DData::drum_rock_big_png, (size_t) S3DData::drum_rock_big_pngSize),
@@ -390,7 +377,6 @@ private:
                                              .scaled (flip ? -sc : sc, sc).rotated (turn).translated (r.getCentreX(), r.getCentreY()));
             return;
         }
-#endif
         juce::ignoreUnused (variant, index);
         g.setColour (juce::Colour (0xff8a8f9c).withAlpha (alpha));
         g.fillEllipse (r.reduced (r.getWidth() * 0.2f));
@@ -399,11 +385,9 @@ private:
     // номер аппарата в библиотеке (spacecraft_NN) — у разных аппаратов разные значки
     int shipNumber (int i) const
     {
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok())
             if (const int a = scene.bodyAssetIndex (i); a >= 0 && a < (int) lib.assets.size())
                 return lib.assets[(size_t) a].id.getTrailingIntValue();
-#endif
         juce::ignoreUnused (i);
         return 0;
     }
@@ -562,9 +546,7 @@ private:
     const juce::Image& iconFor (int i)
     {
         int asset = -1;
-#if THREEBODY_FILAMENT
         asset = scene.bodyAssetIndex (i);
-#endif
         auto& slot = icons[(size_t) juce::jlimit (0, tb::kMaxBodies - 1, i)];
         const auto tint = bodyTint (i);
         if (slot.image.isValid() && slot.asset == asset && slot.tint == tint) return slot.image;
@@ -572,7 +554,6 @@ private:
         slot.tint = tint;
         juce::Image tex;
         bool star = false;
-#if THREEBODY_FILAMENT
         if (const auto& lib = celestial::Library::get(); lib.ok() && asset >= 0 && asset < (int) lib.assets.size())
         {
             const auto& A = lib.assets[(size_t) asset];
@@ -581,7 +562,6 @@ private:
                 tex = juce::ImageFileFormat::loadFrom (A.surface).rescaled (512, 256, juce::Graphics::highResamplingQuality)
                           .convertedToFormat (juce::Image::ARGB);
         }
-#endif
         const int S = 192;
         juce::Image out (juce::Image::ARGB, S, S, true);
         juce::Image::BitmapData dst (out, juce::Image::BitmapData::writeOnly);

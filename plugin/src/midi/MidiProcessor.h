@@ -14,10 +14,6 @@
 #include "core/OrbitControl.h"
 #include "ui/SceneSource.h"
 
-#if THREEBODY_CLAP
- #include <clap-juce-extensions/clap-juce-extensions.h>
- #include "ClapNotes.h"
-#endif
 
 // Правки тел поверх сценария — источник правды на message thread.
 struct MidiSystemConfig
@@ -63,19 +59,8 @@ class SoundBank;
 class ThreeBodyMidiProcessor : public juce::AudioProcessor,
                                public juce::ChangeBroadcaster,
                                public SceneSource
-#if THREEBODY_CLAP
-                             , public clap_juce_extensions::clap_juce_audio_processor_capabilities
-#endif
 {
 public:
-#if THREEBODY_CLAP
-    // CLAP: подтяжка — note expression «Tuning» вместо pitch bend, без диапазона бенда.
-    bool supportsOutboundEvents() override { return true; }
-    bool supportsNoteDialectClap (bool) override { return true; }
-    bool prefersNoteDialectClap (bool isInput) override { return ! isInput; }
-    void addOutboundEventsToQueue (const clap_output_events* out, const juce::MidiBuffer& midi, int offset) override
-    { clapNotes.translate (out, midi, offset, kBendRange); }
-#endif
 
     static constexpr int kBendRange = 1; // ±1: подтяжка внутри кольца; плагин сам шлёт синту RPN 0
 
@@ -150,8 +135,13 @@ public:
     // Выделенное тело (вид "selected"; −1 — самое тяжёлое): им управляет блок слева.
     int selectedBody();
     // проверка встроенного звука (живой режим и значок «звук выключен»)
+#if THREEBODY_SOUND
     float takeSoundPeak() noexcept { return soundPeakHold.exchange (0.0f); }
     int soundNoteCount() const noexcept { return soundNotes.load(); }
+#else
+    float takeSoundPeak() noexcept { return 0.0f; }
+    int soundNoteCount() const noexcept { return 0; }
+#endif
     void selectBody (int i);
 
     // ── SceneSource ──
@@ -255,7 +245,4 @@ private:
     SceneSnapshot snapshot;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThreeBodyMidiProcessor)
-#if THREEBODY_CLAP
-    ClapNoteTranslator clapNotes;
-#endif
 };

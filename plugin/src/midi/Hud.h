@@ -232,7 +232,7 @@ private:
 class ViewIcons : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    enum Icon { Rings = 0, Scene3D, Camera, Settings, SceneDev, StarDev, NumIcons };
+    enum Icon { Rings = 0, Settings, SceneDev, StarDev, NumIcons };
 
     ViewIcons (ThreeBodyMidiProcessor& p, bool devIcons) : processor (p), dev (devIcons)
     {
@@ -255,9 +255,7 @@ public:
             const auto r = area (k);
             const auto c = r.getCentre();
             const Icon id = iconAt (k);
-            const bool on = id == Rings ? (bool) view.getProperty ("rings", true)
-                          : id == Scene3D ? (bool) view.getProperty ("scene3d", true)
-                          : id == Camera ? (int) view.getProperty ("follow", -2) != -2 : false;
+            const bool on = id == Rings ? (bool) view.getProperty ("rings", true) : false;
             const bool hot = k == hover;
             const auto base = on ? hud::green : juce::Colour (0xff1a2748);
             juce::ColourGradient fill (base.brighter (hot ? 0.3f : 0.0f).withAlpha (on ? 0.30f : 0.62f), c.x, r.getY(),
@@ -272,26 +270,6 @@ public:
                 case Rings: // кольца нот: вложенные окружности
                     for (float rr : { 3.0f, 6.5f, 10.0f }) g.drawEllipse (c.x - rr, c.y - rr, rr * 2, rr * 2, 1.2f);
                     break;
-                case Scene3D: // 3D: шар с параллелью и меридианом
-                {
-                    g.drawEllipse (c.x - 9.0f, c.y - 9.0f, 18.0f, 18.0f, 1.3f);
-                    g.drawEllipse (c.x - 9.0f, c.y - 3.5f, 18.0f, 7.0f, 1.0f);
-                    g.drawEllipse (c.x - 3.5f, c.y - 9.0f, 7.0f, 18.0f, 1.0f);
-                    break;
-                }
-                case Camera: // камера: прицел; точка в центре — следит за телом, крест — центр масс
-                {
-                    const int follow = (int) view.getProperty ("follow", -2);
-                    g.drawEllipse (c.x - 8.0f, c.y - 8.0f, 16.0f, 16.0f, 1.3f);
-                    for (int q = 0; q < 4; ++q)
-                    {
-                        const float a = (float) q * juce::MathConstants<float>::halfPi;
-                        g.drawLine (c.x + std::cos (a) * 6.0f, c.y + std::sin (a) * 6.0f, c.x + std::cos (a) * 11.0f, c.y + std::sin (a) * 11.0f, 1.3f);
-                    }
-                    if (follow == -3) g.fillEllipse (c.x - 2.5f, c.y - 2.5f, 5.0f, 5.0f);
-                    else if (follow == -4) { g.drawLine (c.x - 3.0f, c.y, c.x + 3.0f, c.y, 1.3f); g.drawLine (c.x, c.y - 3.0f, c.x, c.y + 3.0f, 1.3f); }
-                    break;
-                }
                 case Settings: // общие настройки: шестерёнка
                 {
                     juce::Path gear;
@@ -339,8 +317,7 @@ public:
         if (h != hover)
         {
             hover = h;
-            static const char* const tips[] { "Note rings and note names on the scene", "3D scene (off: 2D scheme)",
-                                              "Camera: scene centre / selected body / centre of mass",
+            static const char* const tips[] { "Note rings and note names on the scene",
                                               "Settings: default scale and root, MIDI output, sound, mass & speed", "Scene look (dev)", "Star look (dev)" };
             setTooltip (h >= 0 ? tips[(int) iconAt (h)] : "");
             repaint();
@@ -356,13 +333,6 @@ public:
             switch (iconAt (k))
             {
                 case Rings:   view.setProperty ("rings", ! (bool) view.getProperty ("rings", true), nullptr); break;
-                case Scene3D: view.setProperty ("scene3d", ! (bool) view.getProperty ("scene3d", true), nullptr); break;
-                case Camera:
-                {
-                    const int f = (int) view.getProperty ("follow", -2); // −2 центр сцены → −3 выделенное тело → −4 центр масс
-                    view.setProperty ("follow", f == -2 ? -3 : f == -3 ? -4 : -2, nullptr);
-                    break;
-                }
                 case Settings: case SceneDev: case StarDev: if (onDev) onDev (iconAt (k)); return;
                 case NumIcons: break;
             }
@@ -373,7 +343,7 @@ public:
     }
 
 private:
-    int count() const { return dev ? 6 : 4; }
+    int count() const { return dev ? 4 : 2; }
 public:
     juce::Rectangle<int> iconBounds (Icon i) const { return area ((int) i).toNearestInt(); }
 private:

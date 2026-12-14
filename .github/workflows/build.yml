@@ -1,8 +1,7 @@
 name: Build
 
 # Release builds of ThreeBody MIDI (before 0.3.1: "3Body MIDI") for Windows, macOS and Linux, each packed into an installer.
-# ThreeBody MIDI is the 3D plugin now (VST3 only, no CLAP; 3Body Pad, the Standalone with the dev panel
-# and the old 2D build are development tools, built locally): the scene on Filament and the built-in
+# Only the VST3 of ThreeBody MIDI (3Body Pad and the Standalone with the dev panel are built locally): the scene on Filament and the built-in
 # synths from plugin/third_party/space_synts (THREEBODY_REQUIRE_SOUND: no synths, no build).
 #
 #   Windows  -> Inno Setup .exe      MSVC, Filament lib/x86_64/mt, Vulkan
@@ -111,7 +110,6 @@ jobs:
           -DJUCE_DIR="$GITHUB_WORKSPACE/JUCE"
           -DCMAKE_BUILD_TYPE=Release
           -DCOPY_AFTER_BUILD=OFF
-          -DTHREEBODY_FILAMENT=ON
           -DTHREEBODY_REQUIRE_SOUND=ON
           "-DFILAMENT_DIR=$GITHUB_WORKSPACE/filament"
           ${{ matrix.extra }}

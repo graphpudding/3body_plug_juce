@@ -48,7 +48,7 @@ private:
     SystemButton systemButton;   // слева сверху: текущая система, клик — меню систем поверх сцены
     TimeStrip timeStrip;         // сверху по центру: скорость времени
     Transport transport;         // под сценой по центру: play / pause, reset
-    ViewIcons viewIcons;         // справа сверху: кольца нот, 3D, камера, dev-окна
+    ViewIcons viewIcons;         // справа сверху: кольца нот, настройки, dev-окна
     juce::TooltipWindow tooltips { this, 600 };
     SynthCorner synthCorner;     // правый нижний угол: синт выделенного извлекателя
     SystemPicker systemPicker;

@@ -128,8 +128,8 @@ public:
             }
 
             // ручка: корпус, дуга значения, указатель
-            juce::ColourGradient body (juce::Colour (0xff2c3963), c.x, c.y - R, juce::Colour (0xff10172c), c.x, c.y + R, false);
-            g.setGradientFill (body);
+            juce::ColourGradient knobFill (juce::Colour (0xff2c3963), c.x, c.y - R, juce::Colour (0xff10172c), c.x, c.y + R, false);
+            g.setGradientFill (knobFill);
             g.fillEllipse (c.x - R + 5.0f, c.y - R + 5.0f, (R - 5.0f) * 2, (R - 5.0f) * 2);
             juce::Path track, val;
             track.addCentredArc (c.x, c.y, R, R, 0.0f, a0, a1, true);

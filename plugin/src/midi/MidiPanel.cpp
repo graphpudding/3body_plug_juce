@@ -5,10 +5,8 @@
 #if THREEBODY_SOUND
  #include "SoundBank.h"
 #endif
-#if THREEBODY_FILAMENT
  #include "ui3d/DevStarWindow.h"
  #include "ui3d/DevSceneWindow.h"
-#endif
 
 namespace {
 constexpr int kPad = 14;
@@ -28,7 +26,7 @@ void styleSlider (juce::Slider& s)
 class MidiPanel::BodyCard : public juce::Component
 {
 public:
-    struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; juce::String group;
+    struct Row { juce::String label; juce::Component* comp; int h = kCtrlH; bool wide = false; juce::String group {};
                  bool breakBefore = false; int span = 1; int labelW = -1; };
     BodyCard (ThreeBodyMidiProcessor& p, int index, const tb::Body& pristine, bool advanced)
         : processor (p), idx (index)
@@ -524,13 +522,13 @@ public:
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.drawText (routesTitle.toUpperCase(), x + 8, y, cw - 16, 16, juce::Justification::centredLeft);
             y += 18;
-            for (const auto& r : routes)
+            for (const auto& route : routes)
             {
-                g.setColour (r.dot.withAlpha (r.active ? 1.0f : 0.5f));
+                g.setColour (route.dot.withAlpha (route.active ? 1.0f : 0.5f));
                 g.fillEllipse ((float) x + 10.0f, (float) y + 4.0f, 8.0f, 8.0f);
-                g.setColour (r.active ? theme::text : theme::dim);
-                g.setFont (juce::FontOptions (12.0f, r.active ? juce::Font::bold : juce::Font::plain));
-                g.drawFittedText (r.text, x + 24, y, cw - 32, 16, juce::Justification::centredLeft, 1, 0.7f);
+                g.setColour (route.active ? theme::text : theme::dim);
+                g.setFont (juce::FontOptions (12.0f, route.active ? juce::Font::bold : juce::Font::plain));
+                g.drawFittedText (route.text, x + 24, y, cw - 32, 16, juce::Justification::centredLeft, 1, 0.7f);
                 y += 16;
             }
         }
@@ -917,7 +915,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     }
     if (! kHud)
     {
-#if THREEBODY_FILAMENT
     // три меню сцен: списки Planets и Math (раскладывает dev-панель Scene) и Old — всё остальное
     addAndMakeVisible (planetsBox);
     rows.push_back ({ Row::Labelled, "Planets", &planetsBox });
@@ -925,10 +922,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     rows.push_back ({ Row::Labelled, "Math", &mathBox });
     addAndMakeVisible (scenarioBox);
     rows.push_back ({ Row::Labelled, "Old", &scenarioBox });
-#else
-    addAndMakeVisible (scenarioBox);
-    rows.push_back ({ Row::Labelled, "Scenario", &scenarioBox });
-#endif
 
     }
     playButton.setClickingTogglesState (true);
@@ -946,16 +939,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     // ── вид ── (в HUD — значки справа сверху; кнопки остаются невидимыми носителями действий dev-окон)
     const size_t viewFrom = rows.size();
     header ("View");
-    cameraBox.onChange = [this]
-    {
-        const int id = cameraBox.getSelectedId();
-        if (id <= 0) return;
-        processor.getViewState().setProperty ("follow", id == 2 ? -3 : id == 3 ? -4 : -2, nullptr); // −2 центр сцены, −3 выделенное тело, −4 центр масс
-        if (onViewChanged) onViewChanged();
-    };
-    cameraBox.setTooltip ("Camera: the scene centre (fixed, grid origin), the centre of mass of the system or the selected body");
-    addAndMakeVisible (cameraBox);
-    rows.push_back ({ Row::Labelled, "Camera", &cameraBox });
     // кольца нот на сцене: вкл / выкл (вместе с подписями нот колец)
     ringsButton.setToggleState ((bool) processor.getViewState().getProperty ("rings", true), juce::dontSendNotification);
     ringsButton.setTooltip ("Show the note rings and their note names on the scene");
@@ -966,17 +949,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     };
     addAndMakeVisible (ringsButton);
     rows.push_back ({ Row::Single, {}, &ringsButton });
-#if THREEBODY_FILAMENT
-    // ветка test_3d: сцена на Filament (PBR, тени); выкл — прежняя 2D
-    scene3dButton.setToggleState ((bool) processor.getViewState().getProperty ("scene3d", true), juce::dontSendNotification);
-    scene3dButton.setTooltip ("Test: 3D scene on Filament (lit planets, shadows). Off: the 2D scheme");
-    scene3dButton.onClick = [this]
-    {
-        processor.getViewState().setProperty ("scene3d", scene3dButton.getToggleState(), nullptr);
-        if (onViewChanged) onViewChanged();
-    };
-    addAndMakeVisible (scene3dButton);
-    rows.push_back ({ Row::Single, {}, &scene3dButton });
     // dev: облик звезды — только в Standalone
     if (processor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
@@ -1000,7 +972,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     };
     addAndMakeVisible (sceneDevButton);
     rows.push_back ({ Row::Single, {}, &sceneDevButton });
-#endif
     if (kHud)
     {
         for (size_t i = viewFrom; i < rows.size(); ++i)
@@ -1105,7 +1076,6 @@ void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*)
 void MidiPanel::fillScenarioBox()
 {
     std::vector<bool> listed ((size_t) tb::kNumScenarios, false);
-#if THREEBODY_FILAMENT
     const auto& vis = celestial::Visuals::get();
     for (const auto& [box, l] : { std::pair { &planetsBox, &vis.planets }, std::pair { &mathBox, &vis.math } })
     {
@@ -1118,7 +1088,6 @@ void MidiPanel::fillScenarioBox()
             }
     }
     shownListsGen = vis.listsGeneration();
-#endif
     scenarioBox.clear (juce::dontSendNotification);
     juce::String head;   // заголовок раздела — перед первой его сценой (раздел, где всё разобрано, не показывается)
     for (int i = 0; i < tb::kNumScenarios; ++i)
@@ -1151,9 +1120,7 @@ void MidiPanel::showScenario()
 void MidiPanel::timerCallback()
 {
     processor.copySnapshot (snap);
-#if THREEBODY_FILAMENT
     if (celestial::Visuals::get().listsGeneration() != shownListsGen) fillScenarioBox(); // списки правят в dev-панели
-#endif
     // клик по телу на сцене выделяет его — показать его карточку
     if (processor.selectedBody() != shownBody)
     {
@@ -1199,19 +1166,8 @@ void MidiPanel::refreshSystemControls()
     if (onViewChanged) onViewChanged();
 }
 
-void MidiPanel::refreshCameraBox()
-{
-    cameraBox.clear (juce::dontSendNotification);
-    cameraBox.addItem ("Scene centre", 1);
-    cameraBox.addItem ("Centre of mass", 3);
-    cameraBox.addItem ("Selected body", 2);
-    const int follow = processor.getViewState().getProperty ("follow", -2);
-    cameraBox.setSelectedId (follow == -3 ? 2 : follow == -4 ? 3 : 1, juce::dontSendNotification);
-}
-
 void MidiPanel::rebuildBodies()
 {
-    refreshCameraBox();
     // сменилось тело или его роль — прежний вид панели плавно гаснет поверх нового, новый всплывает веером
     int key = processor.selectedBody() * 16;
     {
@@ -1476,10 +1432,8 @@ void MidiPanel::resized()
     layoutRows();
 }
 
-#if THREEBODY_FILAMENT
 juce::Component* MidiPanel::openSceneDev()
 {
     if (sceneDevButton.onClick) sceneDevButton.onClick();
     return sceneDevWindow != nullptr ? sceneDevWindow->getContentComponent() : nullptr;
 }
-#endif

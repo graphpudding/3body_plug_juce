@@ -85,7 +85,7 @@ void SceneView::syncFromViewState()
     topView = v.getProperty ("topView", false);
     showRings = v.getProperty ("rings", true);
 #if THREEBODY_FILAMENT
-    use3d = v.getProperty ("scene3d", true) && std::getenv ("THREEBODY_FORCE2D") == nullptr;
+    use3d = std::getenv ("THREEBODY_FORCE2D") == nullptr;
 #endif
     const int len = v.getProperty ("trailLength", 260);
     alpha = (float) (double) v.getProperty ("camAlpha", (double) alpha);
@@ -93,7 +93,6 @@ void SceneView::syncFromViewState()
     radius = (float) (double) v.getProperty ("camRadius", (double) radius);
     if (processor.cameraControls())
     {
-        follow = v.getProperty ("follow", -2);
         trailScale = juce::jlimit (0.0, 2.0, (double) v.getProperty ("trailScale", 1.0));
     }
     if (len != trailLength)
@@ -143,7 +142,9 @@ void SceneView::timerCallback()
         for (auto& t : lastTargetA) t = 0; // новая система — ручки на месте, призрак не нужен
         for (auto& t : orbitShowUntil) t = 0;
         clearTrails();
+#if THREEBODY_FILAMENT
         pathPeriod.fill (0.0);
+#endif
     }
 
     // новая точка следа — только если время симуляции шло (на паузе след стоит).
@@ -1212,8 +1213,8 @@ void SceneView::liveTick()
     camSway = cam.sway.or_ (0.0f);
     camSwayPeriod = juce::jmax (1.0f, cam.swayPeriod.or_ (20.0f));
     swayOffset = camSway != 0.0f ? camSway * (float) std::sin (juce::MathConstants<double>::twoPi * nowMs / 1000.0 / (double) camSwayPeriod) : 0.0f;
-    // за чем смотрит камера: записано у сцены — так, иначе — как выбрано в панели (Camera)
-    follow = cam.follow.set ? juce::roundToInt (cam.follow.v) : (int) processor.getViewState().getProperty ("follow", -2);
+    // за чем смотрит камера: записано у сцены — так, иначе — центр сцены
+    follow = cam.follow.set ? juce::roundToInt (cam.follow.v) : -2;
 
     // кадр по запросу: в файле поменяли "snap"
     if (! liveInit) liveSnap = vis.snap;

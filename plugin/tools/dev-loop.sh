@@ -52,7 +52,7 @@ launch() {
 }
 
 echo "== configure (live folder: $LIVE)"
-CC=clang CXX=clang++ cmake -S plugin -B "$BUILD" -DTHREEBODY_FILAMENT=ON -DCMAKE_BUILD_TYPE=Release \
+CC=clang CXX=clang++ cmake -S plugin -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DTHREEBODY_LIVE_DIR="$LIVE" > "$LIVE/configure.log" 2>&1 \
     || { echo "configure failed, see $LIVE/configure.log"; tail -20 "$LIVE/configure.log"; exit 1; }
 

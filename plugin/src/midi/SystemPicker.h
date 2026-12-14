@@ -8,9 +8,7 @@
 #include "core/Simulation.h"
 #include "core/Scenarios.h"
 #include "ui/Theme.h"
-#if THREEBODY_FILAMENT
  #include "ui3d/Celestial.h"
-#endif
 
 namespace sysui {
 
@@ -395,7 +393,6 @@ private:
     {
         sections.clear();
         std::vector<bool> listed ((size_t) tb::kNumScenarios, false);
-#if THREEBODY_FILAMENT
         const auto& vis = celestial::Visuals::get();
         for (const auto& [title, l] : { std::pair { "PLANETS", &vis.planets }, std::pair { "MATH", &vis.math } })
         {
@@ -404,7 +401,6 @@ private:
                 if (i >= 0 && i < tb::kNumScenarios && ! listed[(size_t) i]) { s.items.push_back (i); listed[(size_t) i] = true; }
             if (! s.items.empty()) sections.push_back (std::move (s));
         }
-#endif
         const std::pair<int, const char*> groups[] { { 0, "CLASSIC" }, { tb::kFirstFigure, "THREE-BODY FIGURES" }, { tb::kFirstMusic, "MUSIC SYSTEMS" },
                                                      { tb::kFirstBetween, "BETWEEN STARS" }, { tb::kFirstCosmic, "COSMIC FIGURES" } };
         for (size_t q = 0; q < std::size (groups); ++q)

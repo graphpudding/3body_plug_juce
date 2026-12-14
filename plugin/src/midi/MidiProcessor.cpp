@@ -1,8 +1,6 @@
 #include "MidiProcessor.h"
 #include "MidiEditor.h"
-#if THREEBODY_FILAMENT
  #include "ui3d/Celestial.h"
-#endif
 #if THREEBODY_SOUND
  #include "SoundBank.h"
 #endif
@@ -91,7 +89,6 @@ void ThreeBodyMidiProcessor::publishConfig()
 MidiSystemConfig::Base ThreeBodyMidiProcessor::loadBase (tb::Scenario s)
 {
     MidiSystemConfig::Base b;
-#if THREEBODY_FILAMENT
     if (const auto* sv = celestial::Visuals::get().find ((int) s))
     {
         for (size_t i = 0; i < sv->bodies.size() && i < (size_t) tb::kMaxBodies; ++i)
@@ -103,9 +100,6 @@ MidiSystemConfig::Base ThreeBodyMidiProcessor::loadBase (tb::Scenario s)
         }
         b.space = juce::jmax (0.01, (double) sv->space);
     }
-#else
-    juce::ignoreUnused (s);
-#endif
     return b;
 }
 
@@ -160,11 +154,10 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
 
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
-    if (s != config.scenario) // другие тела — Mute сбрасывается, камера — не за телом, которого нет
+    if (s != config.scenario) // другие тела — Mute сбрасывается
     {
         for (auto& e : config.edits) { e.mute = false; e.split = false; }
         auto view = getViewState();
-        if ((int) view.getProperty ("follow", -2) >= 0) view.setProperty ("follow", -2, nullptr); // снова в центр сцены
         view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
         // камера — чтобы вся система была в кадре
         auto sys = tb::buildScenario (s, false, 1, true);

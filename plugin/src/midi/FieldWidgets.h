@@ -250,7 +250,8 @@ public:
         {
             static const juce::uint32 cols[4][2] { { 0xffd16cff, 0xff5a2a9a }, { 0xffff9a4a, 0xff9a2a3a }, { 0xffd8e04a, 0xff2a8a5a }, { 0xff4ad0ff, 0xff2a4aa8 } };
             const int f = juce::jlimit (0, 3, family);
-            juce::ColourGradient fill (juce::Colour (cols[f][0]), r.getX(), r.getY(), juce::Colour (cols[f][1]), r.getRight(), r.getBottom(), false);
+            const juce::Colour top { cols[f][0] }, bottom { cols[f][1] };
+            juce::ColourGradient fill (top, r.getX(), r.getY(), bottom, r.getRight(), r.getBottom(), false);
             g.setGradientFill (fill);
             g.fillRoundedRectangle (r, r.getWidth() * 0.22f);
             g.setColour (juce::Colours::white.withAlpha (0.92f));

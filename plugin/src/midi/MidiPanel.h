@@ -11,9 +11,7 @@ class MidiPanel : public juce::Component,
                   private juce::Timer
 {
 public:
-#if THREEBODY_FILAMENT
     juce::Component* openSceneDev(); // dev-хук: открыть окно Scene (dev), вернуть его содержимое
-#endif
     MidiPanel (ThreeBodyMidiProcessor&, std::function<void()> onViewChanged);
     ~MidiPanel() override;
 
@@ -91,17 +89,12 @@ private:
     juce::TextButton playButton { "Pause" }, resetButton { "Reset" };
     std::unique_ptr<ButtonAttachment> playAttachment;
 
-    juce::ComboBox cameraBox;
     juce::ToggleButton advancedButton { "Mass & speed (risky)" };
     juce::ToggleButton ringsButton { "Note rings" };
-#if THREEBODY_FILAMENT
-    juce::ToggleButton scene3dButton { "3D scene (test)" };
     juce::TextButton starLookButton { "Star look (dev)" };
     std::unique_ptr<juce::DocumentWindow> starLookWindow;
     juce::TextButton sceneDevButton { "Scene (dev)" };
     std::unique_ptr<juce::DocumentWindow> sceneDevWindow;
-#endif
-    void refreshCameraBox();
     int tailFrom = -1;
     int shownBody = -1;         // чья карточка сейчас в блоке выделенного тела          // строки с этого номера — после карточек тел
 

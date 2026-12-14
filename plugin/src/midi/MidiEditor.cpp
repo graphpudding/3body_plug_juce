@@ -38,11 +38,7 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             juce::CallOutBox::launchAsynchronously (std::move (box), viewIcons.iconBounds (i) + viewIcons.getPosition(), this);
             return;
         }
-#if THREEBODY_FILAMENT
         if (i == ViewIcons::SceneDev) panel.openSceneDev(); else panel.openStarLook();
-#else
-        juce::ignoreUnused (i);
-#endif
     };
     addChildComponent (synthCorner);
     synthCorner.onShownChanged = [this] { resized(); };
@@ -129,7 +125,6 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             pf.deleteFile();
             juce::FileOutputStream pout (pf);
             juce::PNGImageFormat().writeImageToStream (pimg, pout);
-           #if THREEBODY_FILAMENT
             if (self->sceneDev != nullptr)
             {
                 const auto dimg = self->sceneDev->createComponentSnapshot (self->sceneDev->getLocalBounds());
@@ -138,10 +133,8 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
                 juce::FileOutputStream dout (df);
                 juce::PNGImageFormat().writeImageToStream (dimg, dout);
             }
-           #endif
         });
     }
-   #if THREEBODY_FILAMENT
     // THREEBODY_SCENE_DEV=n — открыть Scene (dev) и через полсекунды выбрать телу n первый корабль и размер 2 (как мышью)
     if (const auto dev = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SCENE_DEV", {}); dev.isNotEmpty())
     {
@@ -171,7 +164,6 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             if (! combos.empty()) combos[0]->setSelectedItemIndex (3, juce::sendNotificationSync);
         });
     }
-   #endif
 #endif
 }
 
