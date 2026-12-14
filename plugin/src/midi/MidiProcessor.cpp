@@ -204,6 +204,7 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
         if (e.hasNotes) b.notes = e.notes;
         b.splitChannels = e.split;
         b.transpose = e.transpose;
+        for (int q = 0; q < tb::kMaxBodies; ++q) b.transposeBy[q] = e.transposeBy[(size_t) q];
     }
     baseSystem.spaceMode = config.spaceMode;
     baseSystem.spaceOver = config.spaceOver;
@@ -217,7 +218,7 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
     if (s != config.scenario) // другие тела — Mute сбрасывается, камера — не за телом, которого нет
     {
-        for (auto& e : config.edits) { e.mute = false; e.split = false; e.transpose = 0; }
+        for (auto& e : config.edits) { e.mute = false; e.split = false; e.transpose = 0; e.transposeBy.fill (0); }
 #if THREEBODY_SOUND
         // у каждой системы — свой набор синтов: уходя, запомнить; придя — вернуть. Систему, где ещё не были,
         // открываем с тем набором, что звучит сейчас (дальше она живёт своей жизнью).
@@ -258,11 +259,13 @@ void ThreeBodyMidiProcessor::resetSystem()
     // Reset сбрасывает правки тел, но Mute и Split сохраняет (как модули в Pad; разводка в DAW не едет)
     std::array<bool, tb::kMaxBodies> mutes {}, splits {};
     std::array<int, tb::kMaxBodies> transposes {};
+    std::array<std::array<std::int8_t, tb::kMaxBodies>, tb::kMaxBodies> transposesBy {};
     for (int i = 0; i < tb::kMaxBodies; ++i)
     {
         mutes[(size_t) i] = config.edits[(size_t) i].mute;
         splits[(size_t) i] = config.edits[(size_t) i].split;
         transposes[(size_t) i] = config.edits[(size_t) i].transpose;
+        transposesBy[(size_t) i] = config.edits[(size_t) i].transposeBy;
     }
     config.edits = {};
     for (int i = 0; i < tb::kMaxBodies; ++i)
@@ -270,6 +273,7 @@ void ThreeBodyMidiProcessor::resetSystem()
         config.edits[(size_t) i].mute = mutes[(size_t) i];
         config.edits[(size_t) i].split = splits[(size_t) i];
         config.edits[(size_t) i].transpose = transposes[(size_t) i];
+        config.edits[(size_t) i].transposeBy = transposesBy[(size_t) i];
     }
     ++config.rebuildId;
     rebuildBaseSystem();
@@ -342,12 +346,28 @@ void ThreeBodyMidiProcessor::setSpaceOver (bool over)
     publishConfig();
 }
 
-void ThreeBodyMidiProcessor::setBodyTranspose (int i, int semis)
+void ThreeBodyMidiProcessor::setBodyTranspose (int i, int semis, int carrier)
 {
     if (i < 0 || i >= baseSystem.count) return;
     semis = juce::jlimit (-36, 36, semis);
-    config.edits[(size_t) i].transpose = semis;
-    baseSystem[i].transpose = semis;
+    if (carrier >= 0 && carrier < tb::kMaxBodies)
+    {
+        config.edits[(size_t) i].transposeBy[(size_t) carrier] = (std::int8_t) semis;
+        baseSystem[i].transposeBy[carrier] = (std::int8_t) semis;
+    }
+    else
+    {
+        config.edits[(size_t) i].transpose = semis;
+        baseSystem[i].transpose = semis;
+    }
+    publishConfig();
+}
+
+void ThreeBodyMidiProcessor::clearCarrierTranspose (int i)
+{
+    if (i < 0 || i >= baseSystem.count) return;
+    config.edits[(size_t) i].transposeBy.fill (0);
+    for (auto& t : baseSystem[i].transposeBy) t = 0;
     publishConfig();
 }
 
@@ -429,6 +449,7 @@ void ThreeBodyMidiProcessor::buildSystem (const MidiSystemConfig& c)
         if (e.hasNotes) sys[i].notes = e.notes;
         sys[i].splitChannels = e.split;
         sys[i].transpose = e.transpose;
+        for (int q = 0; q < tb::kMaxBodies; ++q) sys[i].transposeBy[q] = e.transposeBy[(size_t) q];
     }
     tb::fitOctaveFields (sys);
     tb::fitSpaceField (sys);
@@ -501,6 +522,7 @@ void ThreeBodyMidiProcessor::applyConfig (const MidiSystemConfig& c, juce::MidiB
         if (e.hasOrbit && (! a.hasOrbit || differs (e.orbitShape, a.orbitShape) || differs (e.orbitSize, a.orbitSize)))
             sim.disableLoop(); // ручки орбиты увели тело с периодической траектории — пусть живёт своей жизнью
         sys[i].transpose = e.transpose;
+        for (int q = 0; q < tb::kMaxBodies; ++q) sys[i].transposeBy[q] = e.transposeBy[(size_t) q];
         sys[i].splitChannels = e.split;          // раскладку каналов MidiVoices пересчитает сам
     }
     applySpace (c);
@@ -939,7 +961,8 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
-        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasField || e.hasOrbit || e.hasNotes || e.mute || e.split || e.transpose != 0))
+        if (! (e.hasMass || e.hasSpeed || e.hasRole || e.hasScale || e.hasField || e.hasOrbit || e.hasNotes || e.mute || e.split || e.transpose != 0
+               || std::any_of (e.transposeBy.begin(), e.transposeBy.end(), [] (std::int8_t t) { return t != 0; })))
             continue;
         juce::ValueTree b ("Body");
         b.setProperty ("index", i, nullptr);
@@ -952,6 +975,11 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (e.mute)     b.setProperty ("mute", true, nullptr);
         if (e.split)    b.setProperty ("split", true, nullptr);
         if (e.transpose != 0) b.setProperty ("transpose", e.transpose, nullptr);
+        {
+            juce::StringArray by; bool any = false;
+            for (const auto t : e.transposeBy) { by.add (juce::String ((int) t)); any = any || t != 0; }
+            if (any) b.setProperty ("transposeBy", by.joinIntoString (","), nullptr);
+        }
         if (e.hasNotes) saveNotes (b, e.notes);
         sys.appendChild (b, nullptr);
     }
@@ -1046,6 +1074,10 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
             e.mute = (bool) b.getProperty ("mute", false);
             e.split = (bool) b.getProperty ("split", false);
             e.transpose = juce::jlimit (-36, 36, (int) b.getProperty ("transpose", 0));
+            {
+                juce::StringArray by; by.addTokens (b.getProperty ("transposeBy", "").toString(), ",", "");
+                for (int q = 0; q < juce::jmin (by.size(), (int) tb::kMaxBodies); ++q) e.transposeBy[(size_t) q] = (std::int8_t) juce::jlimit (-36, 36, by[q].getIntValue());
+            }
             if (b.hasProperty ("fieldScale"))
             { e.hasField = true; e.fieldScale = juce::jlimit (kFieldScaleMin, kFieldScaleMax, (double) b.getProperty ("fieldScale")); }
             loadNotes (b, e);

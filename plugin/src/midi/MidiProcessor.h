@@ -34,6 +34,7 @@ struct MidiSystemConfig
         bool hasNotes = false; tb::FieldNotes notes;     // носитель: тоника, октавы, сдвиг, направление, свой лад, кривая колец
         bool mute = false;                          // тело летает, но нот не шлёт
         int transpose = 0;                          // извлекатель: сдвиг нот в полутонах
+        std::array<std::int8_t, tb::kMaxBodies> transposeBy {}; // добавка в поле конкретного носителя
         bool split = false;                         // извлекатель: свой MIDI-канал на каждое поле и на Space
     };
 
@@ -136,8 +137,13 @@ public:
 
     // Каналы (режим Channels): Split — свой канал извлекателю на каждое поле и на Space.
     void setBodySplit (int i, bool split);
-    void setBodyTranspose (int i, int semis);   // извлекатель: все ноты тела — на столько полутонов
-    int bodyTranspose (int i) const { return i >= 0 && i < tb::kMaxBodies ? config.edits[(size_t) i].transpose : 0; }
+    void setBodyTranspose (int i, int semis, int carrier = -1); // извлекатель: ноты тела — на столько полутонов (carrier ≥ 0 — только в поле этого носителя)
+    int bodyTranspose (int i, int carrier = -1) const
+    {
+        if (i < 0 || i >= tb::kMaxBodies) return 0;
+        return carrier >= 0 && carrier < tb::kMaxBodies ? config.edits[(size_t) i].transposeBy[(size_t) carrier] : config.edits[(size_t) i].transpose;
+    }
+    void clearCarrierTranspose (int i);         // убрать добавки по носителям (синт снова один на тело)
     tb::ChannelMap channelMap() const { return tb::makeChannelMap (baseSystem); }
     bool canSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true) <= 16; }
     int channelsIfSplit (int i) const { return tb::channelsNeeded (baseSystem, i, true); }

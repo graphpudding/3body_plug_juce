@@ -80,7 +80,7 @@ public:
                     g.setColour (juce::Colour (0xff18223f));
                     g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
                     g.setColour (theme::text.withAlpha (0.5f));
-                    g.drawText ("PER FIELD", r, juce::Justification::centred, false);
+                    g.drawText ("PER CARRIER", r, juce::Justification::centred, false);
                 }
                 else
                 {
@@ -265,6 +265,26 @@ public:
             g.setFont (theme::font (9.5f, theme::Weight::Bold, 0.16f));
             g.drawText (toggles[q], r, juce::Justification::centred, false);
         }
+        if (volParam != nullptr)
+        {
+            const auto a = volumeArea(), t = volumeTrack();
+            const float v = volParam->getValue();
+            g.setColour (juce::Colour (0xff161f3c).withAlpha (0.9f));
+            g.fillRoundedRectangle (a, 9.0f);
+            g.setColour (theme::text.withAlpha (0.6f));
+            g.setFont (theme::font (9.0f, theme::Weight::Bold, 0.14f));
+            g.drawText ("VOLUME", a.withTrimmedLeft (9.0f), juce::Justification::centredLeft, false);
+            g.setColour (juce::Colour (0xff25304f));
+            g.fillRoundedRectangle (t, 1.5f);
+            g.setColour (green().withAlpha (0.9f));
+            g.fillRoundedRectangle (t.withWidth (t.getWidth() * v), 1.5f);
+            g.setColour (theme::text);
+            g.fillEllipse (t.getX() + t.getWidth() * v - 4.5f, t.getCentreY() - 4.5f, 9.0f, 9.0f);
+            g.setColour (green());
+            g.setFont (theme::font (10.0f, theme::Weight::Bold, 0.0f));
+            const float db = volParam->convertFrom0to1 (v);
+            g.drawText ((db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB", a.withTrimmedRight (7.0f), juce::Justification::centredRight, false);
+        }
         {
             // расстояние до центра сцены (зелёная линия) и скорость (синяя) за последние секунды — то, за чем
             // «следят» привязанные ручки
@@ -327,7 +347,7 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        drag = -1;
+        drag = -1; volDrag = false;
         if (! soundIsOn() && soundPill().contains (e.position))
         {
             if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (1.0f);
@@ -342,6 +362,7 @@ public:
             else if (perField && perFieldOff().expanded (3.0f).contains (e.position))
             {
                 view.setProperty (key, false, nullptr); // снова один синт: показанный — во все поля
+                processor.clearCarrierTranspose (body);
                 perField = false;
                 syncSpace();
                 hit = true;
@@ -368,10 +389,12 @@ public:
                 if (stepButton (q).expanded (3.0f).contains (e.position))
                 {
                     static const int steps[4] { -12, 12, -1, 1 };
-                    processor.setBodyTranspose (body, processor.bodyTranspose (body) + steps[q]);
+                    const int car = perField ? field : -1; // per carrier — октавы и полутона у каждого носителя свои
+                    processor.setBodyTranspose (body, processor.bodyTranspose (body, car) + steps[q], car);
                     return;
                 }
         for (int q = 0; q < kToggles; ++q) if (toggleArea (q).contains (e.position)) { flipToggle (q); return; }
+        if (volParam != nullptr && volumeArea().contains (e.position)) { volDrag = true; volumeTo (e.position.x); return; }
         if (browsing) return;
         for (int k = 0; k < kKnobs; ++k)
         {
@@ -381,7 +404,7 @@ public:
             if (knobCentre (k).getDistanceFrom (e.position) < kR + 6.0f) { drag = k; start = knobValue (k); return; }
         }
     }
-    void mouseUp (const juce::MouseEvent& e) override { if (browsing) browserUp (e); }
+    void mouseUp (const juce::MouseEvent& e) override { volDrag = false; if (browsing) browserUp (e); }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
         if (! browsing || ! browserArea().contains (e.position) || shown.empty()) return;
@@ -394,6 +417,7 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (volDrag) { volumeTo (e.position.x); return; }
         if (browsing) { browserDrag (e); return; }
         if (drag >= 0) setKnobValue (drag, juce::jlimit (0.0f, 1.0f, start - (float) e.getDistanceFromDragStartY() / 120.0f));
     }
@@ -442,7 +466,7 @@ private:
 
     bool soundIsOn() const { auto* p = processor.getAPVTS().getRawParameterValue (mid::sound); return p == nullptr || p->load() > 0.5f; }
     juce::Rectangle<float> soundPill() const { return { (float) getWidth() - 150.0f, 9.0f, 138.0f, 16.0f }; }
-    juce::Rectangle<float> perFieldPill() const { return { (float) getWidth() - 78.0f, 9.0f, 66.0f, 16.0f }; }
+    juce::Rectangle<float> perFieldPill() const { return { (float) getWidth() - 90.0f, 9.0f, 78.0f, 16.0f }; }
     juce::Rectangle<float> perFieldOff() const { return { (float) getWidth() - 26.0f, 10.0f, 14.0f, 14.0f }; }
     juce::Rectangle<float> fieldChip (int q) const // выбор поля — в строке заголовка, справа от слова SYNTH
     {
@@ -469,8 +493,18 @@ private:
     }
     juce::Rectangle<float> scopeArea() const
     {
-        const float y = (float) (getHeight() - footerH) + 36.0f;
-        return { 10.0f, y, (float) getWidth() - 20.0f, juce::jmax (30.0f, (float) getHeight() - y - 10.0f) };
+        const float y = (float) (getHeight() - footerH) + 60.0f;
+        return { 10.0f, y, (float) getWidth() - 20.0f, juce::jmax (24.0f, (float) getHeight() - y - 10.0f) };
+    }
+    // громкость показанного синта: строка между тумблерами и графиком полёта
+    juce::Rectangle<float> volumeArea() const { return { 10.0f, (float) (getHeight() - footerH) + 34.0f, (float) getWidth() - 20.0f, 20.0f }; }
+    juce::Rectangle<float> volumeTrack() const { const auto a = volumeArea(); return { a.getX() + 62.0f, a.getCentreY() - 1.5f, a.getWidth() - 62.0f - 50.0f, 3.0f }; }
+    void volumeTo (float x)
+    {
+        if (volParam == nullptr) return;
+        const auto t = volumeTrack();
+        volParam->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (x - t.getX()) / t.getWidth()));
+        spaceDirty = true;
     }
     juce::Rectangle<float> ledOf (int k) const // строка названия (у эффектов — с точкой-выключателем)
     {
@@ -882,7 +916,7 @@ private:
     }
     void paintSteppers (juce::Graphics& g)
     {
-        const int t = processor.bodyTranspose (body);
+        const int t = processor.bodyTranspose (body, perField ? field : -1);
         const int vals[2] { t / 12, t % 12 };
         static const char* const labels[2] { "OCT", "SEMI" };
         for (int hf = 0; hf < 2; ++hf)
@@ -917,6 +951,7 @@ private:
     float drumPos = 0.0f, drumTarget = 0.0f, browseT = 0.0f, dragStartPos = 0.0f, wheelAcc = 0.0f;
     bool browsing = false, armed = false, drumDrag = false, sliderDrag = false;
     std::vector<int> fieldIds; juce::StringArray fieldNames; std::vector<juce::Colour> fieldCols; // поля, где у тела свой синт
+    juce::RangedAudioParameter* volParam = nullptr; bool volDrag = false; // громкость показанного синта
     bool perField = false; // у тела свой синт в поле каждого носителя (иначе один на все)
     bool spaceSel = false, spaceDirty = false; // выбран Space: синт общий на систему
 
@@ -1062,13 +1097,17 @@ private:
                     if (k < 6) r.on[(size_t) k] = ps.getParameter (pre + "on" + juce::String (k));
                     r.ok = r.ok && r.k[(size_t) k] != nullptr && r.l[(size_t) k] != nullptr && (k >= 6 || r.on[(size_t) k] != nullptr);
                 }
-                static const char* const tg[] { "mono", "glide", "sync" };
+                {
+                static const char* const pre3[] { SoundBank::kVAPrefix, SoundBank::kNoisePrefix, SoundBank::kOrbitPrefix };
+                volParam = bank.params (body, field, synth).getParameter (juce::String (pre3[juce::jlimit (0, 2, synth)]) + "gain");
+            }
+            static const char* const tg[] { "mono", "glide", "sync" };
                 for (int q = 0; q < kToggles; ++q) { r.tog[(size_t) q] = ps.getParameter (pre + tg[q]); r.ok = r.ok && r.tog[(size_t) q] != nullptr; }
                 refs = r;
             }
 #endif
         }
-        if (! w) { refs.ok = false; browsing = false; }
+        if (! w) { refs.ok = false; browsing = false; volParam = nullptr; }
         want = w;
         const bool show = w && ! suppressed;
         if (show != shownState)

@@ -246,6 +246,7 @@ public:
     {
         if (const auto* p = pendingPreset.exchange (nullptr, std::memory_order_acq_rel)) preset = p;
         ctl = c;
+        bend = ctl.glide ? bendIn : 0.0f;
         updateSources (m);
         // ручки с привязками: значение + (источник − 0.5) по каждой включённой привязке
         for (int k = 0; k < kKnobs; ++k)
@@ -268,6 +269,15 @@ public:
     void noteOn (int note, float velocity) noexcept
     {
         if (preset == nullptr) return;
+        // Клавишные: тело летит через кольца быстро — нот много в секунду, и каждая с полным ударом звучит как
+        // тремоло на струнах. Нота сразу за предыдущей берётся мягче (связная линия), одиночная — в полную силу.
+        strikeGain = 1.0f;
+        if (preset->family == Keys && sr > 0)
+        {
+            const float gap = (float) sinceNoteOn / (0.12f * sr);
+            if (gap < 1.0f) { strikeGain = 0.75f + 0.25f * gap; velocity *= 0.88f + 0.12f * gap; } // чуть мягче, но нота остаётся отчётливой
+        }
+        sinceNoteOn = 0;
         Voice* v = nullptr;
         if (ctl.mono)
         {
@@ -293,7 +303,9 @@ public:
             if (v.active && v.note == note && v.held) { v.held = false; v.stage = 3; }
     }
 
-    void setPitchBend (float semis) noexcept { bend = semis; }
+    // Подтяжка: движок нот плавно ведёт высоту от ноты кольца к соседней, пока тело летит через кольцо (до полутона
+    // и больше). С выключенным GLIDE синт её не слушает — каждая нота звучит ровно на своей высоте.
+    void setPitchBend (float semis) noexcept { bendIn = semis; bend = ctl.glide ? semis : 0.0f; }
     void allNotesOff() noexcept { for (auto& v : voices) if (v.active) { v.held = false; v.stage = 3; } }
     int activeVoices() const noexcept { int n = 0; for (const auto& v : voices) n += v.active ? 1 : 0; return n; }
     double tailSeconds() const noexcept { return 1.0 + (double) cur.rel * 1.5 + (double) eff[kDelay] * 4.0 + (double) eff[kReverb] * 6.0; }
@@ -304,6 +316,7 @@ public:
     {
         if (preset == nullptr || sr <= 0) { std::fill (l, l + n, 0.0f); std::fill (r, r + n, 0.0f); return; }
         advanceSteps (n);
+        sinceNoteOn = std::min (sinceNoteOn + n, 1 << 28);
         std::fill (l, l + n, 0.0f); std::fill (r, r + n, 0.0f);
         for (auto& v : voices) if (v.active) renderVoice (v, l, r, n);
         effects (l, r, n);
@@ -350,10 +363,10 @@ private:
     // удар: щипок, колокол, барабан
     void strike (Voice& v) noexcept
     {
-        v.strBurst = 1.0f;
-        for (int i = 0; i < 4; ++i) v.bellAmp[i] = 1.0f;
+        v.strBurst = strikeGain;
+        for (int i = 0; i < 4; ++i) v.bellAmp[i] = strikeGain;
         v.drumT = 0; v.drumPh = 0; v.drumNoise = 1.0f;
-        v.fenv = 1.0f;
+        v.fenv = strikeGain;
     }
 
     void updateSources (const Motion& m) noexcept
@@ -745,6 +758,8 @@ private:
     float morphNow = 0, tableMix = 0; int tableNow = 0;
     double stepClock = 0; int step = -1;
     float bend = 0, gainTarget = 1, outGain = 0;
+    float bendIn = 0; // подтяжка, как её прислал движок нот (bend — та, что звучит)
+    float strikeGain = 1; int sinceNoteOn = 1 << 28; // сила удара следующей ноты и сэмплов с прошлой ноты
     int lastNote = -1; std::uint32_t ageCounter = 0;
     std::array<Voice, kVoices> voices;
     std::vector<float> delayL, delayR, chorL, chorR;

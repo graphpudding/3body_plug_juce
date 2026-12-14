@@ -425,48 +425,74 @@ inline std::vector<Preset> makePresets()
         auto& p = add ("Shimmer Fall", Fx, a, b); p.tableA = p.tableB = 1; p.morph = 0.3f; p.links[kMorph] = TURNS;
     }
 
-    // ── чистые клавишные: нота берётся точно, без расстройки — на них хорошо слышно, какой интервал играет тело ──
-    {   // 58. космическое пианино: струна и мягкий тон под ней → светлее, больше зала
+    // ── чистые клавишные: нота берётся точно, без расстройки — на них хорошо слышно, какой интервал играет тело.
+    //    Без струны (щипок звучит как гитара): тело ноты — синус, сверху стройные обертоны, которые гаснут тем
+    //    быстрее, чем они выше, и короткая яркая атака молоточка — фильтром и FM ──
+    {   // 58. космическое пианино: сухо и отчётливо — удар, быстрый спад, почти без зала (слышно каждый интервал)
         Patch a = key, b = key;
-        a.pluck = 0.6f; a.damp = 0.38f; a.bDecay = 2.6f; a.osc = 0.3f; a.wave = 2.6f; a.detune = 0; a.osc2 = 0.1f; a.osc2Semi = 12; a.cutoff = 0.62f; a.fEnv = 0.3f; a.fDec = 0.5f;
-        a.atk = 0.003f; a.dec = 2.6f; a.sus = 0.22f; a.rel = 1.5f; a.delay = 0.12f; a.delayTime = 0.38f; a.reverb = 0.45f; a.revSize = 0.85f; a.width = 0.6f;
-        b = a; b.cutoff = 0.78f; b.reverb = 0.62f; b.osc2 = 0.18f;
-        auto& p = add ("Space Piano", Keys, a, b); p.morph = 0.25f; p.links[kMorph] = SPEED;
+        a.pluck = 0; a.osc = 0.42f; a.wave = 2.8f; a.detune = 0; a.bell = 0.6f; a.inharm = 0.0f; a.damp = 0.5f; a.bDecay = 1.6f; a.sub = 0.12f; a.fm = 0.12f; a.fmRatio = 4;
+        a.cutoff = 0.6f; a.fEnv = 0.5f; a.fDec = 0.15f; a.keyTrack = 0.7f; a.atk = 0.003f; a.dec = 1.4f; a.sus = 0.12f; a.rel = 0.3f;
+        a.delay = 0.0f; a.reverb = 0.16f; a.revSize = 0.6f; a.width = 0.4f; a.chorus = 0;
+        b = a; b.cutoff = 0.72f; b.reverb = 0.3f;
+        auto& p = add ("Space Piano", Keys, a, b); p.morph = 0.2f; p.links[kMorph] = 0;
     }
-    {   // 59. большой рояль в огромном зале → под нотой проступает тихий хор
+    {   // 59. большой рояль в зале: ниже, темнее, с длинным хвостом — но удар молоточка слышен → под нотой тихий хор
         Patch a = key, b = key;
-        a.pluck = 0.85f; a.damp = 0.45f; a.bDecay = 3.4f; a.osc = 0.18f; a.wave = 3; a.detune = 0; a.cutoff = 0.7f; a.fEnv = 0.2f; a.fDec = 0.6f; a.atk = 0.003f; a.dec = 3.2f;
-        a.sus = 0.18f; a.rel = 2.2f; a.delay = 0.16f; a.delayTime = 0.42f; a.reverb = 0.62f; a.revSize = 0.94f; a.width = 0.75f;
-        b = a; b.grain = 0.18f; b.gSize = 0.3f; b.gDens = 10; b.reverb = 0.72f;
-        auto& p = add ("Ambient Grand", Keys, a, b); p.tableA = p.tableB = 0; p.morph = 0.25f; p.links[kMorph] = NEAR_;
+        a.pluck = 0; a.osc = 0.4f; a.wave = 2.6f; a.detune = 0; a.bell = 0.5f; a.inharm = 0.0f; a.damp = 0.6f; a.bDecay = 2.6f; a.sub = 0.4f; a.fm = 0.1f; a.fmRatio = 2;
+        a.cutoff = 0.46f; a.fEnv = 0.6f; a.fDec = 0.2f; a.keyTrack = 0.7f; a.atk = 0.004f; a.dec = 2.4f; a.sus = 0.2f; a.rel = 0.6f;
+        a.delay = 0.0f; a.reverb = 0.4f; a.revSize = 0.92f; a.width = 0.7f; a.chorus = 0;
+        b = a; b.grain = 0.14f; b.gSize = 0.3f; b.gDens = 10; b.reverb = 0.5f;
+        auto& p = add ("Ambient Grand", Keys, a, b); p.tableA = p.tableB = 0; p.morph = 0.2f; p.links[kMorph] = 0;
     }
     {   // 60. чистое электропиано с колокольчиком в атаке → звонче
         Patch a = key, b = key;
-        a.pluck = 0; a.sub = 0.85f; a.oct = 1; a.fm = 0.16f; a.fmRatio = 14; a.fDec = 0.3f; a.cutoff = 0.85f; a.atk = 0.002f; a.dec = 1.8f; a.sus = 0.3f; a.rel = 0.9f;
+        a.pluck = 0; a.sub = 0.85f; a.oct = 1; a.fm = 0.16f; a.fmRatio = 14; a.fDec = 0.3f; a.cutoff = 0.85f; a.atk = 0.003f; a.dec = 2.2f; a.sus = 0.4f; a.rel = 0.9f;
         a.chorus = 0.12f; a.delay = 0.14f; a.reverb = 0.4f; a.width = 0.6f;
         b = a; b.fm = 0.36f; b.delay = 0.24f;
         auto& p = add ("Crystal EP", Keys, a, b); p.morph = 0.25f; p.links[kMorph] = SPEED;
     }
-    {   // 61. мягкие круглые клавиши → чуть открываются
+    {   // 61. мягкое тёплое электропиано: круглый тон, почти без атаки → чуть открывается
         Patch a = key, b = key;
-        a.pluck = 0; a.osc = 0.6f; a.wave = 2.4f; a.detune = 0; a.osc2 = 0.12f; a.osc2Semi = 12; a.cutoff = 0.55f; a.fEnv = 0.3f; a.fDec = 0.35f; a.atk = 0.004f; a.dec = 1.3f;
-        a.sus = 0.45f; a.rel = 0.8f; a.delay = 0.1f; a.reverb = 0.38f; a.width = 0.5f;
-        b = a; b.cutoff = 0.75f; b.osc2 = 0.22f;
+        a.pluck = 0; a.sub = 0.8f; a.oct = 1; a.fm = 0.07f; a.fmRatio = 2; a.osc = 0.12f; a.wave = 3; a.detune = 0; a.cutoff = 0.5f; a.fEnv = 0.18f; a.fDec = 0.4f; a.keyTrack = 0.7f;
+        a.atk = 0.012f; a.dec = 2.4f; a.sus = 0.55f; a.rel = 0.9f; a.chorus = 0.1f; a.delay = 0.08f; a.reverb = 0.38f; a.width = 0.5f;
+        b = a; b.cutoff = 0.68f; b.fm = 0.16f;
         auto& p = add ("Soft Keys", Keys, a, b); p.morph = 0.25f; p.links[kMorph] = SPEED;
     }
-    {   // 62. вибрафон: стройные колокольные пластины с лёгким качанием громкости → звенит дольше
+    {   // 62. вибрафон: чистый тон пластины, в атаке — металлический призвук на две октавы выше; громкость качается
         Patch a = key, b = key;
-        a.pluck = 0; a.bell = 0.85f; a.inharm = 0.0f; a.damp = 0.55f; a.bDecay = 2.4f; a.osc = 0.22f; a.wave = 3; a.detune = 0; a.cutoff = 0.85f; a.atk = 0.002f; a.dec = 2.4f;
-        a.sus = 0.15f; a.rel = 1.6f; a.lfoRate = 4.5f; a.lfoAmp = 0.12f; a.delay = 0.12f; a.reverb = 0.45f; a.revSize = 0.85f;
-        b = a; b.bDecay = 3.6f; b.lfoAmp = 0.22f; b.reverb = 0.58f;
+        a.pluck = 0; a.sub = 0.85f; a.oct = 1; a.fm = 0.14f; a.fmRatio = 8; a.fDec = 0.12f; a.cutoff = 0.9f; a.fEnv = 0.1f; a.atk = 0.003f; a.dec = 3.0f; a.sus = 0.25f; a.rel = 1.6f;
+        a.lfoRate = 4.5f; a.lfoAmp = 0.14f; a.delay = 0.1f; a.reverb = 0.45f; a.revSize = 0.85f;
+        b = a; b.dec = 4.0f; b.lfoAmp = 0.24f; b.reverb = 0.58f;
         auto& p = add ("Star Vibes", Keys, a, b); p.morph = 0.25f; p.links[kMorph] = NEAR_;
     }
-    {   // 63. стеклянное пианино: яркая струна с чистым призвуком → больше эха
+    {   // 63. стеклянное пианино: высоко и звонко, обертоны чуть «стеклянные» → больше эха
         Patch a = key, b = key;
-        a.pluck = 0.7f; a.damp = 0.22f; a.bDecay = 2.0f; a.bell = 0.16f; a.inharm = 0.0f; a.osc = 0.16f; a.wave = 3; a.detune = 0; a.oct = 1; a.cutoff = 0.9f; a.atk = 0.002f;
-        a.dec = 2.0f; a.sus = 0.2f; a.rel = 1.3f; a.delay = 0.2f; a.delayTime = 0.33f; a.reverb = 0.5f; a.revSize = 0.88f;
-        b = a; b.delay = 0.36f; b.bell = 0.26f;
+        a.pluck = 0; a.osc = 0.3f; a.wave = 3; a.detune = 0; a.bell = 0.7f; a.inharm = 0.05f; a.damp = 0.3f; a.bDecay = 2.6f; a.oct = 1; a.sub = 0.2f; a.fm = 0.12f; a.fmRatio = 6;
+        a.cutoff = 0.8f; a.fEnv = 0.3f; a.fDec = 0.18f; a.atk = 0.004f; a.dec = 2.6f; a.sus = 0.28f; a.rel = 1.2f; a.delay = 0.18f; a.delayTime = 0.33f; a.reverb = 0.5f; a.revSize = 0.88f;
+        b = a; b.delay = 0.34f; b.inharm = 0.12f;
         auto& p = add ("Glass Piano", Keys, a, b); p.morph = 0.25f; p.links[kMorph] = SPEED;
+    }
+    // ── самые простые синты: один чистый голос, сухо, коротко — интервал слышен сразу ──
+    {   // 64. чистый синус
+        Patch a = key, b = key;
+        a.pluck = 0; a.osc = 0.7f; a.wave = 3; a.detune = 0; a.cutoff = 0.9f; a.fEnv = 0; a.atk = 0.004f; a.dec = 0.5f; a.sus = 0.7f; a.rel = 0.15f;
+        a.delay = 0; a.reverb = 0.1f; a.revSize = 0.5f; a.width = 0.3f; a.chorus = 0;
+        b = a; b.osc2 = 0.2f; b.osc2Semi = 12;
+        auto& p = add ("Pure Sine", Keys, a, b); p.morph = 0.0f; p.links[kMorph] = 0;
+    }
+    {   // 65. треугольные клавиши: мягкий удар и спад
+        Patch a = key, b = key;
+        a.pluck = 0; a.osc = 0.7f; a.wave = 2; a.detune = 0; a.cutoff = 0.7f; a.fEnv = 0.2f; a.fDec = 0.2f; a.atk = 0.003f; a.dec = 0.8f; a.sus = 0.35f; a.rel = 0.2f;
+        a.delay = 0; a.reverb = 0.12f; a.revSize = 0.5f; a.width = 0.3f; a.chorus = 0;
+        b = a; b.cutoff = 0.85f;
+        auto& p = add ("Triangle Keys", Keys, a, b); p.morph = 0.0f; p.links[kMorph] = 0;
+    }
+    {   // 66. классический прямоугольный лид: один голос, ровный тон
+        Patch a = key, b = key;
+        a.pluck = 0; a.osc = 0.6f; a.wave = 1; a.pw = 0.5f; a.detune = 0; a.cutoff = 0.52f; a.reso = 0.12f; a.fEnv = 0.3f; a.fDec = 0.2f; a.atk = 0.003f; a.dec = 0.3f; a.sus = 0.75f;
+        a.rel = 0.12f; a.delay = 0; a.reverb = 0.1f; a.revSize = 0.5f; a.width = 0.2f; a.chorus = 0;
+        b = a; b.cutoff = 0.7f;
+        auto& p = add ("Square Lead", Keys, a, b); p.morph = 0.0f; p.links[kMorph] = 0; p.mono = true;
     }
     // выравнивание громкости состояний А и Б (замер tools: orbit render): множители к level
     static const float kTrim[][2] {

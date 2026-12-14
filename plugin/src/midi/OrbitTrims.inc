@@ -55,9 +55,12 @@
         { 0.347f, 0.289f }, // 55 Impact Echo
         { 2.683f, 1.487f }, // 56 Radio Dust
         { 0.970f, 0.750f }, // 57 Shimmer Fall
-        { 1.174f, 1.110f }, // 58 Space Piano
-        { 1.065f, 0.876f }, // 59 Ambient Grand
-        { 0.373f, 0.374f }, // 60 Crystal EP
-        { 0.704f, 0.689f }, // 61 Soft Keys
-        { 0.456f, 0.429f }, // 62 Star Vibes
-        { 1.090f, 0.959f }, // 63 Glass Piano
+        { 0.540f, 0.539f }, // 58 Space Piano
+        { 0.444f, 0.431f }, // 59 Ambient Grand
+        { 0.365f, 0.367f }, // 60 Crystal EP
+        { 0.351f, 0.335f }, // 61 Soft Keys
+        { 0.385f, 0.368f }, // 62 Star Vibes
+        { 0.386f, 0.425f }, // 63 Glass Piano
+        { 0.409f, 0.382f }, // 64 Pure Sine
+        { 0.482f, 0.475f }, // 65 Triangle Keys
+        { 0.677f, 0.611f }, // 66 Square Lead

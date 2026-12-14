@@ -110,7 +110,8 @@ public:
         }
 
         // масса и скорость ломают орбиты — только в режиме «Mass & speed (risky)»
-        if (advanced && ! isCentre)
+        // …и у тела без своей орбиты (маятник между двумя планетами): других ручек физики у него нет
+        if ((advanced || ! (nominal.valid || isRoot)) && ! isCentre)
         {
             mass.setTooltip ("Mass. Risky: can throw bodies out of the system");
             speed.setTooltip ("Speed. Risky: can throw bodies out of the system");
@@ -176,7 +177,7 @@ public:
             muteButton.onClick = [this] { processor.setBodyMute (idx, muteButton.getToggleState()); };
             addAndMakeVisible (muteButton);
 #if THREEBODY_SOUND
-            addSynthRows(); // свой синт у каждой пары «этот извлекатель + поле»
+            if (! MidiPanel::kHud) addSynthRows(); // в HUD всё про синт (и громкость) — в колонке справа: внизу только физика тела
 #endif
         }
 

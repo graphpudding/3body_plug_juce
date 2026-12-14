@@ -261,7 +261,12 @@ int MidiVoices::collectTargets (const BodySystem& sys, const MidiVoiceParams& p,
         }
     }
     for (int k = 0; k < n; ++k) // сдвиг нот извлекателя (октавы, транспонирование)
-        if (out[k].body >= 0 && out[k].body < sys.count) out[k].transpose = std::clamp (sys[out[k].body].transpose, -48, 48);
+        if (out[k].body >= 0 && out[k].body < sys.count)
+        {
+            const auto& b = sys[out[k].body];
+            const int src = out[k].source;
+            out[k].transpose = std::clamp (b.transpose + (src >= 0 && src < kMaxBodies ? (int) b.transposeBy[src] : 0), -48, 48);
+        }
     return n;
 }
 

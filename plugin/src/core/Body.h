@@ -58,6 +58,7 @@ struct Body
     double fieldScale = 1;        // 3Body MIDI: ручной множитель размера поля (Field в карточке)
     bool   pinned = false;        // закреплено: тянет остальных, само не движется (звёзды «Between stars»)
     bool   spinning = false;      // звезда крутящейся фигуры (Between stars): движется сама, ручек орбиты нет
+    std::int8_t transposeBy[kMaxBodies] {}; // …и добавка в поле конкретного носителя (синт «per carrier»)
     int    transpose = 0;         // 3Body MIDI, извлекатель: сдвиг всех его нот, полутоны (октавы и транспонирование)
     bool   splitChannels = false; // 3Body MIDI, извлекатель: свой MIDI-канал на каждое поле (и на Space), иначе один канал
     bool   star = false;          // 3Body MIDI 3D: звезда — светится сама и освещает сцену (иначе планета или корабль)
