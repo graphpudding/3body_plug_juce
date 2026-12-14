@@ -492,6 +492,39 @@ static void testSound()
                      tb::scenarioLabel (sc), (double) pk, ms[0], ms[1], ms[1] / 10.0);
         CHECK (pk <= 1.0f, "%s: sound output over 0 dBFS (%.2f)", tb::scenarioLabel (sc), (double) pk);
     }
+    // Orbit: чтение из кольцевого буфера не выходит за его конец; невозможные числа не застревают в синте
+    {
+        for (int len : { 2408, 76808 })
+            for (int w = 0; w < len; w += 7)
+                for (float eps : { 0.0f, 1.0e-6f, 1.0e-4f, 1.0e-3f, 0.5f })
+                {
+                    const float at = orbit::detail::ringPos (w, (float) w + eps, len);
+                    if (! (at >= 0.0f && at < (float) len)) { CHECK (false, "orbit: ring read at %g of %d", (double) at, len); }
+                }
+        const auto& choir = orbit::presets()[44]; // Silk Choir
+        orbit::Synth synth;
+        synth.prepare (48000.0);
+        synth.setPreset (&choir);
+        const auto ctl = orbit::defaultControls (choir);
+        orbit::Motion m; m.pos[0] = 3; m.vel[2] = 1; m.blockSeconds = 256.0 / 48000.0;
+        float l[256], r[256]; bool finite = true; float peakAfter = 0;
+        for (int k = 0; k < 800; ++k)
+        {
+            auto mm = m;
+            if (k == 100) mm.pos[0] = std::numeric_limits<double>::quiet_NaN();
+            if (k == 120) mm.vel[0] = std::numeric_limits<double>::infinity();
+            synth.beginBlock (ctl, mm);
+            if (k % 200 == 0) synth.noteOn (60 + k / 200, k == 200 ? std::numeric_limits<float>::quiet_NaN() : 0.8f);
+            synth.render (l, r, 256);
+            for (int i = 0; i < 256; ++i)
+            {
+                finite = finite && std::isfinite (l[i]) && std::isfinite (r[i]);
+                if (k > 500) peakAfter = std::max (peakAfter, std::abs (l[i]));
+            }
+        }
+        CHECK (finite, "orbit: NaN in, finite sound out");
+        CHECK (peakAfter > 0.01f, "orbit: sound returns after NaN (peak %g)", (double) peakAfter);
+    }
     std::printf ("sound ok\n");
 }
 #endif

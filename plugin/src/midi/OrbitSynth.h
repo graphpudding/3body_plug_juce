@@ -198,6 +198,16 @@ struct Svf
     }
 };
 
+// Место чтения в кольцевом буфере: на delay сэмплов раньше записи, всегда в [0, len). Крошечный минус (−0.001) после
+// += len округляется во float ровно до len — это уже за концом буфера: оттуда в эхо и реверберацию попадал мусор из
+// чужой памяти (шум или NaN — тишина навсегда).
+inline float ringPos (int write, float delay, int len) noexcept
+{
+    float p = (float) write - delay;
+    if (p < 0) p += (float) len;
+    return p >= 0 && p < (float) len ? p : 0.0f;
+}
+
 inline float polyBlep (float t, float dt) noexcept
 {
     if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
@@ -235,6 +245,8 @@ public:
         std::fill (chorL.begin(), chorL.end(), 0.0f); std::fill (chorR.begin(), chorR.end(), 0.0f);
         for (auto& c : comb) std::fill (c.begin(), c.end(), 0.0f);
         for (auto& a : ap) std::fill (a.begin(), a.end(), 0.0f);
+        for (auto& v : voices) { std::fill (v.string.begin(), v.string.end(), 0.0f); v.strLp = 0; v.flt.reset(); }
+        for (float& c : combLp) c = 0;
         for (auto& s : src) s = 0.5f;
         dcL = dcR = 0; revTail = 0;
         haveRange = false; stepClock = 0; step = -1; turnsPerSec = 0; haveAngle = false;
@@ -319,7 +331,11 @@ public:
         sinceNoteOn = std::min (sinceNoteOn + n, 1 << 28);
         std::fill (l, l + n, 0.0f); std::fill (r, r + n, 0.0f);
         for (auto& v : voices) if (v.active) renderVoice (v, l, r, n);
-        effects (l, r, n);
+        if (! effects (l, r, n)) // в эффекты попало невозможное число (NaN, бесконечность) — само оно оттуда не уйдёт
+        {
+            resetAll();
+            std::fill (l, l + n, 0.0f); std::fill (r, r + n, 0.0f);
+        }
     }
 
 private:
@@ -378,6 +394,7 @@ private:
         const float accel = (float) std::sqrt (m.acc[0] * m.acc[0] + m.acc[1] * m.acc[1] + m.acc[2] * m.acc[2]);
         const float x = (float) m.sceneX;
         const float raw[4] { speed, dist, accel, x };
+        if (! std::isfinite (speed + dist + accel + x)) return; // сломанная физика в звук не идёт: держим прежние значения
         if (! haveRange) { for (int i = 0; i < 4; ++i) { lo[i] = raw[i]; hi[i] = raw[i]; } haveRange = true; }
         // «обычный» размах величины копится сам: границы раздвигаются сразу и медленно (десятки секунд) сходятся обратно
         const float leak = (float) std::min (1.0, m.blockSeconds / 40.0);
@@ -612,7 +629,7 @@ private:
             }
             if (p.pluck > 0.001f || v.strBurst > 0.001f)
             {
-                float rp = (float) v.strPos - strDelay; if (rp < 0) rp += (float) strLen;
+                const float rp = ringPos (v.strPos, strDelay, strLen);
                 const int i0 = (int) rp; const float fr = rp - (float) i0;
                 const float d0 = v.string[(size_t) i0], d1 = v.string[(size_t) ((i0 + 1) % strLen)];
                 float y = d0 + (d1 - d0) * fr;
@@ -670,7 +687,8 @@ private:
         if (v.stage == 4) v.active = false;
     }
 
-    void effects (float* l, float* r, int n) noexcept
+    // false — внутри невозможное значение: всё состояние надо очистить
+    bool effects (float* l, float* r, int n) noexcept
     {
         using namespace detail;
         const Patch& p = cur;
@@ -680,6 +698,7 @@ private:
         const float chMix = p.chorus * 0.6f;
         const float rvMix = p.reverb * 0.55f, rvFb = 0.72f + 0.25f * clamp01 (p.revSize), rvDamp = 0.25f + 0.3f * (1.0f - clamp01 (p.revSize));
         const float gK = 1.0f - std::exp (-1.0f / (0.02f * sr));
+        bool sane = true;
         for (int i = 0; i < n; ++i)
         {
             // постоянную составляющую — долой: реверберация и задержка её многократно усиливают
@@ -693,7 +712,7 @@ private:
                 const float d1 = (0.011f + 0.004f * std::sin (6.2831853f * chorPh)) * sr, d2 = (0.014f + 0.005f * std::sin (6.2831853f * chorPh + 2.1f)) * sr;
                 auto tap = [&] (const std::vector<float>& b, float d)
                 {
-                    float rp = (float) chorPos - d; if (rp < 0) rp += (float) clen;
+                    const float rp = ringPos (chorPos, d, clen);
                     const int i0 = (int) rp; const float fr = rp - (float) i0;
                     return b[(size_t) i0] + (b[(size_t) ((i0 + 1) % clen)] - b[(size_t) i0]) * fr;
                 };
@@ -702,7 +721,7 @@ private:
             if (++chorPos >= clen) chorPos = 0;
             // задержка: перекрёстная, время меняется плавно
             delaySmooth += (dTarget - delaySmooth) * 0.0006f;
-            float rp = (float) delayPos - delaySmooth; if (rp < 0) rp += (float) dlen;
+            const float rp = ringPos (delayPos, delaySmooth, dlen);
             const int i0 = (int) rp; const float fr = rp - (float) i0; const int i1 = (i0 + 1) % dlen;
             const float dl = delayL[(size_t) i0] + (delayL[(size_t) i1] - delayL[(size_t) i0]) * fr;
             const float dr = delayR[(size_t) i0] + (delayR[(size_t) i1] - delayR[(size_t) i0]) * fr;
@@ -736,11 +755,13 @@ private:
                 xl += wl * rvMix * 0.5f; xr += wr * rvMix * 0.5f;
             }
             // ширина и выход
+            sane = sane && std::abs (xl) + std::abs (xr) < 1.0e4f; // с NaN сравнение ложно
             const float mid = 0.5f * (xl + xr), side = 0.5f * (xl - xr) * (0.4f + 1.4f * p.width);
             outGain += (gainTarget - outGain) * gK;
             l[i] = fastTanh ((mid + side) * outGain * 0.9f) * 1.1f;
             r[i] = fastTanh ((mid - side) * outGain * 0.9f) * 1.1f;
         }
+        return sane;
     }
 
     float sr = 0;
