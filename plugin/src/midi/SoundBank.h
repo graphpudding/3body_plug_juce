@@ -20,6 +20,7 @@
 #include "core/MidiVoices.h"
 #include "SpaceNoiseEmbedded.h"
 #include "SpaceVAEmbedded.h"
+#include "OrbitPresets.h"
 
 #include <array>
 #include <atomic>
@@ -33,9 +34,10 @@ public:
     static constexpr int kSpaceField = tb::kMaxBodies;   // поле Space (кольца, аккорд); 0…15 — носители
     static constexpr int kFields = tb::kMaxBodies + 1;
     static constexpr int kPairs = tb::kMaxBodies * kFields;
-    enum Type : int { VA = 0, Noise = 1, kNumTypes = 2 };
+    enum Type : int { VA = 0, Noise = 1, Orbit = 2, kNumTypes = 3 }; // Orbit — библиотека инструментов с переходами (OrbitSynth.h)
     static constexpr const char* kNoisePrefix = "sn_";
     static constexpr const char* kVAPrefix = "va_";
+    static constexpr const char* kOrbitPrefix = "ob_";
 
     // поле ноты по её источнику: носитель — его индекс, всё остальное (Space, аккорд) — Space
     static int fieldOf (int source) { return source >= 0 && source < tb::kMaxBodies ? source : kSpaceField; }
@@ -72,6 +74,9 @@ public:
     juce::String presetName (int type, int i) const;
     int presetOf (int body, int field, int t);
     void applyPreset (int body, int field, int t, int index);
+    // Orbit: семейство инструмента и ручка «как сейчас» — с учётом привязок к полёту (для огонька на дуге)
+    int presetFamily (int type, int index) const;
+    float orbitShown (int body, int field, int knob) const noexcept;
     juce::ValueTree saveState() const;
     void loadState (const juce::ValueTree& t);
 
@@ -81,6 +86,7 @@ private:
     static int key (int body, int field) { return body * kFields + field; }
     Slot* pairAt (int body, int field) const noexcept;
     Slot& pair (int body, int field);   // message thread: есть или создать
+    void applyOrbit (Slot& s, int index);
 
     std::vector<std::unique_ptr<Slot>> owned;           // message thread: все созданные синты
     std::array<std::atomic<Slot*>, kPairs> table {};    // аудиопоток: пара → синт (nullptr — нет)

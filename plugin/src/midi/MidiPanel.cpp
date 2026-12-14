@@ -659,6 +659,7 @@ private:
         const int t = bank.typeOf (idx, field);
         synthType.addItem ("Space VA", SoundBank::VA + 1);
         synthType.addItem ("Space Noise", SoundBank::Noise + 1);
+        synthType.addItem ("Orbit", SoundBank::Orbit + 1);
         synthType.setSelectedId (t + 1, juce::dontSendNotification);
         synthType.setTooltip ("Synth of this body in this field (each note follows this body's flight). "
                               "Space VA: a classic synth. Space Noise: noises and textures");
@@ -679,7 +680,7 @@ private:
         if (! MidiPanel::kHud) rows.push_back ({ "Preset", &soundPreset });
 
         auto& st = bank.params (idx, field, t);
-        const juce::String pre = t == SoundBank::VA ? SoundBank::kVAPrefix : SoundBank::kNoisePrefix;
+        const juce::String pre = t == SoundBank::VA ? SoundBank::kVAPrefix : t == SoundBank::Noise ? SoundBank::kNoisePrefix : SoundBank::kOrbitPrefix;
         int k = 0;
         auto knob = [&] (const char* id, const char* label, const char* tip)
         {
@@ -694,6 +695,11 @@ private:
             }
             rows.push_back ({ label, &sl });
         };
+        if (t == SoundBank::Orbit) // у Orbit всё остальное — в колонке ручек справа
+        {
+            knob ("gain", "Level", "Volume of this synth");
+            return;
+        }
         if (t == SoundBank::Noise)
             knob ("macro", "Gas", "Intensity: the main control of the preset (roar, density, brightness). Physics adds to it");
         else

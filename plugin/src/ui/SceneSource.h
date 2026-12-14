@@ -82,6 +82,8 @@ public:
     // Роль тела в самом сценарии (до правок пользователя): по ней выбирается вид и размер тела в 3D,
     // чтобы смена роли в интерфейсе их не меняла.
     virtual tb::Role scenarioRole (int i) const { return getBaseSystem()[i].role; }
+    // поставить скорость времени (у каждой системы — своя «родная», задаётся в настройках вида сцены)
+    virtual void setTimeSpeed (float) {}
     virtual SceneFieldParams getFieldParams() const = 0;
     // Рисовать ли у звучащих тел подпись «нота + интервал».
     virtual bool showNoteLabels() const { return false; }

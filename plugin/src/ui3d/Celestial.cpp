@@ -279,6 +279,30 @@ void Library::load()
                 }
             if (a.glb.existsAsFile() && a.surface.existsAsFile()) assets.push_back (a);
         }
+    // чёрные дыры: целиком процедурные (материал blackhole) — файлов не нужно; светят как звезда (свет диска)
+    if (auto* holes = m["black_holes"].getArray())
+        for (const auto& c : *holes)
+        {
+            Asset a;
+            a.id = c["id"].toString(); a.name = c["display_name"].toString(); a.cat = Cat::Star; a.hole = true;
+            a.glowColour[0] = 1.0f; a.glowColour[1] = 0.55f; a.glowColour[2] = 0.22f;
+            assets.push_back (a);
+        }
+    // астероиды: модель-камень с одной картой цвета; на сцене ведут себя как корабль без огней, сопел и следа
+    if (auto* rocks = m["asteroids"].getArray())
+        for (const auto& c : *rocks)
+        {
+            Asset a;
+            a.id = c["id"].toString(); a.name = c["display_name"].toString(); a.cat = Cat::Ship; a.rock = true;
+            if (auto* rn = c["rock_nodes"].getArray()) a.rocks = juce::jmax (1, rn->size());
+            a.glb = root.getChildFile (c["glb"].toString());
+            const auto sm = c["surface_material"];
+            a.surface = root.getChildFile (sm["baseColorMap"].toString());
+            vec3 (sm["rimColor"], a.rimColour);
+            a.rimStrength = num (sm, "rimStrength", 0.45f); a.rimPower = num (sm, "rimPower", 2.4f);
+            a.selfIllum = num (sm, "selfIllum", 0.08f);
+            if (a.glb.existsAsFile() && a.surface.existsAsFile()) assets.push_back (a);
+        }
     if (auto* list = m["environments"].getArray())
         for (const auto& e : *list)
         {
@@ -368,6 +392,7 @@ bool Visuals::pollLive()
     const auto root = assetRoot;
     scenes.clear();
     tweaks = {};
+    base = {};
     planets.clear();
     math.clear();
     loadDefaults();
@@ -382,6 +407,7 @@ void Visuals::resetToDefaults()
     const auto root = assetRoot;
     scenes.clear();
     tweaks = {};
+    base = {};
     planets.clear();
     math.clear();
     ++listsGen;
@@ -426,12 +452,12 @@ void Visuals::setList (int scene, SceneList to)
                      X (skyBrightness) X (starBrightness) X (starDensity) X (starSize) X (skyYaw) X (skyPitch) \
                      X (fov) X (panX) X (panY) X (camSpin) X (bodyScale) X (meteorEvery) X (meteorK) \
                      X (ringFade) X (ringNear) X (ringFar) X (ringSpin) X (ringDash) \
-                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
+                     X (pathLen) X (pathAlpha) X (pathWidth) X (pathDots) X (pathDotSize) X (planetGlow) X (pathFade) X (shellFill) X (pathClear) X (pathTurns) X (skySpin) X (coma) X (bhLens) X (skySoft) X (sunSide) X (sunUp) X (sunFront) X (atmoShade) \
                      X (ringPulse) X (ringPulseRate) X (atmoRim) X (flare) X (vignette) X (mono) X (bodyDim) X (haze) X (ringTone) X (ringInner) X (shellLine) \
                      X (pathTone) X (pathChevron) X (pathHead) X (fog) X (fogStart) \
                      X (starContrast) X (starLift) X (pathDash) X (sunGlow) X (sunGlowSize) X (sunCore) \
                      X (atmoInner) X (atmoSoft) X (ringGlow) X (fogLum) X (wash) X (starInner) X (starLimb) X (ringBand) X (planetHalo) X (planetHaloSize) \
-                     X (starTex) X (starGain) X (starGamma) X (termSoft) X (night) X (starFlow) X (starWarm) X (atmoBack) X (atmoEdge) X (lensFlare) \
+                     X (starTex) X (starGain) X (starGamma) X (termSoft) X (night) X (starFlow) X (starWarm) X (atmoBack) X (atmoEdge) X (lensFlare) X (ringBlend) X (jetK) X (jetWidth) \
                      X (noteTime) X (notePop) X (noteGlow) X (noteHeat)
 
 void Visuals::fromJson (const juce::var& v)
@@ -439,8 +465,9 @@ void Visuals::fromJson (const juce::var& v)
     if (! v.isObject()) return;
     if (v.hasProperty ("assetRoot")) assetRoot = v["assetRoot"].toString();
     if (v.hasProperty ("snap")) snap = (int) v["snap"];
+    gotoScene = v.hasProperty ("goto") ? (int) v["goto"] : -1;
     const auto t = v["tweaks"];
-#define TB_READ(name) tweaks.name = num (t, #name, tweaks.name); // нет в JSON — остаётся как было
+#define TB_READ(name) base.name = num (t, #name, base.name); // нет в JSON — остаётся как было
     TB_TWEAKS (TB_READ)
 #undef TB_READ
     if (auto* obj = v["scenes"].getDynamicObject())
@@ -452,7 +479,7 @@ void Visuals::fromJson (const juce::var& v)
                 for (const auto& b : *bodies)
                     s.bodies.push_back ({ b["asset"].toString(), num (b, "size", 1.0f), num (b, "spin", 1.0f),
                                           num (b, "field", 1.0f), num (b, "orbitSize", 1.0f), num (b, "orbitShape", -1.0f),
-                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f) });
+                                          num (b, "atmo", 1.0f), num (b, "glow", 0.0f), num (b, "drift", 0.0f), num (b, "tail", 0.0f), num (b, "tint", -1.0f), num (b, "jet", 0.0f) });
             s.space = num (p.value, "space", 1.0f);
             s.scale = num (p.value, "scale", 1.0f);
             if (const auto c = p.value["cam"]; c.isObject())
@@ -465,6 +492,10 @@ void Visuals::fromJson (const juce::var& v)
             s.skyYaw = opt (p.value, "skyYaw"); s.skyPitch = opt (p.value, "skyPitch");
             s.skyBrightness = opt (p.value, "skyBrightness");
             s.pathFrame = opt (p.value, "pathFrame"); s.pathLen = opt (p.value, "pathLen"); s.pathFade = opt (p.value, "pathFade");
+            s.time = opt (p.value, "time");
+            if (auto* tw = p.value["tweaks"].getDynamicObject())
+                for (const auto& q : tw->getProperties())
+                    if (q.value.isDouble() || q.value.isInt() || q.value.isInt64()) s.tweaks[q.name.toString()] = (float) (double) q.value;
             if (const int key = sceneFromName (p.name.toString()); key >= 0) scenes[key] = s;
         }
     // списки меню: есть в JSON — заменяют прежние целиком (файл этого компьютера — поверх kDefaults)
@@ -481,12 +512,13 @@ void Visuals::fromJson (const juce::var& v)
     readList ("math", math);
     for (const int k : planets) math.erase (std::remove (math.begin(), math.end(), k), math.end()); // сцена — в одном списке
     ++listsGen;
+    applyScene();
 }
 
 juce::String Visuals::toJson() const
 {
     auto* t = new juce::DynamicObject();
-#define TB_WRITE(name) t->setProperty (#name, (double) tweaks.name);
+#define TB_WRITE(name) t->setProperty (#name, (double) base.name);
     TB_TWEAKS (TB_WRITE)
 #undef TB_WRITE
     auto* sc = new juce::DynamicObject();
@@ -507,6 +539,10 @@ juce::String Visuals::toJson() const
             if (b.orbitShape >= 0.0f) bo->setProperty ("orbitShape", (double) b.orbitShape);
             if (b.atmo != 1.0f) bo->setProperty ("atmo", (double) b.atmo);
             if (b.glow != 0.0f) bo->setProperty ("glow", (double) b.glow);
+            if (b.jet != 0.0f) bo->setProperty ("jet", (double) b.jet);
+            if (b.drift != 0.0f) bo->setProperty ("drift", (double) b.drift);
+            if (b.tail != 0.0f) bo->setProperty ("tail", (double) b.tail);
+            if (b.tint >= 0.0f) bo->setProperty ("tint", (double) b.tint);
             bodies.add (juce::var (bo));
         }
         o->setProperty ("bodies", bodies);
@@ -524,8 +560,14 @@ juce::String Visuals::toJson() const
             if (c->getProperties().size() > 0) o->setProperty ("cam", keep);
             for (const auto& [name, value] : { std::pair { "skyYaw", s.skyYaw }, std::pair { "skyPitch", s.skyPitch },
                                                std::pair { "skyBrightness", s.skyBrightness }, std::pair { "pathFrame", s.pathFrame },
-                                               std::pair { "pathLen", s.pathLen }, std::pair { "pathFade", s.pathFade } })
+                                               std::pair { "pathLen", s.pathLen }, std::pair { "pathFade", s.pathFade }, std::pair { "time", s.time } })
                 if (value.set) o->setProperty (name, (double) value.v);
+        }
+        if (! s.tweaks.empty())
+        {
+            auto* tw = new juce::DynamicObject();
+            for (const auto& [name, value] : s.tweaks) tw->setProperty (name, (double) value);
+            o->setProperty ("tweaks", juce::var (tw));
         }
         sc->setProperty (sceneName (key), juce::var (o));
     }
@@ -541,8 +583,40 @@ juce::String Visuals::toJson() const
     return juce::JSON::toString (juce::var (root), true);
 }
 
+void Visuals::applyScene()
+{
+    tweaks = base;
+    const auto it = scenes.find (activeScene);
+    if (it == scenes.end()) return;
+    const auto& over = it->second.tweaks;
+#define TB_OVER(name) if (const auto f = over.find (#name); f != over.end()) tweaks.name = f->second;
+    TB_TWEAKS (TB_OVER)
+#undef TB_OVER
+}
+
+void Visuals::setActiveScene (int scene)
+{
+    if (scene == activeScene) return;
+    reconcile();
+    activeScene = scene;
+    applyScene();
+}
+
+void Visuals::reconcile()
+{
+    const Tweaks now = tweaks;
+    applyScene(); // tweaks = то, что следует из файла
+    const auto it = scenes.find (activeScene);
+#define TB_REC(name) if (now.name != tweaks.name) \
+    { if (it != scenes.end() && it->second.tweaks.count (#name) > 0) it->second.tweaks[#name] = now.name; else base.name = now.name; }
+    TB_TWEAKS (TB_REC)
+#undef TB_REC
+    applyScene();
+}
+
 void Visuals::save()
 {
+    reconcile();
     auto v = juce::JSON::parse (toJson());
     if (auto* o = v.getDynamicObject())
     {

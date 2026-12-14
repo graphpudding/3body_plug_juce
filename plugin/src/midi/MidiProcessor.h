@@ -149,12 +149,24 @@ public:
 
     // Выделенное тело (вид "selected"; −1 — самое тяжёлое): им управляет блок слева.
     int selectedBody();
+    // проверка встроенного звука (живой режим и значок «звук выключен»)
+    float takeSoundPeak() noexcept { return soundPeakHold.exchange (0.0f); }
+    int soundNoteCount() const noexcept { return soundNotes.load(); }
     void selectBody (int i);
 
     // ── SceneSource ──
     juce::ValueTree getViewState() override { return apvts.state.getOrCreateChildWithName ("View", nullptr); }
     void copySnapshot (SceneSnapshot& out) const override;
     const tb::BodySystem& getBaseSystem() const override { return baseSystem; }
+    void setTimeSpeed (float v) override
+    {
+        if (auto* p = apvts.getParameter (mid::timeSpeed))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+            p->endChangeGesture();
+        }
+    }
     tb::Role scenarioRole (int i) const override { return i >= 0 && i < tb::kMaxBodies ? scenarioRoles[(size_t) i] : tb::Role::Carrier; }
     SceneFieldParams getFieldParams() const override;
     bool showNoteLabels() const override { return true; }
@@ -198,6 +210,8 @@ private:
     std::unique_ptr<SoundBank> sound;
     bool soundOn = false;        // аудиопоток: звук включён (в этом блоке)
     float soundGain = 0;         // аудиопоток: сглаженная громкость
+    std::atomic<float> soundPeakHold { 0.0f }; // проверка звука: наибольший уровень выхода с прошлого опроса
+    std::atomic<int> soundNotes { 0 };         // и сколько нот ушло во встроенные синты
     void soundRender (juce::AudioBuffer<float>& buffer, int start, int n);
 #endif
 

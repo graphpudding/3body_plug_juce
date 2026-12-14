@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "SceneSource.h"
 #include "Raster.h"
@@ -152,6 +153,18 @@ private:
     bool render3d();
     void drawSelection (juce::Graphics&);
     void drawPaths (juce::Graphics&);           // траектории тел: пройденный путь — тонкая линия с точками
+    float visJet[tb::kMaxBodies] {};            // джеты тела: длина в радиусах (0 — нет)
+    juce::Colour visTint[tb::kMaxBodies];        // цвет свечения тела (ассета) — для джетов
+    void drawJets (juce::Graphics&);
+    float visRockAngle[tb::kMaxBodies] {};      // фаза кружения пары камней (та же, что ушла в 3D-сцену)
+    float visRockPair[tb::kMaxBodies] {};       // > 0 — пара камней, кружащих друг вокруг друга: радиус тела в мире
+    std::array<double, tb::kMaxBodies> pathPeriod {}; // траектория: принятый период орбиты тела (см. pathTurns)
+    float visHue[tb::kMaxBodies] {};            // свой оттенок свечения тела, град (< 0 — цвет ассета)
+    std::array<float, tb::kMaxBodies> tailLen {};  // хвост кометы: текущая (сглаженная) длина по пути
+    bool visHole[tb::kMaxBodies] {};            // тело — чёрная дыра
+    bool visRock[tb::kMaxBodies] {};            // телу назначена модель астероида
+    float visTail[tb::kMaxBodies] {};           // хвост кометы: длина в радиусах тела (0 — нет)
+    void drawTails (juce::Graphics&);
     bool visStar[tb::kMaxBodies] {};            // тело в последнем 3D-кадре — звезда (от неё блики объектива)
     void drawLensFlare (juce::Graphics&);
     float visRadius[tb::kMaxBodies] {};         // видимые радиусы тел в последнем 3D-кадре (траектория за телом не рисуется)
@@ -162,9 +175,15 @@ private:
     void writeLiveStatus();
     void saveLiveFrame();
     bool liveInit = false, liveStatusDue = false;
+public:
+    std::function<juce::var()> liveExtra;       // добавка в status.json (редактор кладёт сюда проверку звука)
+    std::function<void (int)> onLiveGoto;       // живой режим просит открыть систему (поле "goto" файла)
+private:
+    int liveGoto = -1;                          // последнее отработанное поле "goto"
     int liveSnapIn = 0;                         // кадр — через столько перерисовок (ассеты успевают загрузиться)
     float camSway = 0.0f, camSwayPeriod = 20.0f, swayOffset = 0.0f; // покачивание камеры по азимуту
     int liveGen = 0, liveSnap = 0, liveScene = -2, liveCount = -1, liveTicks = 0;
+    float liveTime = -1.0f; // «родная» скорость времени сцены, которую уже видели (−1 — не задана)
     juce::String liveBase, liveErr;             // опоры текущей сцены: изменились в файле — пересобрать систему
     celestial::SceneCam liveCam;
     float camSpin = 0.0f;                       // облёт, рад/с

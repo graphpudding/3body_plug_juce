@@ -6,7 +6,8 @@
 // пяти значков «от чего в полёте зависит эта ручка»: скорость, расстояние до носителя, повороты, положение
 // слева-справа, фаза на орбите. Значков можно включить несколько; у привязанной ручки вокруг дуги значения появляется
 // вторая дуга с бегущим огоньком.
-// Крутилки и привязки — пока макет: живут только в окне, на звук не влияют. Выбор синта — настоящий.
+// У инструментов Orbit всё настоящее: ручки, выключатели эффектов, привязки и тумблеры — параметры синта, а огонёк на
+// внешней дуге показывает, куда полёт сейчас увёл ручку. У Space VA / Space Noise крутилки — макет (на звук не влияют).
 
 #include "MidiProcessor.h"
 #include "FieldWidgets.h"
@@ -54,9 +55,22 @@ public:
         {
             static const char* const names[] { "speed", "distance to carrier", "turns", "left-right position", "orbit phase" };
             g.setFont (theme::font (10.0f, theme::Weight::Medium, 0.04f));
-            g.setColour (hoverSource >= 0 ? green() : theme::dim.withAlpha (0.7f));
-            g.drawText (hoverSource >= 0 ? juce::String ("follows ") + names[hoverSource] : juce::String ("icons: follow the flight"),
-                        80, 9, getWidth() - 92, 16, juce::Justification::centredRight);
+            if (! soundIsOn() && hoverSource < 0)
+            {
+                // встроенный звук выключен — сказать прямо здесь; клик включает
+                const auto pill = soundPill();
+                g.setColour (juce::Colour (0xffe0563f).withAlpha (0.9f));
+                g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+                g.setColour (juce::Colours::white);
+                g.setFont (theme::font (9.5f, theme::Weight::Bold, 0.12f));
+                g.drawText ("SOUND OFF - TURN ON", pill, juce::Justification::centred, false);
+            }
+            else
+            {
+                g.setColour (hoverSource >= 0 ? green() : theme::dim.withAlpha (0.7f));
+                g.drawText (hoverSource >= 0 ? juce::String ("follows ") + names[hoverSource] : juce::String ("icons: follow the flight"),
+                            80, 9, getWidth() - 92, 16, juce::Justification::centredRight);
+            }
         }
 
         // выбор синта: иконка и название в строку
@@ -66,13 +80,13 @@ public:
             g.fillRoundedRectangle (pk, 12.0f);
             const float sz = pk.getHeight() - 14.0f;
             const juce::Rectangle<float> icon (pk.getX() + 8.0f, pk.getY() + 7.0f, sz, sz);
-            SynthMock::drawSynthIcon (g, icon, synth);
+            SynthMock::drawSynthIcon (g, icon, synth, family);
             g.setColour (theme::text);
             g.setFont (theme::font (13.5f, theme::Weight::Bold, 0.02f));
-            g.drawText (SynthMock::synthName (synth), juce::Rectangle<float> (icon.getRight() + 12.0f, pk.getY() + 9.0f, 120.0f, 18.0f), juce::Justification::centredLeft, false);
+            g.drawText (orbitMode() ? instrument : juce::String (SynthMock::synthName (synth)), juce::Rectangle<float> (icon.getRight() + 12.0f, pk.getY() + 9.0f, pk.getRight() - icon.getRight() - 36.0f, 18.0f), juce::Justification::centredLeft, true);
             g.setColour (theme::dim);
             g.setFont (theme::font (9.5f, theme::Weight::Medium, 0.1f));
-            g.drawText (bodyName.toUpperCase(), juce::Rectangle<float> (icon.getRight() + 12.0f, pk.getY() + 28.0f, 120.0f, 12.0f), juce::Justification::centredLeft, false);
+            g.drawText ((orbitMode() ? familyLabel + juce::String::fromUTF8 (" \xc2\xb7 ") : juce::String()) + bodyName.toUpperCase(), juce::Rectangle<float> (icon.getRight() + 12.0f, pk.getY() + 28.0f, pk.getRight() - icon.getRight() - 36.0f, 12.0f), juce::Justification::centredLeft, true);
             juce::Path ch;
             const float cx = pk.getRight() - 16.0f, cy = pk.getCentreY();
             ch.startNewSubPath (cx - 4.0f, cy - 2.0f); ch.lineTo (cx, cy + 2.0f); ch.lineTo (cx + 4.0f, cy - 2.0f);
@@ -80,7 +94,9 @@ public:
             g.strokePath (ch, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        static const char* const names[] { "REVERB", "DELAY", "TREMOLO", "MOVEMENT", "DRIVE", "CHORUS", "ATTACK", "RELEASE", "CUTOFF", "WIDTH" };
+        static const char* const mockNames[] { "REVERB", "DELAY", "TREMOLO", "MOVEMENT", "DRIVE", "CHORUS", "ATTACK", "RELEASE", "CUTOFF", "WIDTH" };
+        static const char* const orbitNames[] { "REVERB", "DELAY", "RHYTHM", "MORPH", "DRIVE", "CHORUS", "ATTACK", "RELEASE", "CUTOFF", "WIDTH" };
+        const char* const* names = orbitMode() ? orbitNames : mockNames;
         const float t = (float) (juce::Time::getMillisecondCounterHiRes() * 0.001);
         for (int k = 0; k < kKnobs; ++k)
         {
@@ -88,10 +104,10 @@ public:
             // появление: ручки всплывают по очереди, сверху вниз
             const float ap = juce::jlimit (0.0f, 1.0f, (shownFor - 0.10f - 0.035f * (float) k) / 0.26f), ae = ap * ap * (3.0f - 2.0f * ap);
             const FadeScope fade (g, ae, 10.0f);
-            const float R = kR, a0 = -2.36f, a1 = 2.36f, v = st().value[(size_t) k];
-            const bool hasLed = k < 6, on = ! hasLed || st().on[(size_t) k];
+            const float R = kR, a0 = -2.36f, a1 = 2.36f, v = knobValue (k);
+            const bool hasLed = k < 6, on = ! hasLed || knobOn (k);
             const auto arcCol = (on ? tint : theme::dim).withMultipliedSaturation (0.8f);
-            const unsigned links = st().links[(size_t) k];
+            const unsigned links = knobLinks (k);
 
             // значки привязок — дугой над ручкой
             for (int sIdx = 0; sIdx < kSources; ++sIdx)
@@ -130,13 +146,14 @@ public:
             // привязана к полёту: внешняя дуга — диапазон, по ней бегает огонёк
             if (links != 0 && on)
             {
-                const float lo = juce::jmax (0.0f, v - 0.18f), hi = juce::jmin (1.0f, v + 0.18f);
+                const float span = ! orbitMode() ? 0.18f : k == 3 ? 0.5f : 0.3f; // у Orbit — настоящий размах привязки
+                const float lo = juce::jmax (0.0f, v - span), hi = juce::jmin (1.0f, v + span);
                 juce::Path range;
                 range.addCentredArc (c.x, c.y, R + 4.5f, R + 4.5f, 0.0f, a0 + (a1 - a0) * lo, a0 + (a1 - a0) * hi, true);
                 g.setColour (green().withAlpha (0.8f));
                 g.strokePath (range, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 const float w = 0.5f + 0.5f * std::sin (t * (1.1f + 0.23f * (float) k) + (float) k);
-                const float am = a0 + (a1 - a0) * (lo + (hi - lo) * w);
+                const float am = a0 + (a1 - a0) * (orbitMode() ? juce::jlimit (lo, hi, shownValue (k)) : lo + (hi - lo) * w);
                 const juce::Point<float> d (c.x + std::sin (am) * (R + 4.5f), c.y - std::cos (am) * (R + 4.5f));
                 g.setColour (juce::Colours::white);
                 g.fillEllipse (d.x - 2.2f, d.y - 2.2f, 4.4f, 4.4f);
@@ -161,7 +178,7 @@ public:
         for (int q = 0; q < kToggles; ++q)
         {
             const auto r = toggleArea (q);
-            const bool on = st().toggle[(size_t) q];
+            const bool on = toggleOn (q);
             if (on)
             {
                 juce::ColourGradient tf (juce::Colour (0xff38e0a8).withAlpha (0.50f), r.getX(), r.getY(), juce::Colour (0xff0f7f86).withAlpha (0.34f), r.getRight(), r.getBottom(), false);
@@ -234,19 +251,24 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         drag = -1;
+        if (! soundIsOn() && soundPill().contains (e.position))
+        {
+            if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (1.0f);
+            return;
+        }
         if (pickArea().contains (e.position)) { showSynthMenu(); return; }
-        for (int q = 0; q < kToggles; ++q) if (toggleArea (q).contains (e.position)) { st().toggle[(size_t) q] = ! st().toggle[(size_t) q]; return; }
+        for (int q = 0; q < kToggles; ++q) if (toggleArea (q).contains (e.position)) { flipToggle (q); return; }
         for (int k = 0; k < kKnobs; ++k)
         {
             for (int sIdx = 0; sIdx < kSources; ++sIdx)
-                if (sourcePos (k, sIdx).getDistanceFrom (e.position) < 9.5f) { st().links[(size_t) k] ^= 1u << sIdx; return; }
-            if (k < 6 && ledOf (k).contains (e.position)) { st().on[(size_t) k] = ! st().on[(size_t) k]; return; }
-            if (knobCentre (k).getDistanceFrom (e.position) < kR + 6.0f) { drag = k; start = st().value[(size_t) k]; return; }
+                if (sourcePos (k, sIdx).getDistanceFrom (e.position) < 9.5f) { flipLink (k, sIdx); return; }
+            if (k < 6 && ledOf (k).contains (e.position)) { flipOn (k); return; }
+            if (knobCentre (k).getDistanceFrom (e.position) < kR + 6.0f) { drag = k; start = knobValue (k); return; }
         }
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (drag >= 0) st().value[(size_t) drag] = juce::jlimit (0.0f, 1.0f, start - (float) e.getDistanceFromDragStartY() / 120.0f);
+        if (drag >= 0) setKnobValue (drag, juce::jlimit (0.0f, 1.0f, start - (float) e.getDistanceFromDragStartY() / 120.0f));
     }
 
 private:
@@ -263,6 +285,36 @@ private:
     };
     static State& st() { static State s; return s; }
 
+    // ── откуда берутся ручки: у Orbit — параметры синта этой пары, у остальных — макет ──
+    bool orbitMode() const { return synth == 2 && refs.ok; }
+    struct Refs
+    {
+        std::array<juce::RangedAudioParameter*, kKnobs> k {}, l {};
+        std::array<juce::RangedAudioParameter*, 6> on {};
+        std::array<juce::RangedAudioParameter*, kToggles> tog {};
+        bool ok = false;
+    };
+    static float plain (juce::RangedAudioParameter* p) { return p->convertFrom0to1 (p->getValue()); }
+    static void put (juce::RangedAudioParameter* p, float v) { p->setValueNotifyingHost (p->convertTo0to1 (v)); }
+    float knobValue (int k) const { return orbitMode() ? plain (refs.k[(size_t) k]) : st().value[(size_t) k]; }
+    void setKnobValue (int k, float v) { if (orbitMode()) put (refs.k[(size_t) k], v); else st().value[(size_t) k] = v; }
+    bool knobOn (int k) const { return orbitMode() ? plain (refs.on[(size_t) k]) > 0.5f : st().on[(size_t) k]; }
+    void flipOn (int k) { if (orbitMode()) put (refs.on[(size_t) k], knobOn (k) ? 0.0f : 1.0f); else st().on[(size_t) k] = ! st().on[(size_t) k]; }
+    unsigned knobLinks (int k) const { return orbitMode() ? (unsigned) juce::roundToInt (plain (refs.l[(size_t) k])) : st().links[(size_t) k]; }
+    void flipLink (int k, int s) { if (orbitMode()) put (refs.l[(size_t) k], (float) (knobLinks (k) ^ (1u << s))); else st().links[(size_t) k] ^= 1u << s; }
+    bool toggleOn (int q) const { return orbitMode() ? plain (refs.tog[(size_t) q]) > 0.5f : st().toggle[(size_t) q]; }
+    void flipToggle (int q) { if (orbitMode()) put (refs.tog[(size_t) q], toggleOn (q) ? 0.0f : 1.0f); else st().toggle[(size_t) q] = ! st().toggle[(size_t) q]; }
+    float shownValue (int k) const
+    {
+#if THREEBODY_SOUND
+        return processor.soundBank().orbitShown (body, field, k);
+#else
+        return knobValue (k);
+#endif
+    }
+
+    bool soundIsOn() const { auto* p = processor.getAPVTS().getRawParameterValue (mid::sound); return p == nullptr || p->load() > 0.5f; }
+    juce::Rectangle<float> soundPill() const { return { (float) getWidth() - 150.0f, 9.0f, 138.0f, 16.0f }; }
     juce::Rectangle<float> pickArea() const { return { 10.0f, 32.0f, (float) getWidth() - 20.0f, 54.0f }; }
     juce::Point<float> knobCentre (int k) const // две колонки по пять
     {
@@ -322,14 +374,43 @@ private:
             { juce::Graphics ig (img); SynthMock::drawSynthIcon (ig, { 2.0f, 2.0f, 40.0f, 40.0f }, t); }
             m.addItem (t + 1, SynthMock::synthName (t), true, t == synth, std::make_unique<juce::DrawableImage> (img));
         }
+#if THREEBODY_SOUND
+        // инструменты Orbit — по семействам; номер пункта = 100 + номер инструмента
+        {
+            auto& bank = processor.soundBank();
+            static const char* const fam[] { "Pads", "Bass", "Rhythm", "Keys & Seq" };
+            m.addSeparator();
+            for (int f = 0; f < 4; ++f)
+            {
+                juce::PopupMenu sub;
+                bool cur = false;
+                for (int i = 0; i < bank.numPresets (SoundBank::Orbit); ++i)
+                {
+                    if (bank.presetFamily (SoundBank::Orbit, i) != f) continue;
+                    const bool tick = synth == 2 && i == orbitIndex;
+                    cur = cur || tick;
+                    sub.addItem (100 + i, bank.presetName (SoundBank::Orbit, i), true, tick);
+                }
+                juce::Image img (juce::Image::ARGB, 44, 44, true);
+                { juce::Graphics ig (img); SynthMock::drawSynthIcon (ig, { 2.0f, 2.0f, 40.0f, 40.0f }, 2, f); }
+                m.addSubMenu (fam[f], sub, true, std::make_unique<juce::DrawableImage> (img), cur);
+            }
+        }
+#endif
         juce::Component::SafePointer<SynthCorner> self (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (pickArea().toNearestInt()))
                              .withStandardItemHeight (34).withMinimumWidth (170),
                          [self] (int id)
                          {
-                             if (self == nullptr || id <= 0 || id - 1 == self->synth) return;
+                             if (self == nullptr || id <= 0 || (id < 100 && id - 1 == self->synth)) return;
 #if THREEBODY_SOUND
-                             self->processor.soundBank().setType (self->body, self->field, id - 1);
+                             auto& bank = self->processor.soundBank();
+                             if (id >= 100)
+                             {
+                                 bank.applyPreset (self->body, self->field, SoundBank::Orbit, id - 100);
+                                 bank.setType (self->body, self->field, SoundBank::Orbit);
+                             }
+                             else bank.setType (self->body, self->field, id - 1);
 #endif
                              self->refresh();
                              if (self->onSynthChanged) self->onSynthChanged();
@@ -356,9 +437,30 @@ private:
             fields.push_back (SoundBank::kSpaceField);
             field = processor.getViewState().getProperty (juce::Identifier ("soundField" + juce::String (sel)), fields.front());
             if (std::find (fields.begin(), fields.end(), field) == fields.end()) field = fields.front();
-            synth = processor.soundBank().typeOf (sel, field);
+            auto& bank = processor.soundBank();
+            synth = bank.typeOf (sel, field);
+            orbitIndex = bank.presetOf (sel, field, SoundBank::Orbit);
+            family = bank.presetFamily (SoundBank::Orbit, orbitIndex);
+            instrument = bank.presetName (SoundBank::Orbit, orbitIndex);
+            static const char* const fam[] { "PAD", "BASS", "RHYTHM", "KEYS" };
+            familyLabel = fam[juce::jlimit (0, 3, family)];
+            {
+                auto& ps = bank.params (sel, field, SoundBank::Orbit);
+                const juce::String pre (SoundBank::kOrbitPrefix);
+                Refs r; r.ok = true;
+                for (int k = 0; k < kKnobs; ++k)
+                {
+                    r.k[(size_t) k] = ps.getParameter (pre + "k" + juce::String (k)); r.l[(size_t) k] = ps.getParameter (pre + "l" + juce::String (k));
+                    if (k < 6) r.on[(size_t) k] = ps.getParameter (pre + "on" + juce::String (k));
+                    r.ok = r.ok && r.k[(size_t) k] != nullptr && r.l[(size_t) k] != nullptr && (k >= 6 || r.on[(size_t) k] != nullptr);
+                }
+                static const char* const tg[] { "mono", "glide", "sync" };
+                for (int q = 0; q < kToggles; ++q) { r.tog[(size_t) q] = ps.getParameter (pre + tg[q]); r.ok = r.ok && r.tog[(size_t) q] != nullptr; }
+                refs = r;
+            }
 #endif
         }
+        if (! w) refs.ok = false;
         want = w;
         const bool show = w && ! suppressed;
         if (show != shownState)
@@ -409,7 +511,9 @@ private:
     ThreeBodyMidiProcessor& processor;
     juce::String bodyName;
     juce::Colour tint { juce::Colours::white };
-    int body = -1, field = 0, synth = 0, tick = 0;
+    juce::String instrument, familyLabel;
+    Refs refs;
+    int body = -1, field = 0, synth = 0, tick = 0, orbitIndex = 0, family = 0;
     int drag = -1, hoverKnob = -1, hoverSource = -1;
     float start = 0.0f;
     bool pickHover = false, suppressed = false, want = false, havePrev = false, shownState = false, hiding = false;

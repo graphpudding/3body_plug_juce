@@ -172,15 +172,15 @@ void starPlanets (BodySystem& s)
 
 void solarSystem (BodySystem& s)
 {
-    Body star = makeBody ("Sun", 2200, 2.6f, 1.0f, 0.74f, 0.3f, Role::Carrier);
+    Body star = makeBody ("Star A", 2200, 2.6f, 1.0f, 0.74f, 0.3f, Role::Carrier);
     const float cMe[] { 0.8f, 0.7f, 0.6f }, cV[] { 1.0f, 0.85f, 0.5f }, cE[] { 0.35f, 0.7f, 1.0f },
                 cMa[] { 1.0f, 0.45f, 0.35f }, cJ[] { 1.0f, 0.65f, 0.45f }, cC[] { 0.7f, 1.0f, 0.85f };
     add (s, star);
-    add (s, orbitAround (star, "Mercury", 4, 0.5f, cMe, 9, 20, 4, Role::Extractor));
-    add (s, orbitAround (star, "Venus", 10, 0.7f, cV, 15, 110, -3, Role::Extractor));
-    add (s, orbitAround (star, "Earth", 12, 0.75f, cE, 22, 210, 6, Role::Extractor));
-    add (s, orbitAround (star, "Mars", 8, 0.6f, cMa, 30, 300, -9, Role::Extractor));
-    add (s, orbitAround (star, "Jupiter", 60, 1.4f, cJ, 44, 40, 2, Role::Extractor));
+    add (s, orbitAround (star, "Alpha", 4, 0.5f, cMe, 9, 20, 4, Role::Extractor));
+    add (s, orbitAround (star, "Beta", 10, 0.7f, cV, 15, 110, -3, Role::Extractor));
+    add (s, orbitAround (star, "Gamma", 12, 0.75f, cE, 22, 210, 6, Role::Extractor));
+    add (s, orbitAround (star, "Delta", 8, 0.6f, cMa, 30, 300, -9, Role::Extractor));
+    add (s, orbitAround (star, "Epsilon", 60, 1.4f, cJ, 44, 40, 2, Role::Extractor));
     add (s, cometAround (star, "Comet", cC, 46, 0.5, 150, 18));
 }
 
@@ -223,7 +223,7 @@ void swarm (BodySystem& s)
         char name[8];
         std::snprintf (name, sizeof (name), "m%d", i + 1);
         Body b = orbitAround (center, name, mass, (float) (0.45 + mass * 0.02), palette[i % 6], r, phase, incl);
-        b.role = (i % 2 == 0) ? Role::Carrier : Role::Extractor;
+        b.role = (i % 3 == 1) ? Role::Carrier : Role::Extractor; // три спутника-носителя (m2, m5, m8), остальные — извлекатели
         b.velocity.x *= 0.9 + rnd.next() * 0.25;
         b.velocity.y *= 0.9 + rnd.next() * 0.25;
         b.velocity.z *= 0.9 + rnd.next() * 0.25;
@@ -375,7 +375,7 @@ Body around (Body b, std::uint32_t centre, double periMin = 0, double apoMax = 0
 // Одна комета: гамма вверх-вниз за виток.
 void musComet (BodySystem& s)
 {
-    Body c = star ("Sun", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
+    Body c = star ("Black hole", kStar, kDefaultScale, 1.0f, 0.74f, 0.3f);
     const double a = 13, e = 0.85;
     c.octaveField = 1.04 * a * (1 + e);
     add (s, c);
@@ -1152,7 +1152,7 @@ static void markStars (BodySystem& s, Scenario sc)
         auto& b = s[i];
         if (b.role != Role::Carrier) continue;
         const std::string name (b.name);
-        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Core";
+        b.star = b.pinned || allCarriers || name == "Sun" || name == "Star" || name == "Star A" || name == "Core" || name == "Black hole";
     }
 }
 

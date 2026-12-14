@@ -280,7 +280,7 @@ if(THREEBODY_FILAMENT)
     set(S3D_MAT_API -a vulkan -a opengl) # OpenGL — только для отладки (THREEBODY_GL=1, Standalone)
   endif()
   set(S3D_MATS)
-  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow sunglow)
+  foreach(m planet star ring saturnring corona atmo libstar libship glow sky shell notering trail flame softglow sunglow blackhole)
     add_custom_command(OUTPUT ${S3D_MAT_OUT}/${m}.filamat
         COMMAND ${CMAKE_COMMAND} -E make_directory ${S3D_MAT_OUT}
         COMMAND ${FILAMENT_DIR}/bin/matc${CMAKE_EXECUTABLE_SUFFIX} -p desktop ${S3D_MAT_API}
@@ -298,6 +298,9 @@ if(THREEBODY_FILAMENT)
   # шрифт интерфейса (Quicksand, OFL) — src/ui/Fonts.h
   file(GLOB S3D_FONTS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/fonts/*.ttf)
   list(APPEND S3D_TEXTURES ${S3D_FONTS})
+  # значки барабана тел (камень-астероид — снят с модели библиотеки) — src/midi/BodyDrum.h
+  file(GLOB S3D_ICONS ${CMAKE_CURRENT_SOURCE_DIR}/assets3d/icons/*.png)
+  list(APPEND S3D_TEXTURES ${S3D_ICONS})
   juce_add_binary_data(Scene3DData HEADER_NAME Scene3DData.h NAMESPACE S3DData SOURCES ${S3D_MATS} ${S3D_TEXTURES})
   set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # 3D — теперь основной плагин, в DAW — «ThreeBody MIDI» (до 0.3.1 — «3Body MIDI»): код и bundle ID те же,
