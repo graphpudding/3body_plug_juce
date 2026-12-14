@@ -216,7 +216,7 @@ private:
     float soundGain = 0;         // аудиопоток: сглаженная громкость
     void soundPalette (tb::Scenario s);        // сказать банку набор синтов этой системы
     void soundDefaults (tb::Scenario s);       // поставить системе её набор (зашитый вручную или по палитре)
-    static constexpr int kSoundDefaultsVersion = 2;
+    static constexpr int kSoundDefaultsVersion = 3; // 3: у тела один синт на все поля носителей
     std::map<int, juce::ValueTree> soundSets;  // message thread: набор синтов каждой системы (у системы — свои)
     float pauseGain = 1;         // аудиопоток: затухание на паузе (0 — тишина, синты замерли)
     std::atomic<float> soundPeakHold { 0.0f }; // проверка звука: наибольший уровень выхода с прошлого опроса

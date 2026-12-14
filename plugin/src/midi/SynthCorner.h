@@ -69,6 +69,39 @@ public:
                 g.setFont (theme::font (9.5f, theme::Weight::Bold, 0.12f));
                 g.drawText ("SOUND OFF - TURN ON", pill, juce::Justification::centred, false);
             }
+            else if (fieldIds.size() > 1 && hoverSource < 0)
+            {
+                // тело летает в полях нескольких носителей. Обычно синт у него один на все поля; переключатель
+                // PER FIELD даёт свой синт в поле каждого носителя — тогда здесь выбирается, чей показан
+                g.setFont (theme::font (8.5f, theme::Weight::Bold, 0.06f));
+                if (! perField)
+                {
+                    const auto r = perFieldPill();
+                    g.setColour (juce::Colour (0xff18223f));
+                    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+                    g.setColour (theme::text.withAlpha (0.5f));
+                    g.drawText ("PER FIELD", r, juce::Justification::centred, false);
+                }
+                else
+                {
+                    for (int q = 0; q < (int) fieldIds.size(); ++q)
+                    {
+                        const auto r = fieldChip (q);
+                        const bool sel = fieldIds[(size_t) q] == field;
+                        g.setColour (sel ? fieldCols[(size_t) q].withMultipliedSaturation (0.75f).withAlpha (0.95f) : juce::Colour (0xff18223f));
+                        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+                        g.setColour (sel ? juce::Colour (0xff0a0f1f) : theme::text.withAlpha (0.6f));
+                        g.drawText (fieldNames[q].toUpperCase(), r.reduced (4.0f, 0.0f), juce::Justification::centred, true);
+                    }
+                    const auto off = perFieldOff(); // крестик: снова один синт на все поля
+                    g.setColour (green().withAlpha (0.85f));
+                    g.fillEllipse (off);
+                    g.setColour (juce::Colour (0xff0a0f1f));
+                    const float cx = off.getCentreX(), cy = off.getCentreY();
+                    g.drawLine (cx - 2.6f, cy - 2.6f, cx + 2.6f, cy + 2.6f, 1.4f);
+                    g.drawLine (cx - 2.6f, cy + 2.6f, cx + 2.6f, cy - 2.6f, 1.4f);
+                }
+            }
             else
             {
                 g.setColour (hoverSource >= 0 ? green() : theme::dim.withAlpha (0.7f));
@@ -294,12 +327,39 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        spaceDirty = true; // Space: после любой правки синт раздаётся всем телам (см. timerCallback)
         drag = -1;
         if (! soundIsOn() && soundPill().contains (e.position))
         {
             if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (1.0f);
             return;
+        }
+        if (soundIsOn() && fieldIds.size() > 1)
+        {
+            auto view = processor.getViewState();
+            const juce::Identifier key ("synthPerField" + juce::String (body));
+            bool hit = false;
+            if (! perField && perFieldPill().expanded (2.0f, 3.0f).contains (e.position)) { view.setProperty (key, true, nullptr); hit = true; }
+            else if (perField && perFieldOff().expanded (3.0f).contains (e.position))
+            {
+                view.setProperty (key, false, nullptr); // снова один синт: показанный — во все поля
+                perField = false;
+                syncSpace();
+                hit = true;
+            }
+            else if (perField)
+                for (int q = 0; q < (int) fieldIds.size(); ++q)
+                    if (fieldChip (q).expanded (1.0f, 3.0f).contains (e.position))
+                    {
+                        view.setProperty (juce::Identifier ("soundField" + juce::String (body)), fieldIds[(size_t) q], nullptr);
+                        hit = true;
+                    }
+            if (hit)
+            {
+                browsing = false;
+                refresh();
+                if (onSynthChanged) onSynthChanged();
+                return;
+            }
         }
         if (pickArea().contains (e.position)) { if (browsing) closeBrowser(); else openBrowser(); return; }
         if (browsing && browserArea().contains (e.position)) { browserDown (e.position); return; }
@@ -364,13 +424,13 @@ private:
     static float plain (juce::RangedAudioParameter* p) { return p->convertFrom0to1 (p->getValue()); }
     static void put (juce::RangedAudioParameter* p, float v) { p->setValueNotifyingHost (p->convertTo0to1 (v)); }
     float knobValue (int k) const { return orbitMode() ? plain (refs.k[(size_t) k]) : st().value[(size_t) k]; }
-    void setKnobValue (int k, float v) { if (orbitMode()) put (refs.k[(size_t) k], v); else st().value[(size_t) k] = v; }
+    void setKnobValue (int k, float v) { spaceDirty = true; if (orbitMode()) put (refs.k[(size_t) k], v); else st().value[(size_t) k] = v; }
     bool knobOn (int k) const { return orbitMode() ? plain (refs.on[(size_t) k]) > 0.5f : st().on[(size_t) k]; }
-    void flipOn (int k) { if (orbitMode()) put (refs.on[(size_t) k], knobOn (k) ? 0.0f : 1.0f); else st().on[(size_t) k] = ! st().on[(size_t) k]; }
+    void flipOn (int k) { spaceDirty = true; if (orbitMode()) put (refs.on[(size_t) k], knobOn (k) ? 0.0f : 1.0f); else st().on[(size_t) k] = ! st().on[(size_t) k]; }
     unsigned knobLinks (int k) const { return orbitMode() ? (unsigned) juce::roundToInt (plain (refs.l[(size_t) k])) : st().links[(size_t) k]; }
-    void flipLink (int k, int s) { if (orbitMode()) put (refs.l[(size_t) k], (float) (knobLinks (k) ^ (1u << s))); else st().links[(size_t) k] ^= 1u << s; }
+    void flipLink (int k, int s) { spaceDirty = true; if (orbitMode()) put (refs.l[(size_t) k], (float) (knobLinks (k) ^ (1u << s))); else st().links[(size_t) k] ^= 1u << s; }
     bool toggleOn (int q) const { return orbitMode() ? plain (refs.tog[(size_t) q]) > 0.5f : st().toggle[(size_t) q]; }
-    void flipToggle (int q) { if (orbitMode()) put (refs.tog[(size_t) q], toggleOn (q) ? 0.0f : 1.0f); else st().toggle[(size_t) q] = ! st().toggle[(size_t) q]; }
+    void flipToggle (int q) { spaceDirty = true; if (orbitMode()) put (refs.tog[(size_t) q], toggleOn (q) ? 0.0f : 1.0f); else st().toggle[(size_t) q] = ! st().toggle[(size_t) q]; }
     float shownValue (int k) const
     {
 #if THREEBODY_SOUND
@@ -382,6 +442,14 @@ private:
 
     bool soundIsOn() const { auto* p = processor.getAPVTS().getRawParameterValue (mid::sound); return p == nullptr || p->load() > 0.5f; }
     juce::Rectangle<float> soundPill() const { return { (float) getWidth() - 150.0f, 9.0f, 138.0f, 16.0f }; }
+    juce::Rectangle<float> perFieldPill() const { return { (float) getWidth() - 78.0f, 9.0f, 66.0f, 16.0f }; }
+    juce::Rectangle<float> perFieldOff() const { return { (float) getWidth() - 26.0f, 10.0f, 14.0f, 14.0f }; }
+    juce::Rectangle<float> fieldChip (int q) const // выбор поля — в строке заголовка, справа от слова SYNTH
+    {
+        const float x0 = 72.0f, x1 = (float) getWidth() - 30.0f, n = (float) juce::jmax (1, (int) fieldIds.size());
+        const float w = juce::jmin (74.0f, (x1 - x0 - 3.0f * (n - 1.0f)) / n), start = x1 - n * w - 3.0f * (n - 1.0f);
+        return { start + (float) q * (w + 3.0f), 9.0f, w, 16.0f };
+    }
     juce::Rectangle<float> pickArea() const { return { 10.0f, 32.0f, (float) getWidth() - 20.0f, 54.0f }; }
     juce::Point<float> knobCentre (int k) const // две колонки по пять
     {
@@ -492,13 +560,22 @@ private:
     // Space: какие разделы годятся для фона (пэды, шумы, эффекты) — щипки, басы и ритм туда не ставим
     bool catAllowed (int c) const { return ! spaceSel || c == 0 || c == 5 || c == 6 || c == kFav; }
     // Space: синт первого извлекателя — всем остальным (он общий на систему)
+    // Синт тела один: что выбрано и накручено — звучит у него в поле любого носителя. В движке синт свой у каждой
+    // пары «тело + поле», поэтому после правки показанный раздаётся остальным полям этого тела.
     void syncSpace()
     {
 #if THREEBODY_SOUND
         const auto& sys = processor.getBaseSystem();
-        for (int i = 0; i < sys.count; ++i)
-            if (i != body && sys[i].role == tb::Role::Extractor)
-                processor.soundBank().copyPair (body, SoundBank::kSpaceField, i, SoundBank::kSpaceField);
+        if (spaceSel)
+        {
+            for (int i = 0; i < sys.count; ++i)
+                if (i != body && sys[i].role == tb::Role::Extractor)
+                    processor.soundBank().copyPair (body, SoundBank::kSpaceField, i, SoundBank::kSpaceField);
+        }
+        else if (! perField)
+            for (int c = 0; c < sys.count; ++c)
+                if (c != field && c != body && sys[c].role == tb::Role::Carrier)
+                    processor.soundBank().copyPair (body, field, body, c);
 #endif
     }
     void applyEntry (const Entry& en)
@@ -839,6 +916,8 @@ private:
     int tab = 0, artFor = -1;
     float drumPos = 0.0f, drumTarget = 0.0f, browseT = 0.0f, dragStartPos = 0.0f, wheelAcc = 0.0f;
     bool browsing = false, armed = false, drumDrag = false, sliderDrag = false;
+    std::vector<int> fieldIds; juce::StringArray fieldNames; std::vector<juce::Colour> fieldCols; // поля, где у тела свой синт
+    bool perField = false; // у тела свой синт в поле каждого носителя (иначе один на все)
     bool spaceSel = false, spaceDirty = false; // выбран Space: синт общий на систему
 
     // значки источников: скорость, расстояние до носителя, повороты, положение слева-справа, фаза на орбите
@@ -941,10 +1020,31 @@ private:
 #if THREEBODY_SOUND
             std::vector<int> fields;
             for (int c = 0; c < sys.count; ++c) if (sys[c].role == tb::Role::Carrier) fields.push_back (c);
+            fieldIds.clear(); fieldNames.clear(); fieldCols.clear();
+            if (! sp)
+                for (const int c : fields)
+                {
+                    fieldIds.push_back (c); fieldNames.add (sys[c].name);
+                    fieldCols.push_back (juce::Colour::fromFloatRGBA (sys[c].color[0], sys[c].color[1], sys[c].color[2], 1.0f));
+                }
             fields.push_back (SoundBank::kSpaceField);
+            {
+                // один синт на все поля (обычно) или свой в поле каждого носителя (переключатель PER FIELD). Пока
+                // переключатель не трогали — как звучит: синты по полям уже разные (зашитый набор) — значит, включён
+                auto& bk = processor.soundBank();
+                const auto v = processor.getViewState().getProperty (juce::Identifier ("synthPerField" + juce::String (sel)));
+                bool differ = false;
+                if (! sp && v.isVoid())
+                    for (const int c : fields)
+                        if (c != SoundBank::kSpaceField && c != fields.front())
+                            differ = differ || bk.typeOf (sel, c) != bk.typeOf (sel, fields.front())
+                                            || bk.presetOf (sel, c, bk.typeOf (sel, c)) != bk.presetOf (sel, fields.front(), bk.typeOf (sel, c));
+                perField = ! sp && fields.size() > 2 && (v.isVoid() ? differ : (bool) v);
+            }
             field = sp ? (int) SoundBank::kSpaceField
-                       : (int) processor.getViewState().getProperty (juce::Identifier ("soundField" + juce::String (sel)), fields.front());
-            if (std::find (fields.begin(), fields.end(), field) == fields.end()) field = fields.front();
+                  : perField ? (int) processor.getViewState().getProperty (juce::Identifier ("soundField" + juce::String (sel)), fields.front())
+                             : fields.front();
+            if (std::find (fields.begin(), fields.end(), field) == fields.end() || (! sp && field == SoundBank::kSpaceField)) field = fields.front();
             auto& bank = processor.soundBank();
             synth = bank.typeOf (body, field);
             orbitIndex = bank.presetOf (body, field, SoundBank::Orbit);
@@ -1000,7 +1100,7 @@ private:
         if (! isVisible()) return;
         shownFor += 1.0f / 30.0f;
         browseT += ((browsing ? 1.0f : 0.0f) - browseT) * 0.3f;
-        if (spaceSel && spaceDirty && (tick % 4 == 0 || ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()))
+        if (spaceDirty && (tick % 4 == 0 || ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()))
         {
             syncSpace();
             if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) spaceDirty = false;

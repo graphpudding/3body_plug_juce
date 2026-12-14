@@ -397,7 +397,7 @@ SoundBank::Choice SoundBank::choiceFor (int body, int field) const
 {
     if (palette.empty()) return {};
     if (field == kSpaceField) return paletteSpace;
-    return palette[(size_t) ((body + field + paletteRot) % (int) palette.size())];
+    return palette[(size_t) ((body + paletteRot) % (int) palette.size())]; // у тела один синт во всех полях носителей
 }
 
 void SoundBank::applyChoice (Slot& s, Choice c)
