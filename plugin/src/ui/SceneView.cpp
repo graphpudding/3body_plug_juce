@@ -434,7 +434,10 @@ void SceneView::paint (juce::Graphics& g)
         }
         lap (0);
         if (! in3d) drawFieldEdges (cv); // в 3D кольца — ленты в Filament
-        drawOrbits (cv);
+        // старая отрисовка орбит (эллипс выделенного тела и пунктир цели ручек Shape / Size) в 3D отключена —
+        // там теперь траектории (drawPaths); в 2D осталась
+        // drawOrbits (cv);
+        if (! in3d) drawOrbits (cv);
     }
     // 2) активные кольца, следы, тела — через juce::Graphics (их мало)
     {
