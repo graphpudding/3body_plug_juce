@@ -19,7 +19,7 @@
 #endif
 
 #define AppName "ThreeBody MIDI"
-#define Publisher "Nexora Music"
+#define Publisher "No-Mirage Music"
 
 [Setup]
 ; Keep this id: it is how upgrades and the uninstaller find the install.

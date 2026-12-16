@@ -94,10 +94,11 @@ add_executable(midi_tests tests/midi_tests.cpp)
 target_link_libraries(midi_tests PRIVATE threebody_core)
 
 # ── плагин ───────────────────────────────────────────────────────────────────
-# Производитель — Nexora Music: имя в DAW, bundle ID com.nexoramusic.*, код Nxmu.
+# Производитель — No-Mirage Music (имя в DAW). Bundle ID com.nexoramusic.* и код Nxmu — от прежнего
+# названия Nexora Music: остаются, по ним DAW находит плагин в сохранённых проектах.
 # Bundle ID / коды — это то, по чему DAW узнаёт плагин: не менять после релиза.
 juce_add_plugin(ThreeBodyPad
-    COMPANY_NAME "Nexora Music"
+    COMPANY_NAME "No-Mirage Music"
     BUNDLE_ID com.nexoramusic.threebody.pad
     PLUGIN_MANUFACTURER_CODE Nxmu
     PLUGIN_CODE Tb3p
@@ -199,7 +200,7 @@ set_target_properties(Scene3DData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # ── ThreeBody MIDI: кольца полей = ноты, подтяжка бендом ±1 ──────────────────
 # До 0.3.1 — «3Body MIDI»: код и bundle ID те же, старые проекты в DAW открываются с ним.
 juce_add_plugin(ThreeBodyMidi
-    COMPANY_NAME "Nexora Music"
+    COMPANY_NAME "No-Mirage Music"
     BUNDLE_ID com.nexoramusic.threebody.midi
     PLUGIN_MANUFACTURER_CODE Nxmu
     PLUGIN_CODE Tb3m
