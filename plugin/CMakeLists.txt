@@ -51,6 +51,19 @@ if(NOT DEFINED JUCE_DIR)
 endif()
 add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
 
+# Активация аккаунтом No-Mirage Music: без неё ThreeBody MIDI молчит. По умолчанию выключена —
+# обычные сборки, тесты и CI как были. Библиотека — в репозитории сайта, рядом с тестовыми векторами:
+#   -DTHREEBODY_LICENSING=ON -DNEXORA_LICENSING_DIR=<no-mirage-music-website>/packages/licensing/cpp
+# Под локальный сайт и API — installer/linux/dev-licensed.sh (такую сборку не выпускать).
+option(THREEBODY_LICENSING "ThreeBody MIDI: locked until activated" OFF)
+set(NEXORA_LICENSING_DIR "" CACHE PATH "packages/licensing/cpp of the no-mirage-music-website repository")
+if(THREEBODY_LICENSING)
+  if(NOT EXISTS "${NEXORA_LICENSING_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "THREEBODY_LICENSING needs NEXORA_LICENSING_DIR (packages/licensing/cpp of the site's repository)")
+  endif()
+  add_subdirectory(${NEXORA_LICENSING_DIR} ${CMAKE_BINARY_DIR}/nexora-licensing)
+endif()
+
 # 3Body MIDI 3D, встроенный звук: свои синты Space VA / Space Noise у пар «извлекатель + поле».
 # Синты — копия из space_synts в third_party/space_synts (обновить: third_party/sync_space_synts.sh;
 # docs/EMBEDDING.md там). Собрать с живой папкой space_synts: -DSPACE_SYNTS_DIR=...
@@ -217,6 +230,10 @@ juce_add_plugin(ThreeBodyMidi
     COPY_PLUGIN_AFTER_BUILD ${COPY_AFTER_BUILD})
 
 juce_generate_juce_header(ThreeBodyMidi)
+if(THREEBODY_LICENSING)
+  target_compile_definitions(ThreeBodyMidi PRIVATE THREEBODY_LICENSING=1)
+  target_link_libraries(ThreeBodyMidi PRIVATE nexora::licensing_ui)
+endif()
 
 target_sources(ThreeBodyMidi
     PRIVATE

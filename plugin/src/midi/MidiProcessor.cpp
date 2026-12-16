@@ -43,6 +43,10 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
 #endif
     pendingConfig = config;
     voices.reset();
+#if THREEBODY_LICENSING
+    // только чтение файла лицензии — безопасно при скане плагинов в DAW
+    license->configure ({ "3body", "3Body", JucePlugin_VersionString });
+#endif
 }
 
 ThreeBodyMidiProcessor::~ThreeBodyMidiProcessor() = default;
@@ -68,6 +72,9 @@ void ThreeBodyMidiProcessor::prepareToPlay (double sr, int samplesPerBlock)
 #if THREEBODY_SOUND
     sound->prepare (sr, samplesPerBlock);
     soundGain = juce::Decibels::decibelsToGain (pSoundVolume->load());
+#endif
+#if THREEBODY_LICENSING
+    license->notifyAudioStarted();
 #endif
 }
 
@@ -669,6 +676,14 @@ void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buf
 
 void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+#if THREEBODY_LICENSING
+    // без лицензии — как в bypass: тишина, на выходе только note-off звучащих нот
+    if (! license->isUsable())
+    {
+        processBlockBypassed (buffer, midi);
+        return;
+    }
+#endif
     juce::ScopedNoDenormals noDenormals;
     juce::AudioProcessLoadMeasurer::ScopedTimer timer (loadMeasurer, buffer.getNumSamples());
     const int numSamples = buffer.getNumSamples();

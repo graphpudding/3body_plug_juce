@@ -9,6 +9,9 @@
 #include "SynthCorner.h"
 #include "ui/Theme.h"
 #include "ui/SceneView.h"
+#if THREEBODY_LICENSING
+ #include <nexora/ui/LicenseOverlay.h>
+#endif
 
 class ThreeBodyMidiEditor : public juce::AudioProcessorEditor
 {
@@ -54,6 +57,11 @@ private:
     SystemPicker systemPicker;
     juce::Viewport viewport;
     juce::OpenGLContext glContext;
+#if THREEBODY_LICENSING
+    // поверх всего, пока плагин заблокирован; значок Trial/Licensed — сверху по центру, под скоростью времени
+    nexora::LicenseOverlay licenseOverlay;
+    nexora::LicenseBadge licenseBadge;
+#endif
 
     static constexpr int kPanelWidth = 270;
     static constexpr int kDockHeight = 150; // панель — док внизу окна: сцена сверху целиком

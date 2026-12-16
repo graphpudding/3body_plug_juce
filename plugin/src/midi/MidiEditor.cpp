@@ -1,5 +1,25 @@
 #include "MidiEditor.h"
 
+#if THREEBODY_LICENSING
+namespace
+{
+    // окно лицензии в цветах 3Body (ui/Theme.h)
+    nexora::LicenseUiOptions licenseUi (nexora::LicenseManager& license)
+    {
+        nexora::LicenseUiOptions o;
+        o.buyUrl = license.getConfig().siteUrl.trimCharactersAtEnd ("/") + "/plugins/3body";
+        o.palette.scrim = theme::bg.withAlpha (0.72f);
+        o.palette.card = theme::panelSolid;
+        o.palette.ink = theme::text;
+        o.palette.muted = theme::dim;
+        o.palette.line = theme::control;
+        o.palette.accent = theme::accent;
+        o.palette.accentInk = theme::bg;
+        return o;
+    }
+}
+#endif
+
 ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     : AudioProcessorEditor (&p),
       processorRef (p),
@@ -12,6 +32,10 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
       viewIcons (p, p.wrapperType == juce::AudioProcessor::wrapperType_Standalone),
       synthCorner (p),
       systemPicker (p)
+#if THREEBODY_LICENSING
+    , licenseOverlay (p.getLicense(), licenseUi (p.getLicense())),
+      licenseBadge (p.getLicense(), licenseUi (p.getLicense()))
+#endif
 {
     setLookAndFeel (&lnf);
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf); // шрифт интерфейса — всему тексту (Font берёт гарнитуру у LookAndFeel по умолчанию)
@@ -91,6 +115,13 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
         if (s != (int) processorRef.getConfig().scenario) processorRef.loadScenario ((tb::Scenario) s, false);
         panel.selectionChanged();
     };
+
+#if THREEBODY_LICENSING
+    // каждый показывается сам, когда нужно; окно лицензии — поверх всего
+    addChildComponent (licenseBadge);
+    addChildComponent (licenseOverlay);
+    processorRef.getLicense().notifyEditorOpened();
+#endif
 
     setResizable (true, true);
     setResizeLimits (960, 540, 2560, 1600);
@@ -197,6 +228,11 @@ void ThreeBodyMidiEditor::paintOverChildren (juce::Graphics& g)
 
 void ThreeBodyMidiEditor::resized()
 {
+#if THREEBODY_LICENSING
+    licenseBadge.setBounds ((getWidth() - licenseBadge.preferredWidth (18)) / 2, 54, licenseBadge.preferredWidth (18), 18);
+    licenseOverlay.setBounds (getLocalBounds());
+    licenseOverlay.toFront (false);
+#endif
     scene.setBounds (getLocalBounds());
     if (panel.isDock())
     {

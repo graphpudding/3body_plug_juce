@@ -7,6 +7,9 @@
 #include <JuceHeader.h>
 #include <atomic>
 #include <map>
+#if THREEBODY_LICENSING
+ #include <nexora/LicenseManager.h>
+#endif
 
 #include "MidiParams.h"
 #include "core/Scenarios.h"
@@ -183,7 +186,15 @@ public:
     SoundBank& soundBank() { return *sound; }
 #endif
 
+#if THREEBODY_LICENSING
+    // лицензия: одна на процесс DAW, общая для всех экземпляров; редактор показывает её состояние
+    nexora::LicenseManager& getLicense() { return *license; }
+#endif
+
 private:
+#if THREEBODY_LICENSING
+    juce::SharedResourcePointer<nexora::LicenseManager> license;
+#endif
     void rebuildBaseSystem();
     static MidiSystemConfig::Base loadBase (tb::Scenario s); // опоры сцены из visuals (в 2D — единицы)
     void publishConfig();                    // config → аудиопоток
