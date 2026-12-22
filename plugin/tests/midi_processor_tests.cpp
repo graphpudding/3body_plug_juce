@@ -661,7 +661,8 @@ struct NoPositionPlayHead : juce::AudioPlayHead
 static void block (ThreeBodyMidiProcessor& p, Listener& l, juce::AudioBuffer<float>& buf, int n, float* peak = nullptr)
 {
     juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), buf.getNumChannels(), n);
-    juce::MidiBuffer midi;
+    thread_local juce::MidiBuffer midi; // как у хоста: один буфер на все блоки
+    midi.clear();
     p.processBlock (view, midi);
     if (n > 0) l.feed (midi, n);
     else CHECK (midi.isEmpty(), "0-sample block: %d MIDI events", midi.getNumEvents());

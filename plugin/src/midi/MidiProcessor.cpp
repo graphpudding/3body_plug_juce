@@ -9,6 +9,9 @@
 #endif
 
 namespace {
+// Место под MIDI блока в буфере хоста (~3600 событий по 9 байт): буфер растёт один раз, в первом блоке,
+// а не посреди игры, когда событий вдруг больше обычного (смена сценария, allNotesOff) — RTSan, TEST_FINDINGS.md.
+constexpr size_t kMidiReserveBytes = 32 * 1024;
 constexpr int kChunk = 32;           // control-тик: шаги физики и обновление голосов
 constexpr int kMaxStepsPerChunk = 400;
 
@@ -669,6 +672,7 @@ void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buf
 {
     buffer.clear();
     midi.clear();
+    midi.ensureSize (kMidiReserveBytes);
     if (! bypassedOff)
     {
         events.clear();
@@ -696,6 +700,7 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
     midi.clear(); // входящие ноты не пропускаем — на выходе только тела
+    midi.ensureSize (kMidiReserveBytes);
     bypassedOff = false;
     if (releasedOff.exchange (false, std::memory_order_acq_rel))
     {
