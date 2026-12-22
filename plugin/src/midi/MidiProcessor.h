@@ -1,5 +1,16 @@
 #pragma once
 
+// Сборка с RTSan (THREEBODY_SANITIZE=realtime): аудиопоток помечен nonblocking — RTSan ловит в нём
+// аллокации, локи и системные вызовы. В обычных сборках пусто.
+#if defined(__has_feature)
+ #if __has_feature(realtime_sanitizer)
+  #define THREEBODY_AUDIO_THREAD [[clang::nonblocking]]
+ #endif
+#endif
+#ifndef THREEBODY_AUDIO_THREAD
+ #define THREEBODY_AUDIO_THREAD
+#endif
+
 // 3Body MIDI: тела летают, кольца полей носителей — ноты. Извлекатель жмёт ноту
 // кольца, в котором он сейчас, и подтягивает её бендом ±1; в пересечении полей —
 // созвучие. Аудио не выдаёт (выход тихий), только MIDI.
@@ -75,8 +86,8 @@ public:
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
-    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) THREEBODY_AUDIO_THREAD override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) THREEBODY_AUDIO_THREAD override;
     using AudioProcessor::processBlock;
     using AudioProcessor::processBlockBypassed;
 

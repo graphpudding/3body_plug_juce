@@ -665,7 +665,7 @@ void ThreeBodyMidiProcessor::flush (juce::MidiBuffer& midi, int sampleOffset)
     events.clear();
 }
 
-void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) THREEBODY_AUDIO_THREAD
 {
     buffer.clear();
     midi.clear();
@@ -681,7 +681,7 @@ void ThreeBodyMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buf
     }
 }
 
-void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) THREEBODY_AUDIO_THREAD
 {
 #if THREEBODY_LICENSING
     // без лицензии — как в bypass: тишина, на выходе только note-off звучащих нот

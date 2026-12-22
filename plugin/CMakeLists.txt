@@ -45,6 +45,28 @@ if(UNIX AND NOT APPLE)
   add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/glibc_compat.h)
 endif()
 
+# Санитайзеры — только для локальных проверок тестов (docs/TEST_FINDINGS.md), не для выпуска:
+#   address  — ASan + UBSan (память, неопределённое поведение)
+#   thread   — TSan (гонки UI- и аудиопотока)
+#   realtime — RTSan: аллокации, локи и системные вызовы внутри processBlock (он помечен nonblocking)
+# Отдельная папка сборки, цели тестов: ../tools/sanitize.sh
+set(THREEBODY_SANITIZE "" CACHE STRING "Local test builds only: address, thread or realtime")
+if(THREEBODY_SANITIZE)
+  if(THREEBODY_SANITIZE STREQUAL "address")
+    set(_san -fsanitize=address,undefined)
+  elseif(THREEBODY_SANITIZE STREQUAL "thread")
+    set(_san -fsanitize=thread)
+  elseif(THREEBODY_SANITIZE STREQUAL "realtime")
+    set(_san -fsanitize=realtime)
+  else()
+    message(FATAL_ERROR "THREEBODY_SANITIZE: address, thread or realtime")
+  endif()
+  add_compile_options(${_san} -fno-omit-frame-pointer -g)
+  add_link_options(${_san})
+  set(COPY_AFTER_BUILD OFF CACHE BOOL "" FORCE)
+  message(STATUS "Sanitizer build (${THREEBODY_SANITIZE}): tests only, never ship")
+endif()
+
 # JUCE path: override with -DJUCE_DIR=...
 if(NOT DEFINED JUCE_DIR)
   set(JUCE_DIR $ENV{HOME}/JUCE)
