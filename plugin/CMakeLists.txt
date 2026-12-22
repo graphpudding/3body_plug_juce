@@ -313,6 +313,8 @@ target_include_directories(midi_processor_tests PRIVATE src
 target_compile_definitions(midi_processor_tests PRIVATE
     $<TARGET_PROPERTY:ThreeBodyMidi,COMPILE_DEFINITIONS>)
 target_link_libraries(midi_processor_tests PRIVATE ThreeBodyMidi)
+target_compile_definitions(midi_processor_tests PRIVATE
+    THREEBODY_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 if(THREEBODY_SOUND)
   target_include_directories(midi_processor_tests PRIVATE
       $<TARGET_PROPERTY:spacesynts_noise,INTERFACE_INCLUDE_DIRECTORIES>

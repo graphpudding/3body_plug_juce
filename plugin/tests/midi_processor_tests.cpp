@@ -7,8 +7,10 @@
  #include "../src/midi/SoundBank.h"
 #endif
 
+#include <functional>
 #include <map>
 #include <set>
+#include <thread>
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("FAIL %s:%d: ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
@@ -91,7 +93,9 @@ static void run (ThreeBodyMidiProcessor& p, Listener& l, double seconds, int blo
         if (bypassed) p.processBlockBypassed (buf, midi);
         else p.processBlock (buf, midi);
         l.feed (midi, block);
-        CHECK (buf.getMagnitude (0, block) <= 0.0f, "audio output must be silent");
+        // без встроенного звука аудиовыход — тишина
+        if (p.getAPVTS().getRawParameterValue (mid::sound) == nullptr || p.getAPVTS().getRawParameterValue (mid::sound)->load() < 0.5f)
+            CHECK (buf.getMagnitude (0, block) <= 0.0f, "audio output must be silent");
     }
 }
 
@@ -529,6 +533,428 @@ static void testSound()
 }
 #endif
 
+// Проекты, сохранённые в 0.3.1 (tests/fixtures/v031_*.bin, записаны сборкой ветки main),
+// открываются текущей версией: сценарий, правки тел, ноты, Space, параметры и синты на месте.
+static juce::MemoryBlock fixture (const char* name)
+{
+    juce::MemoryBlock mb;
+    const auto f = juce::File (THREEBODY_FIXTURES_DIR).getChildFile (name);
+    CHECK (f.loadFileAsData (mb) && mb.getSize() > 0, "fixture %s missing", name);
+    return mb;
+}
+
+static void testOldProjects()
+{
+    // Как звучит проект: MIDI за 1 с. Старый проект должен играть ровно то же, что та же сцена,
+    // собранная заново в текущей версии (reference — те же правки, что при записи фикстуры).
+    struct Played { int ons = 0, offs = 0, bends = 0, held = 0; };
+    auto play = [] (ThreeBodyMidiProcessor& p, const char* name)
+    {
+        Listener l;
+        FakePlayHead ph;
+        p.setPlayHead (&ph);
+        run (p, l, 1.0, 256);
+        p.setPlayHead (nullptr);
+        CHECK (l.badOff == 0 && l.other == 0, "%s: events ok after load", name);
+        return Played { l.noteOns, l.noteOffs, l.bends, l.heldCount() };
+    };
+    auto load = [&] (const char* name, std::function<void (ThreeBodyMidiProcessor&)> reference)
+    {
+        auto p = makeProcessor (48000, 256);
+        const auto mb = fixture (name);
+        p->setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (p->loadedStateVersion() == 0, "%s: 0.3.1 state has no stateVersion", name);
+        auto r = makeProcessor (48000, 256);
+        reference (*r);
+        const auto got = play (*p, name), want = play (*r, name);
+        std::printf ("  %s: note-ons %d (fresh %d), bends %d (fresh %d)\n", name, got.ons, want.ons, got.bends, want.bends);
+        CHECK (got.ons == want.ons && got.offs == want.offs && got.bends == want.bends && got.held == want.held,
+               "%s: plays differently from the same scene built now", name);
+        return p;
+    };
+    {
+        auto p = load ("v031_default.bin", [] (ThreeBodyMidiProcessor&) {});
+        CHECK (p->getConfig().scenario == tb::Scenario::Figure8 || (int) p->getConfig().scenario == 0, "default: scenario 0");
+    }
+    {
+        auto p = load ("v031_edits.bin", [] (ThreeBodyMidiProcessor& a)
+        {
+            a.loadScenario (tb::Scenario::DoubleBinary, false);
+            a.setBodyRole (1, tb::Role::Carrier);
+            a.setBodyScale (1, 2);
+            a.setBodyMass (0, 3.5);
+            a.setBodySplit (3, true);
+            a.setBodyMute (3, true);
+            a.setBodyFieldScale (0, 2.0);
+            setParam (a, mid::timeSpeed, 3.0f);
+            setParam (a, mid::root, 50.0f);
+            setParam (a, mid::outMode, 1.0f);
+        });
+        const auto& c = p->getConfig();
+        CHECK (c.scenario == tb::Scenario::DoubleBinary, "edits: scenario %d", (int) c.scenario);
+        CHECK (c.edits[1].hasRole && c.edits[1].role == tb::Role::Carrier && c.edits[1].scale == 2, "edits: body 1 carrier, scale 2");
+        CHECK (c.edits[3].split && c.edits[3].mute && ! c.edits[2].mute, "edits: split + mute body 3");
+        CHECK (c.edits[0].hasField && std::abs (c.edits[0].fieldScale - 2.0) < 1e-9, "edits: field size");
+        CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "edits: mass");
+        CHECK (std::abs (p->getAPVTS().getRawParameterValue (mid::timeSpeed)->load() - 3.0f) < 1e-3, "edits: time speed");
+        CHECK ((int) p->getAPVTS().getRawParameterValue (mid::root)->load() == 50, "edits: root");
+        CHECK (p->getAPVTS().getRawParameterValue (mid::outMode)->load() > 0.5f, "edits: MPE output");
+    }
+    {
+        auto p = load ("v031_notes_space.bin", [] (ThreeBodyMidiProcessor& a)
+        {
+            a.loadScenario (tb::Scenario::MusComet, false);
+            tb::FieldNotes n;
+            n.octaves = 2; n.shift = -1; n.root = 50; n.inverted = true; n.customMask = 0x0091; n.curve[1] = 0.1f;
+            a.setBodyNotes (0, n);
+            a.setBodyScale (0, tb::kCustomScale);
+            a.setSpaceMode (tb::SpaceMode::Sequence);
+            a.setSpaceOver (true);
+            a.setBodyScale (ThreeBodyMidiProcessor::kSpace, 2);
+            a.setBodyOrbit (0, -0.4, 1.2);
+        });
+        const auto& c = p->getConfig();
+        CHECK (c.scenario == tb::Scenario::MusComet, "notes: scenario %d", (int) c.scenario);
+        const auto& n = c.edits[0].notes;
+        CHECK (c.edits[0].hasNotes && n.octaves == 2 && n.shift == -1 && n.root == 50 && n.inverted && n.customMask == 0x0091
+               && std::abs (n.curve[1] - 0.1f) < 1e-4f, "notes: field notes of body 0");
+        CHECK (c.edits[0].hasScale && c.edits[0].scale == tb::kCustomScale, "notes: custom scale");
+        CHECK (c.spaceMode == tb::SpaceMode::Sequence && c.spaceOver && c.space.hasScale && c.space.scale == 2, "notes: Space");
+        CHECK (c.edits[0].hasOrbit && std::abs (c.edits[0].orbitShape + 0.4) < 1e-9 && std::abs (c.edits[0].orbitSize - 1.2) < 1e-9, "notes: orbit");
+    }
+#if THREEBODY_SOUND
+    {
+        using SB = SoundBank;
+        auto p = load ("v031_sound.bin", [] (ThreeBodyMidiProcessor& a)
+        {
+            a.loadScenario (tb::Scenario::MusCanon, false);
+            setParam (a, mid::sound, 1.0f);
+        });
+        auto& b = p->soundBank();
+        CHECK (p->getConfig().scenario == tb::Scenario::MusCanon, "sound: scenario");
+        CHECK (p->getAPVTS().getRawParameterValue (mid::sound)->load() > 0.5f, "sound: Sound on");
+        CHECK (b.typeOf (1, 0) == SB::Noise && b.presetOf (1, 0, SB::Noise) == 10
+               && std::abs (b.params (1, 0, SB::Noise).getParameter ("sn_macro")->getValue() - 0.9f) < 1e-3,
+               "sound: body 1 synth (type %d, preset %d)", b.typeOf (1, 0), b.presetOf (1, 0, SB::Noise));
+    }
+#endif
+    // новое состояние помечено текущей версией
+    {
+        auto a = makeProcessor (48000, 256);
+        juce::MemoryBlock mb;
+        a->getStateInformation (mb);
+        auto b = makeProcessor (48000, 256);
+        b->setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (b->loadedStateVersion() == ThreeBodyMidiProcessor::kStateVersion, "new state: version %d", b->loadedStateVersion());
+    }
+    std::printf ("old projects ok\n");
+}
+
+// ── Граничные случаи хоста ─────────────────────────────────────────────────────
+
+struct NoPositionPlayHead : juce::AudioPlayHead
+{
+    juce::Optional<PositionInfo> getPosition() const override { return {}; }
+};
+
+// Один блок любого размера (в том числе 0) с проверкой выхода.
+static void block (ThreeBodyMidiProcessor& p, Listener& l, juce::AudioBuffer<float>& buf, int n, float* peak = nullptr)
+{
+    juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), buf.getNumChannels(), n);
+    juce::MidiBuffer midi;
+    p.processBlock (view, midi);
+    if (n > 0) l.feed (midi, n);
+    else CHECK (midi.isEmpty(), "0-sample block: %d MIDI events", midi.getNumEvents());
+    for (int c = 0; c < view.getNumChannels(); ++c)
+        for (int k = 0; k < n; ++k)
+        {
+            const float v = view.getSample (c, k);
+            CHECK (std::isfinite (v), "audio NaN / inf");
+            if (peak != nullptr) *peak = std::max (*peak, std::abs (v));
+        }
+}
+
+// Ноты, которые ещё держит синт, — либо плагин их помнит (и отпустит), либо они повисли.
+// Проверка: канал не держит две ноты сразу и в конце Stop всё отпущено.
+static void expectAllReleased (ThreeBodyMidiProcessor& p, Listener& l, int blockSize, const char* what)
+{
+    FakePlayHead stop;
+    stop.playing = false;
+    p.setPlayHead (&stop);
+    juce::AudioBuffer<float> buf (2, blockSize);
+    for (int b = 0; b < 4; ++b) block (p, l, buf, blockSize);
+    CHECK (l.heldCount() == 0, "%s: %d notes stuck after Stop", what, l.heldCount());
+    CHECK (l.badOff == 0 && l.other == 0, "%s: bad events (badOff %d)", what, l.badOff);
+    p.setPlayHead (nullptr);
+}
+
+static void testSampleRates()
+{
+    for (double sr : { 44100.0, 88200.0, 96000.0, 192000.0 })
+    {
+        auto p = makeProcessor (sr, 512);
+        FakePlayHead ph;
+        p->setPlayHead (&ph);
+        p->loadScenario (tb::Scenario::StarPlanets, false);
+        Listener l;
+        run (*p, l, 3.0, 512);
+        CHECK (l.noteOns > 0 && l.heldCount() > 0, "%.0f Hz: no notes", sr);
+        CHECK (l.badOff == 0 && l.maxPerChannel() <= 1, "%.0f Hz: bad events", sr);
+        // за 3 с тела пролетели столько же, сколько на 48 кГц (время симуляции не зависит от частоты)
+        SceneSnapshot s;
+        p->copySnapshot (s);
+        std::printf ("  %6.0f Hz: note-ons %d, sim time %.2f\n", sr, l.noteOns, s.simTime);
+        p->setPlayHead (nullptr);
+        expectAllReleased (*p, l, 512, "sample rate");
+    }
+
+    // смена частоты на лету, как делает хост: releaseResources → prepareToPlay, ноты звучат
+    for (double to : { 44100.0, 192000.0, 48000.0 })
+    {
+        auto p = makeProcessor (96000, 256);
+        FakePlayHead ph;
+        p->setPlayHead (&ph);
+        p->loadScenario (tb::Scenario::StarPlanets, false);
+        Listener l;
+        juce::AudioBuffer<float> buf (2, 1024);
+        for (int b = 0; b < 96000 / 256; ++b) block (*p, l, buf, 256);
+        CHECK (l.heldCount() > 0, "rate change: notes before");
+        p->releaseResources();
+        p->setRateAndBufferSizeDetails (to, 1024);
+        p->prepareToPlay (to, 1024);
+        for (int b = 0; b < (int) to / 1024; ++b) block (*p, l, buf, 1024);
+        CHECK (l.badOff == 0 && l.maxPerChannel() <= 1, "rate change → %.0f: stuck or bad notes", to);
+        CHECK (l.heldCount() > 0, "rate change → %.0f: plays after", to);
+        p->setPlayHead (nullptr);
+        expectAllReleased (*p, l, 1024, "rate change");
+    }
+    std::printf ("sample rates ok\n");
+}
+
+// releaseResources без смены частоты (хост выключил аудио): после нового prepareToPlay ничего не висит
+static void testReleaseResources()
+{
+    auto p = makeProcessor (48000, 256);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    setParam (*p, mid::sound, 1.0f);
+    p->loadScenario (tb::Scenario::MusCanon, false);
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.heldCount() > 0, "release: notes before");
+    p->releaseResources();
+    p->prepareToPlay (48000, 256);
+    juce::AudioBuffer<float> buf (2, 256);
+    Listener first;
+    first.held = l.held;
+    block (*p, first, buf, 256);
+    CHECK (first.noteOffs > 0, "releaseResources: held notes are released in the first block after it");
+#if THREEBODY_SOUND
+    int voices = 0;
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        for (int f = 0; f < SoundBank::kFields; ++f) voices += p->soundBank().activeVoices (i, f);
+    std::printf ("  release: %d synth voices right after the first block\n", voices);
+#endif
+    for (int b = 0; b < 48000 / 256; ++b) block (*p, first, buf, 256);
+    CHECK (first.badOff == 0 && first.maxPerChannel() <= 1, "release: bad events");
+    p->setPlayHead (nullptr);
+    expectAllReleased (*p, first, 256, "release");
+    std::printf ("release resources ok\n");
+}
+
+// Размер блока меняется от вызова к вызову (0…max), как в Bitwig / FL на автоматизации
+static void testVariableBlocks()
+{
+    auto p = makeProcessor (48000, 2048);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    setParam (*p, mid::sound, 1.0f);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    juce::AudioBuffer<float> buf (2, 2048);
+    juce::Random rnd (42);
+    int samples = 0;
+    float peak = 0;
+    while (samples < 48000 * 4)
+    {
+        const int r = rnd.nextInt (10);
+        const int n = r == 0 ? 0 : r == 1 ? 1 : r == 2 ? 2048 : rnd.nextInt ({ 1, 2048 });
+        block (*p, l, buf, n, &peak);
+        samples += n;
+    }
+    CHECK (l.noteOns > 0 && l.badOff == 0 && l.maxPerChannel() <= 1, "variable blocks: events");
+    SceneSnapshot s;
+    p->copySnapshot (s);
+    std::printf ("  variable blocks: note-ons %d, sim time %.2f, peak %.2f\n", l.noteOns, s.simTime, (double) peak);
+    p->setPlayHead (nullptr);
+    expectAllReleased (*p, l, 512, "variable blocks");
+    std::printf ("variable blocks ok\n");
+}
+
+// Хост без позиции (getPosition() пусто): играем, как без транспорта
+static void testNoPosition()
+{
+    auto p = makeProcessor (48000, 256);
+    NoPositionPlayHead ph;
+    p->setPlayHead (&ph);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.heldCount() > 0 && l.badOff == 0, "no position: plays");
+    p->setPlayHead (nullptr);
+    std::printf ("no position ok\n");
+}
+
+// Проект загружают поверх играющего плагина: старые ноты отпускаются
+static void testStateWhilePlaying()
+{
+    auto src = makeProcessor (48000, 256);
+    src->loadScenario (tb::Scenario::DoubleBinary, false);
+    juce::MemoryBlock mb;
+    src->getStateInformation (mb);
+
+    auto p = makeProcessor (48000, 256);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    setParam (*p, mid::sound, 1.0f);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    Listener l;
+    run (*p, l, 1.0, 256);
+    CHECK (l.heldCount() > 0, "state while playing: notes before");
+    p->setStateInformation (mb.getData(), (int) mb.getSize());
+    run (*p, l, 1.0, 256);
+    CHECK (l.badOff == 0 && l.maxPerChannel() <= 1, "state while playing: stuck notes");
+    p->setPlayHead (nullptr);
+    expectAllReleased (*p, l, 256, "state while playing");
+    std::printf ("state while playing ok\n");
+}
+
+// Sound вкл/выкл на ходу, много раз: MIDI не ломается, звук без NaN
+static void testSoundToggle()
+{
+    auto p = makeProcessor (48000, 256);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    p->loadScenario (tb::Scenario::MusCanon, false);
+    Listener l;
+    juce::AudioBuffer<float> buf (2, 256);
+    for (int k = 0; k < 20; ++k)
+    {
+        setParam (*p, mid::sound, (k & 1) ? 0.0f : 1.0f);
+        for (int b = 0; b < 1 + k * 7; ++b) block (*p, l, buf, 256);
+    }
+    CHECK (l.badOff == 0 && l.maxPerChannel() <= 1, "sound toggle: bad events");
+    p->setPlayHead (nullptr);
+    expectAllReleased (*p, l, 256, "sound toggle");
+    std::printf ("sound toggle ok\n");
+}
+
+// Несколько экземпляров в одном процессе, каждый в своём аудиопотоке
+static void testInstances()
+{
+    constexpr int kN = 4;
+    std::unique_ptr<ThreeBodyMidiProcessor> ps[kN];
+    const tb::Scenario sc[kN] { tb::Scenario::StarPlanets, tb::Scenario::MusCanon, tb::Scenario::Figure8, tb::Scenario::DoubleBinary };
+    for (int i = 0; i < kN; ++i)
+    {
+        ps[i] = makeProcessor (48000, 256);
+        setParam (*ps[i], mid::sound, 1.0f);
+        ps[i]->loadScenario (sc[i], false);
+    }
+    std::atomic<int> bad { 0 }, silent { 0 };
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kN; ++i)
+        threads.emplace_back ([&, i]
+        {
+            auto& p = *ps[i];
+            juce::AudioBuffer<float> buf (2, 256);
+            juce::MidiBuffer midi;
+            int ons = 0;
+            for (int b = 0; b < 3 * 48000 / 256; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock (buf, midi);
+                for (const auto m : midi) if (m.getMessage().isNoteOn()) ++ons;
+                for (int c = 0; c < 2; ++c)
+                    for (int k = 0; k < 256; ++k)
+                        if (! std::isfinite (buf.getSample (c, k))) ++bad;
+            }
+            if (ons == 0) ++silent;
+        });
+    // UI-поток в это время меняет конфиг у всех
+    for (int k = 0; k < 30; ++k)
+    {
+        for (int i = 0; i < kN; ++i) ps[i]->setBodyMute (1, (k & 1) != 0);
+        juce::Thread::sleep (20);
+    }
+    for (auto& t : threads) t.join();
+    CHECK (bad == 0, "instances: %d NaN samples", bad.load());
+    CHECK (silent == 0, "instances: %d instances played nothing", silent.load());
+    std::printf ("instances ok\n");
+}
+
+#if THREEBODY_SOUND
+// Все инструменты браузера на 44.1 и 192 кГц: без NaN, без перегруза, после Stop затихают
+static void testAllSynths()
+{
+    using SB = SoundBank;
+    std::vector<std::pair<int, int>> all;
+    {
+        auto p = makeProcessor (48000, 256);
+        auto& b = p->soundBank();
+        for (int i = 0; i < b.numPresets (SB::Orbit); ++i) all.push_back ({ SB::Orbit, i });
+        for (int i = 1; i < b.numPresets (SB::VA); ++i) all.push_back ({ SB::VA, i });
+        for (int i = 1; i < b.numPresets (SB::Noise); ++i) all.push_back ({ SB::Noise, i });
+    }
+    std::printf ("  synths: %d instruments\n", (int) all.size());
+    for (double sr : { 44100.0, 192000.0 })
+        for (const auto& [type, index] : all)
+        {
+            auto p = makeProcessor (sr, 512);
+            FakePlayHead ph;
+            p->setPlayHead (&ph);
+            setParam (*p, mid::sound, 1.0f);
+            p->loadScenario (tb::Scenario::MusCanon, false); // Солнце + 3 кометы в его поле
+            auto& b = p->soundBank();
+            for (int body = 1; body <= 3; ++body)
+            {
+                b.setType (body, 0, type);
+                b.applyPreset (body, 0, type, index);
+            }
+            Listener l;
+            juce::AudioBuffer<float> buf (2, 512);
+            float peak = 0;
+            for (int k = 0; k < (int) (2.0 * sr / 512); ++k) block (*p, l, buf, 512, &peak);
+            ph.playing = false;
+            float tailPeak = 0;
+            for (int k = 0; k < (int) (12.0 * sr / 512); ++k)
+            {
+                float pk = 0;
+                block (*p, l, buf, 512, &pk);
+                if (k >= (int) (10.0 * sr / 512)) tailPeak = std::max (tailPeak, pk); // последние 2 с
+            }
+            const auto name = b.presetName (type, index);
+            if (tailPeak >= 1e-3f) // долгий хвост: должен затихнуть за минуту (иначе — завис)
+            {
+                std::printf ("  long tail: %s @ %.0f after Stop:", name.toRawUTF8(), sr);
+                float last = 0;
+                for (int sec = 12; sec < 60; sec += 6)
+                {
+                    last = 0;
+                    for (int k = 0; k < (int) (6.0 * sr / 512); ++k) block (*p, l, buf, 512, &last);
+                    std::printf (" %ds %.0f dB", sec + 6, 20 * std::log10 (last + 1e-9));
+                }
+                std::printf ("\n");
+                CHECK (last < 1e-5f, "%s @ %.0f: still sounding a minute after Stop (%.5f)", name.toRawUTF8(), sr, (double) last);
+            }
+            CHECK (peak <= 2.0f, "%s @ %.0f: peak %.2f", name.toRawUTF8(), sr, (double) peak);
+            if (peak < 1e-4f) std::printf ("  note: %s @ %.0f is silent (peak %.6f)\n", name.toRawUTF8(), sr, (double) peak);
+            p->setPlayHead (nullptr);
+        }
+    std::printf ("all synths ok\n");
+}
+#endif
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -541,8 +967,17 @@ int main()
     testFieldSize();
     testOrbitState();
     testFieldNotes();
+    testOldProjects();
+    testSampleRates();
+    testReleaseResources();
+    testVariableBlocks();
+    testNoPosition();
+    testStateWhilePlaying();
+    testSoundToggle();
+    testInstances();
 #if THREEBODY_SOUND
     testSound();
+    testAllSynths();
 #endif
     std::printf (failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

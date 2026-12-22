@@ -78,6 +78,13 @@ void ThreeBodyMidiProcessor::prepareToPlay (double sr, int samplesPerBlock)
 #endif
 }
 
+// Хост остановил аудио (выключил устройство, сменил частоту, убирает плагин). MIDI отсюда не послать:
+// ноты отпускаются в первом блоке после нового prepareToPlay.
+void ThreeBodyMidiProcessor::releaseResources()
+{
+    releasedOff.store (true, std::memory_order_release);
+}
+
 #if THREEBODY_SOUND
 // Наборы синтов систем. 12 характеров (светлые, нейтральные, тёмные — вперемешку), в каждом шесть инструментов для
 // тел и один фоновый для Space. Система берёт характер по своему номеру (как и лад — см. harmonyOf в Scenarios.cpp)
@@ -690,6 +697,15 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     buffer.clear();
     midi.clear(); // входящие ноты не пропускаем — на выходе только тела
     bypassedOff = false;
+    if (releasedOff.exchange (false, std::memory_order_acq_rel))
+    {
+        events.clear();
+        voices.allNotesOff (events);
+        flush (midi, 0);
+#if THREEBODY_SOUND
+        sound->allNotesOff();
+#endif
+    }
 #if THREEBODY_SOUND
     {
         const bool want = pSound->load() > 0.5f;
@@ -1021,6 +1037,7 @@ void ThreeBodyMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
 #endif
 
+    state.setProperty ("stateVersion", kStateVersion, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -1032,6 +1049,8 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         return;
 
     auto state = juce::ValueTree::fromXml (*xml);
+    lastLoadedStateVersion = (int) state.getProperty ("stateVersion", 0);
+    state.removeProperty ("stateVersion", nullptr);
     const auto sys = state.getChildWithName ("System");
     state.removeChild (sys, nullptr);
 #if THREEBODY_SOUND

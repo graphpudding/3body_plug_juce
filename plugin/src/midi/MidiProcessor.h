@@ -74,7 +74,7 @@ public:
     ~ThreeBodyMidiProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
@@ -97,6 +97,11 @@ public:
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // Версия формата состояния (корень, "stateVersion"): 0 — проекты 0.3.1 и раньше (свойства не было).
+    // Поднимать, когда старое состояние нужно читать иначе; миграция — в setStateInformation.
+    static constexpr int kStateVersion = 1;
+    int loadedStateVersion() const { return lastLoadedStateVersion; } // версия последнего загруженного состояния (тесты)
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
@@ -224,6 +229,8 @@ private:
     void soundPalette (tb::Scenario s);        // сказать банку набор синтов этой системы
     void soundDefaults (tb::Scenario s);       // поставить системе её набор (зашитый вручную или по палитре)
     static constexpr int kSoundDefaultsVersion = 3; // 3: у тела один синт на все поля носителей
+    int lastLoadedStateVersion = kStateVersion;
+    std::atomic<bool> releasedOff { false }; // хост позвал releaseResources: первый блок после — отпустить все ноты
     std::map<int, juce::ValueTree> soundSets;  // message thread: набор синтов каждой системы (у системы — свои)
     float pauseGain = 1;         // аудиопоток: затухание на паузе (0 — тишина, синты замерли)
     std::atomic<float> soundPeakHold { 0.0f }; // проверка звука: наибольший уровень выхода с прошлого опроса

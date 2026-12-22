@@ -8,6 +8,8 @@
 
 namespace tb {
 
+// Номер сценария сохраняется в проектах DAW (ThreeBody MIDI, "System/scenario"):
+// новые сценарии — только в конец (перед NumScenarios), существующие не переставлять и не удалять.
 enum class Scenario : int
 {
     Figure8 = 0,
