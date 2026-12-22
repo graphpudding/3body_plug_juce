@@ -1,0 +1,136 @@
+# ThreeBody MIDI golden: binary_split, 48 kHz, 10 s; sample ch event value
+# bends 4897, hash 34f64d7fc681e465 (listed: every 50th)
+      0 ch 1 cc   101 = 0
+      0 ch 1 cc   100 = 0
+      0 ch 1 cc   6 = 1
+      0 ch 1 cc   38 = 0
+      0 ch 1 cc   101 = 127
+      0 ch 1 cc   100 = 127
+      0 ch 1 bend -1397
+      0 ch 1 on   C#3 (49) vel 100
+      0 ch 4 cc   101 = 0
+      0 ch 4 cc   100 = 0
+      0 ch 4 cc   6 = 1
+      0 ch 4 cc   38 = 0
+      0 ch 4 cc   101 = 127
+      0 ch 4 cc   100 = 127
+      0 ch 4 on   G#3 (56) vel 100
+   7968 ch 4 bend -4682
+  12576 ch 4 bend -4774
+  17184 ch 4 bend -4911
+  21696 ch 4 bend -5089
+  26112 ch 4 bend -5306
+  30528 ch 4 bend -5565
+  34848 ch 4 bend -5859
+  39072 ch 4 bend -6186
+  43296 ch 4 bend -6551
+  47520 ch 1 bend -1357
+  51648 ch 4 bend -7390
+  55680 ch 4 bend -7850
+  65952 ch 1 bend -1323
+  79456 ch 4 off  G#3 (56)
+  79456 ch 4 on   F#3 (54) vel 100
+  81088 ch 4 bend 4789
+  85024 ch 4 bend 4076
+  88896 ch 1 bend -1272
+  92800 ch 4 bend 2557
+  96736 ch 4 bend 1733
+ 100672 ch 4 bend 870
+ 104608 ch 4 bend -30
+ 108480 ch 1 bend -1226
+ 112384 ch 4 bend -1924
+ 116352 ch 1 bend -1208
+ 120288 ch 1 bend -1199
+ 124288 ch 4 bend -5129
+ 128224 ch 4 bend -6271
+ 132256 ch 4 bend -7486
+ 143584 ch 4 off  F#3 (54)
+ 143584 ch 4 on   E3 (52) vel 100
+ 143872 ch 4 bend 5138
+ 148000 ch 4 bend 3709
+ 152160 ch 1 bend -1138
+ 156352 ch 4 bend 657
+ 160672 ch 4 bend -501
+ 164896 ch 4 bend -1347
+ 169312 ch 4 bend -2261
+ 173728 ch 4 bend -3208
+ 178144 ch 4 bend -4190
+ 182752 ch 4 bend -5250
+ 183840 ch 4 off  E3 (52)
+ 183840 ch 4 on   D#3 (51) vel 100
+ 187296 ch 4 bend 1856
+ 191904 ch 4 bend 713
+ 196704 ch 4 bend -1054
+ 201504 ch 4 bend -3607
+ 206112 ch 4 bend -6160
+ 214240 ch 4 off  D#3 (51)
+ 214240 ch 4 on   C#3 (49) vel 100
+ 215008 ch 4 bend 5023
+ 219456 ch 1 bend -1113
+ 223872 ch 1 bend -1117
+ 228256 ch 4 bend -3417
+ 232576 ch 4 bend -6356
+ 238912 ch 4 off  C#3 (49)
+ 238912 ch 4 on   B2 (47) vel 100
+ 239904 ch 1 bend -1137
+ 244096 ch 4 bend 1773
+ 248224 ch 4 bend -1308
+ 252352 ch 4 bend -4422
+ 256384 ch 4 bend -7455
+ 260928 ch 4 off  B2 (47)
+ 260928 ch 4 on   A2 (45) vel 100
+ 263328 ch 4 bend 3948
+ 267264 ch 4 bend 1470
+ 271296 ch 4 bend 48
+ 281568 ch 1 bend -1219
+ 288864 ch 4 bend 1180
+ 292800 ch 4 bend 3588
+ 296736 ch 4 bend 6323
+ 302784 ch 4 off  A2 (45)
+ 302784 ch 4 on   B2 (47) vel 100
+ 303360 ch 4 bend -5147
+ 307296 ch 4 bend -2177
+ 311232 ch 4 bend 776
+ 315168 ch 4 bend 3680
+ 319104 ch 4 bend 6527
+ 325312 ch 4 off  B2 (47)
+ 325312 ch 4 on   C#3 (49) vel 100
+ 326176 ch 4 bend -4926
+ 330144 ch 1 bend -1330
+ 334176 ch 1 bend -1338
+ 338272 ch 4 bend 2947
+ 342304 ch 4 bend 5413
+ 346432 ch 4 bend 7859
+ 351840 ch 4 off  C#3 (49)
+ 351840 ch 4 on   D#3 (51) vel 100
+ 354720 ch 4 bend -3847
+ 358944 ch 4 bend -1576
+ 363264 ch 4 bend 310
+ 367584 ch 4 bend 1418
+ 372000 ch 4 bend 2489
+ 376416 ch 4 bend 3523
+ 380928 ch 4 bend 4542
+ 385440 ch 4 off  D#3 (51)
+ 385440 ch 4 on   E3 (52) vel 100
+ 385536 ch 4 bend -2646
+ 390240 ch 4 bend -1659
+ 394944 ch 4 bend -710
+ 399744 ch 4 bend 464
+ 404352 ch 4 bend 2162
+ 409056 ch 4 bend 3851
+ 413568 ch 4 bend 5407
+ 418080 ch 4 bend 6903
+ 425664 ch 1 bend -1387
+ 432128 ch 4 off  E3 (52)
+ 432128 ch 4 on   F#3 (54) vel 100
+ 435680 ch 4 bend -4195
+ 439904 ch 4 bend -3050
+ 444032 ch 4 bend -1979
+ 448160 ch 4 bend -951
+ 452288 ch 4 bend 34
+ 456320 ch 4 bend 954
+ 460352 ch 4 bend 1834
+ 464384 ch 4 bend 2675
+ 468416 ch 4 bend 3476
+ 472352 ch 4 bend 4220
+ 476288 ch 4 bend 4928

@@ -956,6 +956,161 @@ static void testAllSynths()
 }
 #endif
 
+// ── Golden: эталонный MIDI-выход сцен (tests/golden/*.txt) ───────────────────────
+// Ноты, CC — полностью; бенды — число, контрольная сумма и каждый 50-й. Перезаписать эталон после
+// намеренной правки музыки: THREEBODY_UPDATE_GOLDEN=1 midi_processor_tests (и закоммитить диф).
+
+struct GoldenEvent { std::int64_t sample; int ch, type, d1, d2; };  // type: 0 off, 1 on, 2 bend, 3 cc
+bool operator== (const GoldenEvent& a, const GoldenEvent& b)
+{ return a.sample == b.sample && a.ch == b.ch && a.type == b.type && a.d1 == b.d1 && a.d2 == b.d2; }
+
+struct GoldenScene { const char* name; std::function<void (ThreeBodyMidiProcessor&)> setup; };
+
+static std::vector<GoldenScene> goldenScenes()
+{
+    return {
+        { "figure8",       [] (ThreeBodyMidiProcessor& p) { p.loadScenario (tb::Scenario::Figure8, false); } },
+        { "star_planets",  [] (ThreeBodyMidiProcessor& p) { p.loadScenario (tb::Scenario::StarPlanets, false); } },
+        { "canon_sound",   [] (ThreeBodyMidiProcessor& p) { setParam (p, mid::sound, 1.0f); p.loadScenario (tb::Scenario::MusCanon, false); } },
+        { "chords",        [] (ThreeBodyMidiProcessor& p) { p.loadScenario (tb::Scenario::MusChords, false); } },
+        { "binary_split",  [] (ThreeBodyMidiProcessor& p)
+            {
+                setParam (p, mid::outMode, 0.0f); // Channels
+                p.loadScenario (tb::Scenario::StarPlanets, false);
+                p.setBodySplit (1, true);
+                p.setBodyMute (2, true);
+            } },
+        { "comet_space",   [] (ThreeBodyMidiProcessor& p)
+            {
+                p.loadScenario (tb::Scenario::MusComet, false);
+                tb::FieldNotes n;
+                n.octaves = 2; n.shift = -1; n.root = 50; n.inverted = true; n.customMask = 0x0091; n.curve[1] = 0.1f;
+                p.setBodyNotes (0, n);
+                p.setBodyScale (0, tb::kCustomScale);
+                p.setSpaceMode (tb::SpaceMode::Sequence);
+                p.setSpaceOver (true);
+            } },
+        { "star_mpe",      [] (ThreeBodyMidiProcessor& p) { setParam (p, mid::outMode, 1.0f); p.loadScenario (tb::Scenario::StarPlanets, false); } },
+    };
+}
+
+static std::vector<GoldenEvent> recordGolden (const GoldenScene& g, int blockSize, double seconds = 10.0)
+{
+    auto p = makeProcessor (48000, blockSize);
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    g.setup (*p);
+    std::vector<GoldenEvent> out;
+    juce::AudioBuffer<float> buf (2, blockSize);
+    juce::MidiBuffer midi;
+    const auto total = (std::int64_t) (seconds * 48000);
+    for (std::int64_t pos = 0; pos < total; pos += blockSize)
+    {
+        buf.clear(); midi.clear();
+        p->processBlock (buf, midi);
+        for (const auto m : midi)
+        {
+            const auto msg = m.getMessage();
+            if (pos + m.samplePosition >= total) continue; // ровно 10 с при любом размере блока
+            GoldenEvent e { pos + m.samplePosition, msg.getChannel(), -1, 0, 0 };
+            if (msg.isNoteOn())            { e.type = 1; e.d1 = msg.getNoteNumber(); e.d2 = msg.getVelocity(); }
+            else if (msg.isNoteOff())      { e.type = 0; e.d1 = msg.getNoteNumber(); }
+            else if (msg.isPitchWheel())   { e.type = 2; e.d1 = msg.getPitchWheelValue(); }
+            else if (msg.isController())   { e.type = 3; e.d1 = msg.getControllerNumber(); e.d2 = msg.getControllerValue(); }
+            else                           { e.type = 9; e.d1 = msg.getRawData()[0]; }
+            out.push_back (e);
+        }
+    }
+    p->setPlayHead (nullptr);
+    return out;
+}
+
+static juce::String goldenText (const GoldenScene& g, const std::vector<GoldenEvent>& ev)
+{
+    juce::String t;
+    t << "# ThreeBody MIDI golden: " << g.name << ", 48 kHz, 10 s; sample ch event value\n";
+    std::uint64_t hash = 1469598103934665603ull; // FNV-1a по всем бендам
+    int bends = 0;
+    juce::StringArray lines;
+    for (const auto& e : ev)
+    {
+        if (e.type == 2)
+        {
+            for (const std::int64_t v : { e.sample, (std::int64_t) e.ch, (std::int64_t) e.d1 })
+                for (int k = 0; k < 8; ++k) { hash ^= (std::uint8_t) (v >> (8 * k)); hash *= 1099511628211ull; }
+            if (bends++ % 50 != 0) continue;
+        }
+        juce::String l;
+        l << juce::String (e.sample).paddedLeft (' ', 7) << " ch" << juce::String (e.ch).paddedLeft (' ', 2) << ' ';
+        switch (e.type)
+        {
+            case 0: l << "off  " << juce::MidiMessage::getMidiNoteName (e.d1, true, true, 4) << " (" << e.d1 << ")"; break;
+            case 1: l << "on   " << juce::MidiMessage::getMidiNoteName (e.d1, true, true, 4) << " (" << e.d1 << ") vel " << e.d2; break;
+            case 2: l << "bend " << (e.d1 - 8192); break;
+            case 3: l << "cc   " << e.d1 << " = " << e.d2; break;
+            default: l << "raw  " << e.d1; break;
+        }
+        lines.add (l);
+    }
+    t << "# bends " << bends << ", hash " << juce::String::toHexString ((juce::int64) hash) << " (listed: every 50th)\n";
+    t << lines.joinIntoString ("\n") << "\n";
+    return t;
+}
+
+static void testGolden()
+{
+    const auto dir = juce::File (THREEBODY_GOLDEN_DIR);
+    const bool update = juce::SystemStats::getEnvironmentVariable ("THREEBODY_UPDATE_GOLDEN", {}).isNotEmpty();
+    if (update) dir.createDirectory();
+    for (const auto& g : goldenScenes())
+    {
+        const auto ev = recordGolden (g, 256);
+        const auto text = goldenText (g, ev);
+        const auto file = dir.getChildFile (juce::String (g.name) + ".txt");
+        int ons = 0;
+        for (const auto& e : ev) ons += e.type == 1;
+        CHECK (ons > 0, "golden %s: no notes in 10 s — pick a livelier scene", g.name);
+
+        // детерминизм: тот же прогон ещё раз — те же события
+        CHECK (recordGolden (g, 256) == ev, "golden %s: two runs differ (not deterministic)", g.name);
+        // размер блока хоста не меняет событий (физика и голоса — кусками по 32 сэмпла)
+        for (int bs : { 64, 1024 })
+        {
+            const auto other = recordGolden (g, bs);
+            if (other != ev)
+            {
+                size_t i = 0;
+                while (i < std::min (other.size(), ev.size()) && other[i] == ev[i]) ++i;
+                CHECK (false, "golden %s: block %d differs from block 256 at event %d of %d/%d (sample %lld)", g.name, bs,
+                       (int) i, (int) other.size(), (int) ev.size(), (long long) (i < ev.size() ? ev[i].sample : -1));
+            }
+        }
+
+        if (update)
+        {
+            file.replaceWithText (text, false, false, "\n");
+            std::printf ("  golden %s: written (%d events, %d note-ons)\n", g.name, (int) ev.size(), ons);
+            continue;
+        }
+        CHECK (file.existsAsFile(), "golden %s: no %s (THREEBODY_UPDATE_GOLDEN=1 to write)", g.name, file.getFullPathName().toRawUTF8());
+        if (! file.existsAsFile()) continue;
+        const auto want = file.loadFileAsString();
+        if (want != text)
+        {
+            juce::StringArray a, b;
+            a.addLines (want); b.addLines (text);
+            int i = 0;
+            while (i < juce::jmin (a.size(), b.size()) && a[i] == b[i]) ++i;
+            const auto actual = file.withFileExtension ("actual.txt");
+            actual.replaceWithText (text, false, false, "\n");
+            CHECK (false, "golden %s differs at line %d:\n    want: %s\n    got:  %s\n    full output: %s", g.name, i + 1,
+                   a[i].toRawUTF8(), b[i].toRawUTF8(), actual.getFullPathName().toRawUTF8());
+        }
+        else std::printf ("  golden %s: ok (%d events, %d note-ons)\n", g.name, (int) ev.size(), ons);
+    }
+    std::printf ("golden ok\n");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -976,6 +1131,7 @@ int main()
     testStateWhilePlaying();
     testSoundToggle();
     testInstances();
+    testGolden();
 #if THREEBODY_SOUND
     testSound();
     testAllSynths();

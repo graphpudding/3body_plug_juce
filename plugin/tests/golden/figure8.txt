@@ -1,0 +1,181 @@
+# ThreeBody MIDI golden: figure8, 48 kHz, 10 s; sample ch event value
+# bends 7518, hash 958d919fba7b58d9 (listed: every 50th)
+      0 ch 1 cc   101 = 0
+      0 ch 1 cc   100 = 6
+      0 ch 1 cc   6 = 15
+      0 ch 1 cc   38 = 0
+      0 ch 1 cc   101 = 127
+      0 ch 1 cc   100 = 127
+      0 ch 2 cc   101 = 0
+      0 ch 2 cc   100 = 0
+      0 ch 2 cc   6 = 1
+      0 ch 2 cc   38 = 0
+      0 ch 2 cc   101 = 127
+      0 ch 2 cc   100 = 127
+      0 ch 2 bend 3691
+      0 ch 2 on   A3 (57) vel 100
+      0 ch 3 cc   101 = 0
+      0 ch 3 cc   100 = 0
+      0 ch 3 cc   6 = 1
+      0 ch 3 cc   38 = 0
+      0 ch 3 cc   101 = 127
+      0 ch 3 cc   100 = 127
+      0 ch 3 on   D3 (50) vel 100
+   4512 ch 3 bend 7632
+   8544 ch 2 bend 3679
+  12096 ch 3 bend 8173
+  20064 ch 2 bend 3620
+  26016 ch 2 bend 3570
+  30912 ch 2 bend 3518
+  35712 ch 2 bend 3459
+  40512 ch 2 bend 3390
+  45312 ch 2 bend 3313
+  50112 ch 2 bend 3227
+  54912 ch 2 bend 3132
+  55200 ch 3 off  D3 (50)
+  55200 ch 3 on   E3 (52) vel 100
+  57408 ch 3 bend -4815
+  59808 ch 3 bend -4628
+  62208 ch 3 bend -4441
+  64608 ch 3 bend -4252
+  67008 ch 3 bend -4064
+  69408 ch 3 bend -3874
+  71808 ch 3 bend -3684
+  74208 ch 3 bend -3493
+  76608 ch 3 bend -3301
+  79008 ch 3 bend -3109
+  81408 ch 3 bend -2916
+  83808 ch 3 bend -2723
+  86208 ch 3 bend -2528
+  88608 ch 3 bend -2334
+  91008 ch 3 bend -2138
+  93408 ch 3 bend -1942
+  95808 ch 3 bend -1746
+  98208 ch 3 bend -1549
+ 100608 ch 3 bend -1351
+ 103008 ch 3 bend -1152
+ 105408 ch 3 bend -954
+ 107808 ch 3 bend -754
+ 110208 ch 3 bend -554
+ 112608 ch 3 bend -353
+ 115008 ch 3 bend -152
+ 117408 ch 3 bend 82
+ 119808 ch 3 bend 378
+ 122208 ch 3 bend 682
+ 124608 ch 3 bend 987
+ 127008 ch 3 bend 1293
+ 129408 ch 3 bend 1599
+ 131808 ch 3 bend 1906
+ 134208 ch 3 bend 2214
+ 136608 ch 3 bend 2523
+ 139008 ch 3 bend 2833
+ 141408 ch 3 bend 3143
+ 143808 ch 3 bend 3454
+ 146208 ch 3 bend 3765
+ 148608 ch 3 bend 4077
+ 151008 ch 3 bend 4390
+ 153408 ch 3 bend 4704
+ 155808 ch 3 bend 5018
+ 158208 ch 3 bend 5332
+ 160608 ch 3 bend 5648
+ 163008 ch 3 bend 5963
+ 165408 ch 3 bend 6280
+ 167808 ch 3 bend 6597
+ 170208 ch 3 bend 6914
+ 172608 ch 3 bend 7232
+ 175008 ch 3 bend 7551
+ 177408 ch 3 bend 7870
+ 179808 ch 3 bend 8189
+ 184512 ch 2 bend -1871
+ 189312 ch 2 bend -2100
+ 194112 ch 2 bend -2336
+ 198912 ch 2 bend -2577
+ 203712 ch 2 bend -2824
+ 208512 ch 2 bend -3076
+ 213312 ch 2 bend -3335
+ 218112 ch 2 bend -3599
+ 222912 ch 2 bend -3868
+ 227712 ch 2 bend -4144
+ 232512 ch 2 bend -4424
+ 237312 ch 2 bend -4710
+ 242112 ch 2 bend -5002
+ 245728 ch 3 off  E3 (52)
+ 245728 ch 3 on   G3 (55) vel 100
+ 246304 ch 3 bend -7426
+ 248704 ch 3 bend -7101
+ 251104 ch 3 bend -6777
+ 253504 ch 3 bend -6453
+ 255904 ch 3 bend -6129
+ 258304 ch 3 bend -5805
+ 260704 ch 3 bend -5482
+ 263104 ch 3 bend -5159
+ 265504 ch 3 bend -4836
+ 267904 ch 3 bend -4513
+ 270304 ch 3 bend -4191
+ 272704 ch 3 bend -3869
+ 275104 ch 3 bend -3548
+ 277504 ch 3 bend -3227
+ 279904 ch 3 bend -2906
+ 282304 ch 3 bend -2586
+ 284704 ch 3 bend -2267
+ 287104 ch 3 bend -1948
+ 289504 ch 3 bend -1629
+ 293728 ch 3 bend -1070
+ 298528 ch 3 bend -438
+ 303328 ch 3 bend 125
+ 308128 ch 3 bend 547
+ 312928 ch 3 bend 963
+ 317728 ch 3 bend 1377
+ 322528 ch 3 bend 1788
+ 327328 ch 3 bend 2197
+ 332128 ch 3 bend 2603
+ 332384 ch 2 off  A3 (57)
+ 332384 ch 2 on   G3 (55) vel 100
+ 334624 ch 3 bend 2813
+ 337024 ch 3 bend 3015
+ 339424 ch 3 bend 3215
+ 341824 ch 3 bend 3415
+ 344224 ch 3 bend 3614
+ 346624 ch 3 bend 3813
+ 349024 ch 3 bend 4010
+ 351424 ch 3 bend 4207
+ 353824 ch 3 bend 4403
+ 356224 ch 3 bend 4598
+ 358624 ch 3 bend 4792
+ 361024 ch 3 bend 4985
+ 363424 ch 3 bend 5178
+ 365824 ch 3 bend 5369
+ 368224 ch 3 bend 5560
+ 370624 ch 3 bend 5750
+ 373024 ch 3 bend 5938
+ 375424 ch 3 bend 6126
+ 377824 ch 3 bend 6313
+ 380224 ch 3 bend 6499
+ 382624 ch 3 bend 6684
+ 385024 ch 3 bend 6867
+ 387424 ch 3 bend 7050
+ 389824 ch 3 bend 7232
+ 392224 ch 3 bend 7412
+ 394624 ch 3 bend 7592
+ 397024 ch 3 bend 7770
+ 399424 ch 3 bend 7948
+ 401824 ch 3 bend 8124
+ 405632 ch 2 bend -1748
+ 410432 ch 2 bend -2380
+ 415232 ch 2 bend -3014
+ 420032 ch 2 bend -3650
+ 424832 ch 2 bend -4288
+ 429632 ch 2 bend -4928
+ 434432 ch 2 bend -5568
+ 439232 ch 2 bend -6211
+ 444032 ch 2 bend -6854
+ 448832 ch 2 bend -7498
+ 449984 ch 3 off  G3 (55)
+ 449984 ch 3 on   A3 (57) vel 100
+ 451808 ch 2 bend -7897
+ 454304 ch 3 bend -4703
+ 459104 ch 3 bend -4408
+ 463904 ch 3 bend -4119
+ 468704 ch 3 bend -3834
+ 473504 ch 3 bend -3555
+ 478304 ch 3 bend -3282

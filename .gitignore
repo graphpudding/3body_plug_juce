@@ -10,3 +10,5 @@ plugin/build-3d/
 docs/SYNTHS.md
 plugin/build-dev-licensed/
 plugin/build-san-*/
+plugin/tests/golden/*.actual.txt
+plugin/build-debug/
