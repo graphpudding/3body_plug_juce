@@ -1178,6 +1178,24 @@ static Harmony harmonyOf (Scenario sc)
     return { scales[i % 12][(i / 12) % 3], roots[(i * 3) % 8] };
 }
 
+SystemHarmony systemHarmony (Scenario sc)
+{
+    SystemHarmony out; // Gravity swarm и Butterfly II — значения параметров по умолчанию
+    if (const auto h = harmonyOf (sc); h.scale != nullptr)
+        if (const int idx = scaleIndexByName (h.scale); idx >= 0)
+        {
+            out.scale = idx;
+            // тоника системы — если её берёт хоть один носитель без своего лада (ноты играют поля носителей). Где лады
+            // расписаны у всех носителей («Две тональности», «Между звёздами», …), поля и раньше играли от Root по
+            // умолчанию (48) — его и оставляем. Смешанные (Moon, Breathing) — см. buildScenario
+            const auto s = buildScenario (sc, false, 1, true);
+            bool any = false; // хоть один носитель без своего лада
+            for (int i = 0; i < s.count; ++i) any = any || (s[i].role == Role::Carrier && s[i].scale == kDefaultScale);
+            if (any) out.root = h.root;
+        }
+    return out;
+}
+
 BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool forMidi)
 {
     BodySystem s;
@@ -1241,21 +1259,22 @@ BodySystem buildScenario (Scenario sc, bool randomize, std::uint32_t seed, bool 
         case Scenario::Figure8:
         default:                     figure8 (s); break;
     }
-    if (forMidi)
-        if (const auto h = harmonyOf (sc); h.scale != nullptr)
-        {
-            const int idx = scaleIndexByName (h.scale);
-            bool any = false;
+    // Гармония системы (systemHarmony) в тела не вшивается: её ставят в ручки Scale и Root. Space без своей
+    // тоники — на октаву ниже Root (как было, когда тонику вшивали: тоника системы − 12).
+    if (forMidi && harmonyOf (sc).scale != nullptr)
+    {
+        if (s.space.scale == kDefaultScale && s.space.notes.root < 0)
+            s.space.notes.shift = std::clamp (s.space.notes.shift - 1, -2, 2);
+        // смешанная система (Moon, Breathing): носители без своего лада — в гармонии системы (ручки), а носители со
+        // своим ладом и раньше играли от Root по умолчанию: им эта тоника (48) вшивается, иначе их ноты уехали бы
+        // вместе с ручкой Root, поставленной в тонику системы
+        bool anyDefault = false;
+        for (int i = 0; i < s.count; ++i) anyDefault = anyDefault || (s[i].role == Role::Carrier && s[i].scale == kDefaultScale);
+        if (anyDefault)
             for (int i = 0; i < s.count; ++i)
-                if (s[i].scale == kDefaultScale && idx >= 0)
-                {
-                    s[i].scale = idx; // и у извлекателей: станет носителем — заиграет в ладу системы
-                    if (s[i].notes.root < 0) s[i].notes.root = h.root;
-                    any = any || s[i].role == Role::Carrier;
-                }
-            if (s.space.scale == kDefaultScale && idx >= 0) { s.space.scale = idx; if (s.space.notes.root < 0) s.space.notes.root = h.root - 12; }
-            (void) any;
-        }
+                if (s[i].role == Role::Carrier && s[i].scale != kDefaultScale && s[i].notes.root < 0)
+                    s[i].notes.root = SystemHarmony {}.root;
+    }
     layoutForScheme (s, sc, forMidi);
     if (forMidi) spinBetween (s, sc);
     if (forMidi) enlargeBodies (s, sc);

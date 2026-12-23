@@ -40,6 +40,7 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     sound = std::make_unique<SoundBank>();
 #endif
 
+    applyHarmony (config.scenario);
     rebuildBaseSystem();
 #if THREEBODY_SOUND
     soundDefaults (config.scenario);
@@ -225,6 +226,18 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
     std::snprintf (baseSystem.space.name, sizeof (baseSystem.space.name), "Space");
 }
 
+void ThreeBodyMidiProcessor::applyHarmony (tb::Scenario s)
+{
+    const auto h = tb::systemHarmony (s);
+    auto set = [this] (const char* id, float plain)
+    {
+        auto* prm = apvts.getParameter (id);
+        prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
+    };
+    set (mid::root, (float) h.root);
+    set (mid::scale, (float) h.scale);
+}
+
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
     if (s != config.scenario) // другие тела — Mute сбрасывается
@@ -249,6 +262,7 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
         view.setProperty ("camRadius", juce::jlimit (15.0, 400.0, 1.9 * extent), nullptr);
     }
     const bool changed = s != config.scenario;
+    if (changed) applyHarmony (s); // своя гармония системы — в ручки Scale и Root (Reset их не трогает)
     config.scenario = s;
     config.randomize = randomize;
     resetSystem();
@@ -752,11 +766,13 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // Транспорт хоста: Stop — тела замирают и ноты гаснут, Play — летят дальше с того
     // же места. Без транспорта (Standalone) — только своя кнопка Play.
     // У Standalone транспорта нет, но JUCE подставляет свой play head — он всегда «стоит»: его не слушаем.
+    // Хост без транспорта (pedalboard, простые VST3-хосты) шлёт пустой ProcessContext, и JUCE отдаёт «не играет»
+    // без темпа. Любая DAW темп передаёт всегда — нет темпа, значит транспорта нет: играем по своей кнопке.
     bool hostPlaying = true;
     if (wrapperType != wrapperType_Standalone)
         if (auto* ph = getPlayHead())
             if (const auto pos = ph->getPosition())
-                hostPlaying = pos->getIsPlaying();
+                hostPlaying = pos->getIsPlaying() || ! pos->getBpm().hasValue();
 #if THREEBODY_SOUND
     // кадр физики — раз в блок, всем инструментам; на паузе голоса держат последнее состояние
     if ((soundOn || soundGain > 1e-4f) // выключен и затих — синты не считаются вовсе
@@ -1055,6 +1071,10 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
 
     auto state = juce::ValueTree::fromXml (*xml);
     lastLoadedStateVersion = (int) state.getProperty ("stateVersion", 0);
+    // гармония была вшита в тела, а ручки Scale/Root ничего не меняли: версия 1 и сборки без версии, но уже
+    // с наборами синтов систем (soundDefaults появился вместе с гармонией, b810014). 0.3.1 — без гармонии.
+    const bool harmonyInBodies = lastLoadedStateVersion == 1
+                                 || (lastLoadedStateVersion == 0 && state.hasProperty ("soundDefaults"));
     state.removeProperty ("stateVersion", nullptr);
     const auto sys = state.getChildWithName ("System");
     state.removeChild (sys, nullptr);
@@ -1122,6 +1142,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         }
     }
 
+    if (harmonyInBodies) applyHarmony (config.scenario); // звучит как в той версии
     rebuildBaseSystem();
     publishConfig();
 #if THREEBODY_SOUND

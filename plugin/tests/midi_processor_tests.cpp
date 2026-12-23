@@ -566,6 +566,10 @@ static void testOldProjects()
         CHECK (p->loadedStateVersion() == 0, "%s: 0.3.1 state has no stateVersion", name);
         auto r = makeProcessor (48000, 256);
         reference (*r);
+        // в 0.3.1 у систем не было своей гармонии: играли ручки Scale/Root как сохранены (по умолчанию —
+        // Minor Pentatonic от C3), их загрузка и не трогает
+        if (std::strcmp (name, "v031_edits.bin") != 0) setParam (*r, mid::root, 48.0f); // в edits Root = 50
+        setParam (*r, mid::scale, 4.0f);
         const auto got = play (*p, name), want = play (*r, name);
         std::printf ("  %s: note-ons %d (fresh %d), bends %d (fresh %d)\n", name, got.ons, want.ons, got.bends, want.bends);
         CHECK (got.ons == want.ons && got.offs == want.offs && got.bends == want.bends && got.held == want.held,
@@ -575,6 +579,9 @@ static void testOldProjects()
     {
         auto p = load ("v031_default.bin", [] (ThreeBodyMidiProcessor&) {});
         CHECK (p->getConfig().scenario == tb::Scenario::Figure8 || (int) p->getConfig().scenario == 0, "default: scenario 0");
+        CHECK ((int) p->getAPVTS().getRawParameterValue (mid::root)->load() == 48
+               && (int) p->getAPVTS().getRawParameterValue (mid::scale)->load() == 4,
+               "default: 0.3.1 knobs Scale/Root kept, not replaced by the system harmony");
     }
     {
         auto p = load ("v031_edits.bin", [] (ThreeBodyMidiProcessor& a)
@@ -804,6 +811,134 @@ static void testNoPosition()
     CHECK (l.heldCount() > 0 && l.badOff == 0, "no position: plays");
     p->setPlayHead (nullptr);
     std::printf ("no position ok\n");
+}
+
+// Хост без транспорта (pedalboard, простые VST3-хосты): пустой ProcessContext — JUCE отдаёт позицию
+// «не играет» без темпа. Плагин играет по своей кнопке. Остановленная DAW (темп есть) — молчит.
+struct EmptyContextPlayHead : juce::AudioPlayHead
+{
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setTimeInSamples (0);
+        p.setIsPlaying (false);
+        return p;
+    }
+};
+
+static void testNoTransport()
+{
+    {
+        auto p = makeProcessor (48000, 256);
+        EmptyContextPlayHead ph;
+        p->setPlayHead (&ph);
+        p->loadScenario (tb::Scenario::StarPlanets, false);
+        Listener l;
+        run (*p, l, 1.0, 256);
+        CHECK (l.noteOns > 0 && l.badOff == 0, "no transport (empty VST3 context): plays");
+        p->setPlayHead (nullptr);
+    }
+    {
+        auto p = makeProcessor (48000, 256);
+        FakePlayHead ph;
+        ph.playing = false;
+        p->setPlayHead (&ph);
+        p->loadScenario (tb::Scenario::StarPlanets, false);
+        Listener l;
+        run (*p, l, 1.0, 256);
+        CHECK (l.noteOns == 0, "stopped DAW (tempo given): silent, %d note-ons", l.noteOns);
+        p->setPlayHead (nullptr);
+    }
+    std::printf ("no transport ok\n");
+}
+
+// Ноты сцены по порядку (MIDI-выход), за seconds при играющем транспорте
+static std::vector<int> noteOnsOf (ThreeBodyMidiProcessor& p, double seconds)
+{
+    FakePlayHead ph;
+    p.setPlayHead (&ph);
+    juce::AudioBuffer<float> buf (2, 256);
+    juce::MidiBuffer midi;
+    std::vector<int> out;
+    for (int b = 0; b < (int) (seconds * p.getSampleRate() / 256); ++b)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock (buf, midi);
+        for (const auto m : midi) if (m.getMessage().isNoteOn()) out.push_back (m.getMessage().getNoteNumber());
+    }
+    p.setPlayHead (nullptr);
+    return out;
+}
+
+static int knob (ThreeBodyMidiProcessor& p, const char* id) { return (int) p.getAPVTS().getRawParameterValue (id)->load(); }
+
+// Гармония системы — в ручках Scale/Root: при выборе сцены они встают в её лад и тонику, и ручки меняют ноты
+static void testHarmonyKnobs()
+{
+    for (auto sc : { tb::Scenario::StarPlanets, tb::Scenario::MusCanon, tb::Scenario::FigFigure8 })
+    {
+        const auto h = tb::systemHarmony (sc);
+        auto p = makeProcessor (48000, 256);
+        p->loadScenario (sc, false);
+        CHECK (knob (*p, mid::root) == h.root && knob (*p, mid::scale) == h.scale,
+               "%s: knobs Root %d Scale %d, system harmony %d %d", tb::scenarioLabel (sc),
+               knob (*p, mid::root), knob (*p, mid::scale), h.root, h.scale);
+        const auto base = noteOnsOf (*p, 6.0);
+        CHECK (! base.empty(), "%s: plays", tb::scenarioLabel (sc));
+
+        // Root +3 — те же ноты на 3 полутона выше
+        auto q = makeProcessor (48000, 256);
+        q->loadScenario (sc, false);
+        setParam (*q, mid::root, (float) (h.root + 3));
+        auto up = noteOnsOf (*q, 6.0);
+        bool shifted = up.size() == base.size();
+        for (size_t i = 0; shifted && i < up.size(); ++i) shifted = up[i] == base[i] + 3;
+        CHECK (shifted, "%s: Root +3 transposes every note (%d vs %d notes)", tb::scenarioLabel (sc), (int) up.size(), (int) base.size());
+
+        // другой лад — другие ноты
+        auto r = makeProcessor (48000, 256);
+        r->loadScenario (sc, false);
+        setParam (*r, mid::scale, h.scale == 0 ? 31.0f : 0.0f); // Chromatic или Major Triad
+        CHECK (noteOnsOf (*r, 6.0) != base, "%s: Scale changes the notes", tb::scenarioLabel (sc));
+
+        // Reset ручки не трогает; смена сцены — ставит гармонию новой
+        setParam (*r, mid::root, 60.0f);
+        r->resetSystem();
+        CHECK (knob (*r, mid::root) == 60, "%s: Reset keeps Root", tb::scenarioLabel (sc));
+    }
+    std::printf ("harmony knobs ok\n");
+}
+
+// Состояния, где гармония была вшита в тела (ручки ничего не меняли): при загрузке ручки — в гармонию сцены,
+// звучит как в той версии. 0.3.1 (без гармонии) и версия 2 — ручки как сохранены.
+static void testHarmonyMigration()
+{
+    const auto sc = tb::Scenario::StarPlanets;
+    const auto h = tb::systemHarmony (sc);
+    auto a = makeProcessor (48000, 256);
+    a->loadScenario (sc, false);
+    setParam (*a, mid::root, 50.0f);
+    setParam (*a, mid::scale, 0.0f);
+    juce::MemoryBlock mb;
+    a->getStateInformation (mb);
+    auto loadAs = [&] (int version, bool soundDefaults)
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        if (version < 0) xml->removeAttribute ("stateVersion"); else xml->setAttribute ("stateVersion", version);
+        if (! soundDefaults) xml->removeAttribute ("soundDefaults");
+        else if (! xml->hasAttribute ("soundDefaults")) xml->setAttribute ("soundDefaults", 1);
+        juce::MemoryBlock m2;
+        juce::AudioProcessor::copyXmlToBinary (*xml, m2);
+        auto b = makeProcessor (48000, 256);
+        b->setStateInformation (m2.getData(), (int) m2.getSize());
+        return std::pair { knob (*b, mid::root), knob (*b, mid::scale) };
+    };
+    const auto v2 = loadAs (2, true), v1 = loadAs (1, true), dev = loadAs (-1, true), v031 = loadAs (-1, false);
+    CHECK (v2.first == 50 && v2.second == 0, "state 2: knobs as saved (%d %d)", v2.first, v2.second);
+    CHECK (v1.first == h.root && v1.second == h.scale, "state 1: knobs = system harmony (%d %d)", v1.first, v1.second);
+    CHECK (dev.first == h.root && dev.second == h.scale, "no version + soundDefaults: knobs = system harmony (%d %d)", dev.first, dev.second);
+    CHECK (v031.first == 50 && v031.second == 0, "0.3.1 state: knobs as saved (%d %d)", v031.first, v031.second);
+    std::printf ("harmony migration ok\n");
 }
 
 // Проект загружают поверх играющего плагина: старые ноты отпускаются
@@ -1129,6 +1264,9 @@ int main()
     testReleaseResources();
     testVariableBlocks();
     testNoPosition();
+    testNoTransport();
+    testHarmonyKnobs();
+    testHarmonyMigration();
     testStateWhilePlaying();
     testSoundToggle();
     testInstances();
