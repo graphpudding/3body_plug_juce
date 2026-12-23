@@ -111,9 +111,7 @@ public:
 
     // Версия формата состояния (корень, "stateVersion"): 0 — проекты 0.3.1 и раньше (свойства не было).
     // Поднимать, когда старое состояние нужно читать иначе; миграция — в setStateInformation.
-    // 2 — гармония системы в ручках Scale/Root, а не в телах (у состояний 1 и сборок с гармонией без версии
-    //     ручки при загрузке ставятся в гармонию сцены — звучит как было).
-    static constexpr int kStateVersion = 2;
+    static constexpr int kStateVersion = 1;
     int loadedStateVersion() const { return lastLoadedStateVersion; } // версия последнего загруженного состояния (тесты)
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
@@ -240,7 +238,6 @@ private:
     bool soundOn = false;        // аудиопоток: звук включён (в этом блоке)
     float soundGain = 0;         // аудиопоток: сглаженная громкость
     void soundPalette (tb::Scenario s);        // сказать банку набор синтов этой системы
-    void applyHarmony (tb::Scenario s);        // ручки Scale и Root — в гармонию системы (tb::systemHarmony)
     void soundDefaults (tb::Scenario s);       // поставить системе её набор (зашитый вручную или по палитре)
     static constexpr int kSoundDefaultsVersion = 3; // 3: у тела один синт на все поля носителей
     int lastLoadedStateVersion = kStateVersion;
