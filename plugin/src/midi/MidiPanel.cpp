@@ -722,13 +722,22 @@ private:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> soundAttachments;
 #endif
 
+    // тоники C1…C6; своей тоники у поля нет (−1) — показываем ту, что звучит (C3); пункта «Default» нет
+    void addRootItems()
+    {
+        for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
+        const int shown = notes.root >= 0 ? notes.root : globalRoot();
+        if (shown < 24 || shown > 84) rootBox.addItem (mid::noteName (shown), shown + 2); // своя тоника вне списка
+        rootBox.setSelectedId (shown + 2, juce::dontSendNotification);
+    }
+
     // ── ноты поля: лад, свой лад, тоника, октавы, сдвиг, направление, размер, кривая ──
     void addNotesRows (const tb::Body& base, const MidiSystemConfig::BodyEdit& cfg)
     {
         notes = cfg.hasNotes ? cfg.notes : base.notes;
         scaleValue = base.scale;
 
-        scale.addItem ("Default", 1);
+        // своего лада у поля нет (−1) — показываем тот, что звучит; пункта «Default» нет: общей ручки больше нет
         {
             // по разделам: обычные, лады (modes), народные, созвучия; номер пункта = номер лада + 2
             struct Section { const char* title; std::initializer_list<const char*> names; };
@@ -750,7 +759,8 @@ private:
                 if (! used[(size_t) i]) scale.addItem (tb::scaleName (i), i + 2);
         }
         scale.addItem ("Custom", kCustomId);
-        scale.setSelectedId (scaleValue == tb::kCustomScale ? kCustomId : scaleValue >= 0 ? scaleValue + 2 : 1, juce::dontSendNotification);
+        scale.setSelectedId (scaleValue == tb::kCustomScale ? kCustomId : (scaleValue >= 0 ? scaleValue : defaultScale()) + 2,
+                             juce::dontSendNotification);
         scale.onChange = [this]
         {
             const int id = scale.getSelectedId();
@@ -760,7 +770,7 @@ private:
                 processor.setBodyNotes (idx, notes);
                 scaleValue = tb::kCustomScale;
             }
-            else scaleValue = id <= 1 ? tb::kDefaultScale : id - 2;
+            else scaleValue = id - 2;
             processor.setBodyScale (idx, scaleValue);
             refreshNotes();
         };
@@ -778,11 +788,9 @@ private:
         keys.setTooltip ("Notes of the scale from the tonic. Click a key: a custom scale (any key can be off, but not all)");
         rows.push_back ({ "Keys", &keys, MidiPanel::kHud ? 46 : 20, MidiPanel::kHud });
 
-        rootBox.addItem ("Default", 1);
-        for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
-        rootBox.setSelectedId (notes.root >= 0 ? notes.root + 2 : 1, juce::dontSendNotification);
-        rootBox.onChange = [this] { const int id = rootBox.getSelectedId(); notes.root = id <= 1 ? -1 : id - 2; pushNotes(); };
-        rootBox.setTooltip ("Tonic of this field. Default: Root of the plugin");
+        addRootItems();
+        rootBox.onChange = [this] { notes.root = rootBox.getSelectedId() - 2; pushNotes(); };
+        rootBox.setTooltip ("Tonic of this field");
         rows.push_back ({ "Root", &rootBox });
 
         for (int o = 1; o <= 4; ++o) octavesBox.addItem (juce::String (o) + (o == 1 ? " octave" : " octaves"), o);
@@ -833,11 +841,9 @@ private:
         keys.setTooltip ("Notes of the chord from the tonic: every key that is on sounds together. One key: one note");
         rows.push_back ({ "Keys", &keys, MidiPanel::kHud ? 46 : 20, MidiPanel::kHud });
 
-        rootBox.addItem ("Default", 1);
-        for (int n = 24; n <= 84; ++n) rootBox.addItem (mid::noteName (n), n + 2);
-        rootBox.setSelectedId (notes.root >= 0 ? notes.root + 2 : 1, juce::dontSendNotification);
-        rootBox.onChange = [this] { const int id = rootBox.getSelectedId(); notes.root = id <= 1 ? -1 : id - 2; pushNotes(); };
-        rootBox.setTooltip ("Tonic of the chord. Default: Root of the plugin");
+        addRootItems();
+        rootBox.onChange = [this] { notes.root = rootBox.getSelectedId() - 2; pushNotes(); };
+        rootBox.setTooltip ("Tonic of the chord");
         rows.push_back ({ "Root", &rootBox });
 
         for (int k = -2; k <= 2; ++k) shiftBox.addItem ((k > 0 ? "+" : "") + juce::String (k) + " oct", k + 3);
@@ -866,8 +872,8 @@ private:
         return m;
     }
 
-    static int defaultScale() { return mid::defaultScaleIndex; } // Default у лада поля
-    static int globalRoot() { return mid::defaultRoot; }         // Default у тоники поля
+    static int defaultScale() { return mid::defaultScaleIndex; } // лад поля без своего (−1)
+    static int globalRoot() { return mid::defaultRoot; }         // тоника поля без своей (−1)
 
 public:
     void refreshNotes()
