@@ -31,8 +31,6 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
 {
     pRun = param (apvts, mid::run);
     pTimeSpeed = param (apvts, mid::timeSpeed);
-    pScale = param (apvts, mid::scale);
-    pRoot = param (apvts, mid::root);
     pOutMode = param (apvts, mid::outMode);
 #if THREEBODY_SOUND
     pSound = param (apvts, mid::sound);
@@ -617,8 +615,8 @@ void ThreeBodyMidiProcessor::applySpace (const MidiSystemConfig& c)
 tb::MidiVoiceParams ThreeBodyMidiProcessor::readParams() const
 {
     tb::MidiVoiceParams p;
-    p.root = (int) pRoot->load();
-    p.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
+    p.root = mid::defaultRoot;
+    p.defaultScale = mid::defaultScaleIndex;
     // Всё, что должно стоять в одном положении, чтобы вообще работало, — зашито:
     // кольцо = нота, подтяжка бендом ±1 (RPN шлём сами), без CC.
     p.bandScale = 1.0;
@@ -866,7 +864,7 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
 
     const auto& sys = sim.system();
     tb::MusicParams mp;
-    mp.defaultScale = juce::jlimit (0, tb::kNumScales - 1, (int) pScale->load());
+    mp.defaultScale = mid::defaultScaleIndex;
 
     snapshot.generation = generation;
     snapshot.count = sys.count;
@@ -886,7 +884,7 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
         b.fieldRadius = (float) tb::octaveFieldRadius (s);
         b.fieldInner = (float) tb::octaveInner (s);
         if (s.role == tb::Role::Carrier && b.fieldRadius > 0)
-            b.rings = tb::makeRingLayout (s, (int) pRoot->load(), mp.defaultScale);
+            b.rings = tb::makeRingLayout (s, mid::defaultRoot, mp.defaultScale);
         b.orbitAround = s.orbitAround;
         b.hasTurns = turnHas[(size_t) i];
         b.turns = turnSum[(size_t) i];
@@ -928,14 +926,14 @@ void ThreeBodyMidiProcessor::publishSnapshot (int numSamples)
     snapshot.spaceMode = sys.spaceMode;
     snapshot.spaceRings = sys.spaceMode == tb::SpaceMode::Sequence
                         ? tb::makeRingLayout (sys.space.notes, sys.space.scale, tb::octaveFieldRadius (sys.space), 0.0,
-                                              (int) pRoot->load(), mp.defaultScale)
+                                              mid::defaultRoot, mp.defaultScale)
                         : tb::RingLayout {};
     snapshot.mpe = outputMode() == tb::MidiOutMode::Mpe;
     snapshot.simTime = sim.time();
     snapshot.energyDrift = lastDrift;
     snapshot.voices = voices.activeNotes();
     snapshot.cpu = loadMeasurer.getLoadAsProportion();
-    snapshot.root = (int) pRoot->load();
+    snapshot.root = mid::defaultRoot;
 }
 
 void ThreeBodyMidiProcessor::copySnapshot (SceneSnapshot& out) const
@@ -946,7 +944,7 @@ void ThreeBodyMidiProcessor::copySnapshot (SceneSnapshot& out) const
 
 SceneFieldParams ThreeBodyMidiProcessor::getFieldParams() const
 {
-    return { 1.0, 40.0, (int) pRoot->load() };
+    return { 1.0, 40.0, mid::defaultRoot };
 }
 
 // ── state ────────────────────────────────────────────────────────────────────
@@ -1058,6 +1056,19 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
     auto state = juce::ValueTree::fromXml (*xml);
     lastLoadedStateVersion = (int) state.getProperty ("stateVersion", 0);
     state.removeProperty ("stateVersion", nullptr);
+    // удалённые общие Root и Scale (до 2026-12-23): поля с Default в старом проекте играли от них — ниже их
+    // значения вшиваются в такие поля, проект звучит как раньше
+    int legacyRoot = mid::defaultRoot, legacyScale = mid::defaultScaleIndex;
+    for (int k = state.getNumChildren(); --k >= 0;)
+    {
+        const auto c = state.getChild (k);
+        if (! c.hasType ("PARAM")) continue;
+        const auto id = c.getProperty ("id").toString();
+        if (id == mid::legacyRoot)  legacyRoot = juce::jlimit (0, 127, juce::roundToInt ((double) c.getProperty ("value")));
+        else if (id == mid::legacyScale) legacyScale = juce::jlimit (0, tb::kNumScales - 1, juce::roundToInt ((double) c.getProperty ("value")));
+        else continue;
+        state.removeChild (k, nullptr);
+    }
     const auto sys = state.getChildWithName ("System");
     state.removeChild (sys, nullptr);
 #if THREEBODY_SOUND
@@ -1125,6 +1136,21 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
     }
 
     rebuildBaseSystem();
+    if (legacyRoot != mid::defaultRoot || legacyScale != mid::defaultScaleIndex)
+    {
+        auto bake = [&] (MidiSystemConfig::BodyEdit& e, const tb::Body& b)
+        {
+            if (legacyRoot != mid::defaultRoot && b.notes.root < 0)
+            {
+                if (! e.hasNotes) { e.notes = b.notes; e.hasNotes = true; }
+                e.notes.root = legacyRoot;
+            }
+            if (legacyScale != mid::defaultScaleIndex && b.scale == tb::kDefaultScale) { e.hasScale = true; e.scale = legacyScale; }
+        };
+        for (int i = 0; i < baseSystem.count; ++i) bake (config.edits[(size_t) i], baseSystem[i]);
+        bake (config.space, baseSystem.space);
+        rebuildBaseSystem();
+    }
     publishConfig();
 #if THREEBODY_SOUND
     soundPalette (config.scenario);

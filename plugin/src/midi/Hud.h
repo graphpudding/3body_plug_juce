@@ -322,7 +322,7 @@ public:
         {
             hover = h;
             static const char* const tips[] { "Note rings and note names on the scene",
-                                              "Settings: default scale and root, MIDI output, sound, mass & speed", "Scene look (dev)", "Star look (dev)" };
+                                              "Settings: MIDI output, sound, mass & speed", "Scene look (dev)", "Star look (dev)" };
             setTooltip (h >= 0 ? tips[(int) iconAt (h)] : "");
             repaint();
         }
@@ -380,8 +380,6 @@ public:
             sliders.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, sl));
             addAndMakeVisible (sl);
         };
-        combo (scale, mid::scale);   rows.push_back ({ "Default scale", &scale });
-        slider (root, mid::root);    rows.push_back ({ "Default root", &root });
         combo (output, mid::outMode); rows.push_back ({ "MIDI output", &output });
 #if THREEBODY_SOUND
         if (s.getParameter (mid::sound) != nullptr)
@@ -422,8 +420,8 @@ public:
 
 private:
     ThreeBodyMidiProcessor& processor;
-    juce::ComboBox scale, output;
-    juce::Slider root, volume;
+    juce::ComboBox output;
+    juce::Slider volume;
     juce::ToggleButton sound, advanced;
     std::vector<std::pair<juce::String, juce::Component*>> rows;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> combos;

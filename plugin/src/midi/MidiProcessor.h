@@ -228,8 +228,6 @@ private:
 
     std::atomic<float>* pRun = nullptr;
     std::atomic<float>* pTimeSpeed = nullptr;
-    std::atomic<float>* pScale = nullptr;
-    std::atomic<float>* pRoot = nullptr;
     std::atomic<float>* pOutMode = nullptr;
 #if THREEBODY_SOUND
     std::atomic<float>* pSound = nullptr;

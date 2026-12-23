@@ -6,8 +6,13 @@
 // ID параметров 3Body MIDI (APVTS). Меняя ID, ломаешь автоматизацию в старых проектах.
 namespace mid {
 inline constexpr const char* timeSpeed   = "timeSpeed";
-inline constexpr const char* root        = "root";
-inline constexpr const char* scale       = "scale";
+// Удалены 2026-12-23: общие Root и Scale (с первой версии; с b810014 гармония системы вшита в поля, и ручки почти
+// ни на что не влияли, в интерфейсе — только «Default root / scale» в шестерёнке). ID — только чтобы прочитать
+// старые проекты: их значения вшиваются в поля с Default (MidiProcessor::setStateInformation).
+inline constexpr const char* legacyRoot  = "root";
+inline constexpr const char* legacyScale = "scale";
+inline constexpr int defaultRoot = 48;      // Default у тоники поля — C3 (как было значение по умолчанию ручки Root)
+inline constexpr int defaultScaleIndex = 4; // Default у лада поля — Minor Pentatonic (как у ручки Scale)
 inline constexpr const char* outMode     = "outMode";
 inline constexpr const char* run         = "run";
 inline constexpr const char* sound       = "sound";       // встроенный звук (сборка THREEBODY_SOUND)
@@ -24,35 +29,26 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    auto note = [] (int v, int) { return noteName (v); };
-
-    StringArray scales;
-    for (int i = 0; i < tb::kNumScales; ++i)
-        scales.add (tb::scaleName (i));
-
     NormalisableRange<float> speedRange (0.0f, 20.0f);
     speedRange.setSkewForCentre (2.0f);
 
-    // Порядок важен: Ableton в свёрнутом виде привязывает X-Y-пэд к первым двум
-    // параметрам — пусть это будут безопасные Time speed и Root (не Run: пэд ставил
-    // бы систему на паузу). Только то, что есть на панели; лишнее Ableton показал бы
-    // ручками, которые ничего не делают.
+    // Порядок важен: Ableton в свёрнутом виде привязывает X-Y-пэд к первым двум параметрам — пусть это будут
+    // безопасные Time speed и Sound volume (не Run: пэд ставил бы систему на паузу; не Output: переключал бы MPE).
+    // Только то, что есть на панели; лишнее Ableton показал бы ручками, которые ничего не делают.
+    // VST3 различает параметры по строковым ID, порядок на автоматизацию в проектах не влияет.
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { timeSpeed, 1 }, "Time speed", speedRange, 1.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2) + "x"; })));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { root, 1 }, "Root", 24, 72, 48,
-        AudioParameterIntAttributes().withStringFromValueFunction (note)));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { scale, 1 }, "Scale", scales, 4));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
-        StringArray { "Channels", "MPE (one synth)" }, 1));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
 #if THREEBODY_SOUND
     // встроенный звук: у каждого тела свой инструмент (их ручки — в панели, не в DAW). По умолчанию выключен:
     // плагин — как обычный 3Body MIDI. Громкость с запасом: инструменты складываются, с физикой пики выше
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { sound, 1 }, "Sound", false));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { soundVolume, 1 }, "Sound volume",
         NormalisableRange<float> (-36.0f, 6.0f, 0.1f), -6.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { sound, 1 }, "Sound", false));
 #endif
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
+        StringArray { "Channels", "MPE (one synth)" }, 1));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
 
     return layout;
 }

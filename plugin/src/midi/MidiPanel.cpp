@@ -866,8 +866,8 @@ private:
         return m;
     }
 
-    int defaultScale() const { return juce::jlimit (0, tb::kNumScales - 1, (int) processor.getAPVTS().getRawParameterValue (mid::scale)->load()); }
-    int globalRoot() const { return (int) processor.getAPVTS().getRawParameterValue (mid::root)->load(); }
+    static int defaultScale() { return mid::defaultScaleIndex; } // Default у лада поля
+    static int globalRoot() { return mid::defaultRoot; }         // Default у тоники поля
 
 public:
     void refreshNotes()
@@ -1001,8 +1001,6 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     // ── ноты, звук, Mass & speed ── (в HUD — в окне общих настроек: значок-шестерёнка справа сверху, Hud.h)
     const size_t globalsFrom = rows.size();
     header ("Notes");
-    makeCombo (mid::scale, "Scale");
-    makeSlider (mid::root, "Root");
     makeCombo (mid::outMode, "Output");
 #if THREEBODY_SOUND
     // встроенный звук: каждое тело играет своим инструментом (выбор — в карточке тела); MIDI-выход остаётся

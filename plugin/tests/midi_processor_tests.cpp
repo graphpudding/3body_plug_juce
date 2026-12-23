@@ -223,7 +223,6 @@ static void testState()
     a->setBodyMute (3, true);
     a->setBodyFieldScale (0, 2.0);
     setParam (*a, mid::timeSpeed, 3.0f);
-    setParam (*a, mid::root, 50.0f);
     juce::MemoryBlock mb;
     a->getStateInformation (mb);
 
@@ -237,14 +236,16 @@ static void testState()
     CHECK (c.edits[0].hasField && std::abs (b->getBaseSystem()[0].fieldScale - 2.0) < 1e-9, "state: field size");
     CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "state: mass");
     CHECK (std::abs (b->getAPVTS().getRawParameterValue (mid::timeSpeed)->load() - 3.0f) < 1e-3, "state: time speed");
-    CHECK ((int) b->getAPVTS().getRawParameterValue (mid::root)->load() == 50, "state: root");
-    CHECK (std::string (b->getParameters()[0]->getName (32).toRawUTF8()) == "Time speed"
-           && std::string (b->getParameters()[1]->getName (32).toRawUTF8()) == "Root", "first two parameters: Time speed, Root (Ableton X-Y pad)");
 #if THREEBODY_SOUND
-    const int panelParams = 7; // + Sound, Sound volume; ручки инструментов тел в DAW не выставляются
+    CHECK (std::string (b->getParameters()[0]->getName (32).toRawUTF8()) == "Time speed"
+           && std::string (b->getParameters()[1]->getName (32).toRawUTF8()) == "Sound volume",
+           "first two parameters: Time speed, Sound volume (Ableton X-Y pad)");
+    const int panelParams = 5; // Time speed, Sound volume, Sound, Output, Run; ручки инструментов тел в DAW не выставляются
 #else
-    const int panelParams = 5;
+    const int panelParams = 3;
 #endif
+    CHECK (b->getAPVTS().getParameter ("root") == nullptr && b->getAPVTS().getParameter ("scale") == nullptr,
+           "old global Root / Scale are gone");
     CHECK (b->getParameters().size() == panelParams, "only panel parameters are exposed (%d)", b->getParameters().size());
     Listener l;
     run (*b, l, 0.5, 256);
@@ -587,7 +588,9 @@ static void testOldProjects()
             a.setBodyMute (3, true);
             a.setBodyFieldScale (0, 2.0);
             setParam (a, mid::timeSpeed, 3.0f);
-            setParam (a, mid::root, 50.0f);
+            // в 0.3.1 общий Root = 50: поля с Default тоники играли от него — теперь он вшит в них
+            for (int i = 0; i < a.getBaseSystem().count; ++i)
+                if (a.getBaseSystem()[i].notes.root < 0) { auto n = a.getBaseSystem()[i].notes; n.root = 50; a.setBodyNotes (i, n); }
             setParam (a, mid::outMode, 1.0f);
         });
         const auto& c = p->getConfig();
@@ -597,7 +600,6 @@ static void testOldProjects()
         CHECK (c.edits[0].hasField && std::abs (c.edits[0].fieldScale - 2.0) < 1e-9, "edits: field size");
         CHECK (c.edits[0].hasMass && std::abs (c.edits[0].mass - 3.5) < 1e-9, "edits: mass");
         CHECK (std::abs (p->getAPVTS().getRawParameterValue (mid::timeSpeed)->load() - 3.0f) < 1e-3, "edits: time speed");
-        CHECK ((int) p->getAPVTS().getRawParameterValue (mid::root)->load() == 50, "edits: root");
         CHECK (p->getAPVTS().getRawParameterValue (mid::outMode)->load() > 0.5f, "edits: MPE output");
     }
     {
@@ -843,6 +845,43 @@ static void testNoTransport()
         p->setPlayHead (nullptr);
     }
     std::printf ("no transport ok\n");
+}
+
+// Удалённые общие Root и Scale: в старом проекте их значения вшиваются в поля с Default — звучит как раньше.
+// Gravity swarm — без своей гармонии: все поля играли от общих ручек.
+static void testLegacyRootScale()
+{
+    auto a = makeProcessor (48000, 256);
+    a->loadScenario (tb::Scenario::Swarm, false);
+    juce::MemoryBlock mb;
+    a->getStateInformation (mb);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    for (auto [id, v] : { std::pair { "root", 51.0 }, std::pair { "scale", 0.0 } })
+    {
+        auto* e = xml->createNewChildElement ("PARAM");
+        e->setAttribute ("id", id);
+        e->setAttribute ("value", v);
+    }
+    juce::MemoryBlock old;
+    juce::AudioProcessor::copyXmlToBinary (*xml, old);
+    auto b = makeProcessor (48000, 256);
+    b->setStateInformation (old.getData(), (int) old.getSize());
+    const auto& sys = b->getBaseSystem();
+    int baked = 0;
+    for (int i = 0; i < sys.count; ++i)
+    {
+        CHECK (sys[i].notes.root == 51 && sys[i].scale == 0, "legacy: body %d root %d scale %d", i, sys[i].notes.root, sys[i].scale);
+        baked += sys[i].notes.root == 51;
+    }
+    CHECK (sys.space.notes.root == 51 && sys.space.scale == 0, "legacy: Space root %d scale %d", sys.space.notes.root, sys.space.scale);
+    CHECK (baked > 0, "legacy: nothing baked");
+
+    // без старых значений (или с прежними по умолчанию) — ничего не вшивается
+    auto c = makeProcessor (48000, 256);
+    c->setStateInformation (mb.getData(), (int) mb.getSize());
+    for (int i = 0; i < c->getBaseSystem().count; ++i)
+        CHECK (! c->getConfig().edits[(size_t) i].hasNotes && ! c->getConfig().edits[(size_t) i].hasScale, "new state: body %d untouched", i);
+    std::printf ("legacy root/scale ok\n");
 }
 
 // Проект загружают поверх играющего плагина: старые ноты отпускаются
@@ -1153,6 +1192,7 @@ static void testGolden()
 
 int main()
 {
+
     juce::ScopedJuceInitialiser_GUI init;
     testBlocksAndBalance();
     testMute();
@@ -1169,6 +1209,7 @@ int main()
     testVariableBlocks();
     testNoPosition();
     testNoTransport();
+    testLegacyRootScale();
     testStateWhilePlaying();
     testSoundToggle();
     testInstances();
