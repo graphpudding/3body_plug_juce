@@ -51,9 +51,13 @@ public:
         g.fillRoundedRectangle (getLocalBounds().toFloat(), 14.0f);
 
         // заголовок; справа — подсказка, к чему привязывает значок под курсором
-        g.setColour (tint.withAlpha (0.9f));
-        g.fillRoundedRectangle (14.0f, 13.0f, 3.0f, 9.0f, 1.5f);
-        g.setColour (theme::text.withAlpha (0.85f));
+        // огонёк у слова SYNTH — выключатель встроенного звука: зелёный — звучит, красный — выключен; клик — переключить
+        {
+            const juce::Rectangle<float> led (11.0f, 13.0f, 8.0f, 8.0f);
+            if (soundIsOn()) { g.setColour (green().withAlpha (hoverSwitch ? 1.0f : 0.85f)); g.fillEllipse (led); }
+            else { g.setColour (juce::Colour (0xffe0563f).withAlpha (hoverSwitch ? 1.0f : 0.85f)); g.drawEllipse (led.reduced (0.6f), 1.4f); }
+        }
+        g.setColour (theme::text.withAlpha (hoverSwitch ? 1.0f : 0.85f));
         g.setFont (theme::font (10.5f, theme::Weight::Bold, 0.22f));
         g.drawText ("SYNTH", 23, 9, 60, 16, juce::Justification::centredLeft);
         {
@@ -333,24 +337,27 @@ public:
         for (int k = 0; k < kKnobs && hk < 0; ++k)
             for (int sIdx = 0; sIdx < kSources; ++sIdx)
                 if (sourcePos (k, sIdx).getDistanceFrom (e.position) < 9.5f) { hk = k; hs = sIdx; break; }
-        bool hand = ph || hk >= 0;
+        const bool hs0 = soundSwitch().contains (e.position);
+        if (hs0 != hoverSwitch) { hoverSwitch = hs0; repaint(); }
+        bool hand = ph || hk >= 0 || hs0;
         for (int k = 0; k < kKnobs; ++k) hand = hand || (k < 6 && ledOf (k).contains (e.position));
         int ht = -1;
         for (int q = 0; q < kToggles; ++q) if (toggleArea (q).contains (e.position)) ht = q;
         hand = hand || ht >= 0;
-        if (browsing) { hk = hs = -1; hand = ph || ht >= 0 || browserArea().contains (e.position); }
+        if (browsing) { hk = hs = -1; hand = ph || hs0 || ht >= 0 || browserArea().contains (e.position); }
         else for (int q = 0; q < 4; ++q) hand = hand || stepButton (q).expanded (3.0f).contains (e.position);
         pickHover = ph; hoverKnob = hk; hoverSource = hs; hoverToggle = ht;
         setMouseCursor (hand ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     }
-    void mouseExit (const juce::MouseEvent&) override { pickHover = false; hoverKnob = hoverSource = hoverToggle = -1; }
+    void mouseExit (const juce::MouseEvent&) override { pickHover = false; hoverSwitch = false; hoverKnob = hoverSource = hoverToggle = -1; repaint(); }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
         drag = -1; volDrag = false;
-        if (! soundIsOn() && soundPill().contains (e.position))
+        if (soundSwitch().contains (e.position) || (! soundIsOn() && soundPill().contains (e.position)))
         {
-            if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (1.0f);
+            if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (soundIsOn() ? 0.0f : 1.0f);
+            repaint();
             return;
         }
         if (soundIsOn() && fieldIds.size() > 1)
@@ -465,6 +472,8 @@ private:
     }
 
     bool soundIsOn() const { auto* p = processor.getAPVTS().getRawParameterValue (mid::sound); return p == nullptr || p->load() > 0.5f; }
+    juce::Rectangle<float> soundSwitch() const { return { 8.0f, 8.0f, 62.0f, 18.0f }; } // огонёк + слово SYNTH
+    bool hoverSwitch = false;
     juce::Rectangle<float> soundPill() const { return { (float) getWidth() - 150.0f, 9.0f, 138.0f, 16.0f }; }
     juce::Rectangle<float> perFieldPill() const { return { (float) getWidth() - 90.0f, 9.0f, 78.0f, 16.0f }; }
     juce::Rectangle<float> perFieldOff() const { return { (float) getWidth() - 26.0f, 10.0f, 14.0f, 14.0f }; }
