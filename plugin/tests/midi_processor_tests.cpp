@@ -1094,7 +1094,8 @@ static void testGolden()
         }
         CHECK (file.existsAsFile(), "golden %s: no %s (THREEBODY_UPDATE_GOLDEN=1 to write)", g.name, file.getFullPathName().toRawUTF8());
         if (! file.existsAsFile()) continue;
-        const auto want = file.loadFileAsString();
+        // git на Windows (core.autocrlf) может отдать файл с CRLF — сравниваем без \r
+        const auto want = file.loadFileAsString().removeCharacters ("\r");
         if (want != text)
         {
             juce::StringArray a, b;

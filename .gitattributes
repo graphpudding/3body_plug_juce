@@ -1,0 +1,2 @@
+plugin/tests/golden/*.txt text eol=lf
+plugin/tests/fixtures/*.bin binary
