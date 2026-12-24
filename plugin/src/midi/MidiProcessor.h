@@ -23,6 +23,7 @@
 #endif
 
 #include "MidiParams.h"
+#include "HostControl.h"
 #include "core/Scenarios.h"
 #include "core/Simulation.h"
 #include "core/MidiVoices.h"
@@ -67,6 +68,20 @@ struct MidiSystemConfig
     };
     Base base;
     std::uint32_t baseId = 0;        // растёт при смене опор — аудио пересобирает систему
+
+    // Сцена без правок (rebuildBaseSystem): от неё считаются параметры хоста — масса ×, форма +, лад и ноты
+    // «как в сцене» (HostControl.h). Едет вместе с конфигом в аудиопоток.
+    struct Scene
+    {
+        int count = 0;
+        std::array<double, tb::kMaxBodies> mass {}, shape0 {};
+        std::array<bool, tb::kMaxBodies> orbitRoot {};
+        std::array<int, tb::kMaxBodies> scale {};
+        std::array<tb::FieldNotes, tb::kMaxBodies> notes {};
+        int spaceScale = tb::kDefaultScale;
+        tb::FieldNotes spaceNotes;
+    };
+    Scene scene;
 };
 
 #if THREEBODY_SOUND
@@ -113,6 +128,7 @@ public:
     // Поднимать, когда старое состояние нужно читать иначе; миграция — в setStateInformation.
     static constexpr int kStateVersion = 1;
     int loadedStateVersion() const { return lastLoadedStateVersion; } // версия последнего загруженного состояния (тесты)
+    void syncHostParams();          // параметры хоста → config (message thread; таймер — 15 раз в секунду, тесты — сами)
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
@@ -224,7 +240,20 @@ private:
     static void saveNotes (juce::ValueTree& t, const tb::FieldNotes& n);
     static void loadNotes (const juce::ValueTree& t, MidiSystemConfig::BodyEdit& e);
 
+    hostctl::Names hostNames;    // имена тел для имён параметров хоста — до apvts (параметры держат ссылку)
     juce::AudioProcessorValueTreeState apvts;
+    hostctl::Refs host;          // параметры хоста: тела, поля, Space
+
+    // хост → config (message thread): перенос значений параметров в правки тел; UI — не чаще 5 раз в секунду
+    struct HostSync : juce::Timer { std::function<void()> tick; void timerCallback() override { if (tick) tick(); } };
+    HostSync hostSync;
+    bool hostUiDirty = false;
+    bool hostForce = true;       // следующий writeHostParams — все параметры (смена сцены, Reset, загрузка проекта)
+    std::array<hostctl::View, tb::kMaxBodies> hostLast {}; // что плагин последним записал в параметры (или взял из хоста)
+    hostctl::SpaceView hostLastSpace;
+    juce::uint32 hostUiSent = 0;
+    void writeHostParams();      // config → параметры хоста (message thread)
+    static bool overlayHostParams (MidiSystemConfig& c, const hostctl::Refs& h); // параметры → правки; true — что-то поменялось
 
     std::atomic<float>* pRun = nullptr;
     std::atomic<float>* pTimeSpeed = nullptr;
@@ -269,7 +298,9 @@ private:
     void trackTurns();
     tb::MidiEventList events;
     MidiSystemConfig applied;
+    MidiSystemConfig hostScratch;      // аудиопоток: конфиг этого блока с параметрами хоста (без выделения памяти)
     std::uint32_t appliedVersion = 0;
+    std::uint32_t hostAppliedVersion = ~0u;
     bool built = false;
     double sampleRate = 48000;
     double stepAccumulator = 0;

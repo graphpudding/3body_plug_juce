@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "core/Music.h"
+#include "HostControl.h"
 
 // ID параметров 3Body MIDI (APVTS). Меняя ID, ломаешь автоматизацию в старых проектах.
 namespace mid {
@@ -24,7 +25,7 @@ inline juce::String noteName (int m)
     return juce::String (names[((m % 12) + 12) % 12]) + juce::String (m / 12 - 1);
 }
 
-inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout (const hostctl::Names& names)
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
@@ -49,6 +50,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { outMode, 1 }, "Output",
         StringArray { "Channels", "MPE (one synth)" }, 1));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { run, 1 }, "Run", true));
+    // управление сценой из хоста: 16 слотов тел и Space (HostControl.h) — после общих, первые два остаются для пэда
+    hostctl::addTo (layout, names);
 
     return layout;
 }

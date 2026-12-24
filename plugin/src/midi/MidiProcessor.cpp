@@ -27,8 +27,9 @@ bool differs (double a, double b) { return std::abs (a - b) > 0.0; }
 
 ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "ThreeBodyMidi", mid::createLayout())
+      apvts (*this, nullptr, "ThreeBodyMidi", mid::createLayout (hostNames))
 {
+    host.bind (apvts);
     pRun = param (apvts, mid::run);
     pTimeSpeed = param (apvts, mid::timeSpeed);
     pOutMode = param (apvts, mid::outMode);
@@ -43,6 +44,9 @@ ThreeBodyMidiProcessor::ThreeBodyMidiProcessor()
     soundDefaults (config.scenario);
 #endif
     pendingConfig = config;
+    writeHostParams();
+    hostSync.tick = [this] { syncHostParams(); };
+    hostSync.startTimerHz (15);
     voices.reset();
 #if THREEBODY_LICENSING
     // только чтение файла лицензии — безопасно при скане плагинов в DAW
@@ -148,11 +152,201 @@ void ThreeBodyMidiProcessor::publishConfig()
     for (int i = 0; i < tb::kMaxBodies; ++i)
         if (config.edits[(size_t) i].mute) mask |= 1u << i;
     muteMask.store (mask, std::memory_order_relaxed);
+    // UI → хост: Bitwig видит правку и может её записать. До публикации конфига: иначе аудиопоток на блок наложил
+    // бы старые значения параметров на новую сцену (масса стала бы правкой и сбила бы возврат фигуры на период)
+    writeHostParams();
     {
         const juce::SpinLock::ScopedLockType lock (pendingLock);
         pendingConfig = config;
     }
     pendingVersion.fetch_add (1, std::memory_order_release);
+}
+
+// ── параметры хоста (HostControl.h) ──────────────────────────────────────────
+
+namespace {
+// значения параметров, которые соответствуют правкам конфига (без правки — как в сцене)
+hostctl::View hostView (const MidiSystemConfig& c, int i)
+{
+    const auto& e = c.edits[(size_t) i];
+    const auto& s = c.scene;
+    hostctl::View v;
+    const double m0 = s.mass[(size_t) i];
+    v.mass = (float) (e.hasMass && m0 > 0 ? e.mass / m0 : 1.0);
+    v.rings = (float) (e.hasField ? e.fieldScale : 1.0);
+    v.shape = (float) (e.hasOrbit ? (s.orbitRoot[(size_t) i] ? e.orbitShape : e.orbitShape - s.shape0[(size_t) i]) : 0.0);
+    v.size = (float) (e.hasOrbit ? e.orbitSize : 1.0);
+    v.mute = e.mute;
+    v.transpose = e.transpose;
+    v.scale = hostctl::scaleToChoice (e.hasScale ? e.scale : s.scale[(size_t) i], mid::defaultScaleIndex);
+    const auto& n = e.hasNotes ? e.notes : s.notes[(size_t) i];
+    v.root = n.root >= 0 ? n.root : mid::defaultRoot;
+    v.octaves = n.octaves; v.shift = n.shift; v.high = n.inverted;
+    return v;
+}
+hostctl::SpaceView spaceView (const MidiSystemConfig& c)
+{
+    const auto& sp = c.space;
+    const auto& n = sp.hasNotes ? sp.notes : c.scene.spaceNotes;
+    hostctl::SpaceView v;
+    v.mode = (int) c.spaceMode;
+    v.over = c.spaceOver;
+    v.scale = hostctl::scaleToChoice (sp.hasScale ? sp.scale : c.scene.spaceScale, mid::defaultScaleIndex);
+    v.root = n.root >= 0 ? n.root : mid::defaultRoot;
+    v.shift = n.shift;
+    v.rings = (float) (sp.hasField ? sp.fieldScale : 1.0);
+    return v;
+}
+bool nearlyEqual (float a, float b)   { return std::abs (a - b) <= 1e-5f * std::max (1.0f, std::abs (b)); }
+bool nearlyEqualD (double a, double b) { return std::abs (a - b) <= 1e-9 * std::max (1.0, std::abs (b)); }
+} // namespace
+
+// config → параметры хоста (UI → хост). Пишется только то, что поменялось в конфиге с прошлой записи (hostLast):
+// значения, пришедшие из хоста, обратно не пишутся — иначе правка в UI одного тела сбросила бы чужую автоматизацию.
+// Всё целиком — при смене сцены, Reset, загрузке проекта (hostForce).
+void ThreeBodyMidiProcessor::writeHostParams()
+{
+    using namespace hostctl;
+    const bool force = hostForce;
+    hostForce = false;
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+    {
+        const auto& P = host.bodyParam[(size_t) i];
+        const auto v = i < config.scene.count ? hostView (config, i) : View {};
+        auto& w = hostLast[(size_t) i];
+        auto put = [&] (int p, bool differs, float value) { if (force || differs) write (P[(size_t) p], value); };
+        put (Mass, ! nearlyEqual (v.mass, w.mass), v.mass);
+        put (Rings, ! nearlyEqual (v.rings, w.rings), v.rings);
+        put (Shape, ! nearlyEqual (v.shape, w.shape), v.shape);
+        put (Size, ! nearlyEqual (v.size, w.size), v.size);
+        put (Mute, v.mute != w.mute, v.mute ? 1.0f : 0.0f);
+        put (Transpose, v.transpose != w.transpose, (float) v.transpose);
+        if (i < config.scene.count)
+        {
+            put (Scale, v.scale != w.scale, (float) v.scale);
+            put (Root, v.root != w.root, (float) v.root);
+            put (Octaves, v.octaves != w.octaves, (float) v.octaves);
+            put (Shift, v.shift != w.shift, (float) v.shift);
+            put (High, v.high != w.high, v.high ? 1.0f : 0.0f);
+        }
+        w = v;
+    }
+    const auto& S = host.spaceParam;
+    const auto v = spaceView (config);
+    auto& w = hostLastSpace;
+    auto put = [&] (int p, bool differs, float value) { if (force || differs) write (S[(size_t) p], value); };
+    put (SMode, v.mode != w.mode, (float) v.mode);
+    put (SOver, v.over != w.over, v.over ? 1.0f : 0.0f);
+    put (SScale, v.scale != w.scale, (float) v.scale);
+    put (SRoot, v.root != w.root, (float) v.root);
+    put (SShift, v.shift != w.shift, (float) v.shift);
+    put (SRings, ! nearlyEqual (v.rings, w.rings), v.rings);
+    w = v;
+}
+
+// Параметры хоста → правки конфига. Правка меняется, только если параметр отличается от того, что показывает конфиг,
+// и итоговое значение (с пределами) отличается от уже записанного — иначе конфиг не трогается (точные значения из UI
+// и «как в сцене» остаются, упёршееся в предел значение не дёргается каждый блок). Без выделения памяти — зовётся
+// и из аудиопотока.
+bool ThreeBodyMidiProcessor::overlayHostParams (MidiSystemConfig& c, const hostctl::Refs& h)
+{
+    using namespace hostctl;
+    bool changed = false;
+    const auto& s = c.scene;
+    for (int i = 0; i < s.count; ++i)
+    {
+        auto& e = c.edits[(size_t) i];
+        const auto v = hostView (c, i);
+        const size_t u = (size_t) i;
+        const float mass = h.get (i, Mass), rings = h.get (i, Rings), shape = h.get (i, Shape), size = h.get (i, Size);
+        if (! nearlyEqual (mass, v.mass) && s.mass[u] > 0)
+        {
+            const double m = s.mass[u] * (double) mass;
+            if (! (e.hasMass && nearlyEqualD (m, e.mass))) { e.hasMass = true; e.mass = m; changed = true; }
+        }
+        if (! nearlyEqual (rings, v.rings))
+        {
+            const double f = juce::jlimit (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, (double) rings);
+            if (! (e.hasField && nearlyEqualD (f, e.fieldScale))) { e.hasField = true; e.fieldScale = f; changed = true; }
+        }
+        if (! nearlyEqual (shape, v.shape) || ! nearlyEqual (size, v.size))
+        {
+            const double sh = s.orbitRoot[u] ? juce::jlimit (-0.5, 0.5, (double) shape)
+                                             : juce::jlimit (0.0, tb::kOrbitShapeMax, s.shape0[u] + (double) shape);
+            const double sz = juce::jlimit (tb::kOrbitSizeMin, tb::kOrbitSizeMax, (double) size);
+            if (! (e.hasOrbit && nearlyEqualD (sh, e.orbitShape) && nearlyEqualD (sz, e.orbitSize)))
+            { e.hasOrbit = true; e.orbitShape = sh; e.orbitSize = sz; changed = true; }
+        }
+        const bool mute = h.get (i, Mute) > 0.5f;
+        if (mute != e.mute) { e.mute = mute; changed = true; }
+        const int transpose = juce::jlimit (-kTransposeMax, kTransposeMax, juce::roundToInt (h.get (i, Transpose)));
+        if (transpose != e.transpose) { e.transpose = transpose; changed = true; }
+        const int scale = juce::roundToInt (h.get (i, Scale));
+        if (scale != v.scale) { e.hasScale = true; e.scale = choiceToScale (scale); changed = true; }
+        const int root = juce::jlimit (0, 127, juce::roundToInt (h.get (i, Root))),
+                  octaves = juce::jlimit (1, 4, juce::roundToInt (h.get (i, Octaves))),
+                  shift = juce::jlimit (-2, 2, juce::roundToInt (h.get (i, Shift)));
+        const bool high = h.get (i, High) > 0.5f;
+        if (root != v.root || octaves != v.octaves || shift != v.shift || high != v.high)
+        {
+            if (! e.hasNotes) { e.notes = s.notes[u]; e.hasNotes = true; }
+            e.notes.root = root; e.notes.octaves = octaves; e.notes.shift = shift; e.notes.inverted = high;
+            changed = true;
+        }
+    }
+    // Space
+    {
+        auto& sp = c.space;
+        const auto v = spaceView (c);
+        const int mode = juce::jlimit (0, 2, juce::roundToInt (h.getSpace (SMode)));
+        if (mode != v.mode) { c.spaceMode = (tb::SpaceMode) mode; changed = true; }
+        const bool over = h.getSpace (SOver) > 0.5f;
+        if (over != v.over) { c.spaceOver = over; changed = true; }
+        const int scale = juce::roundToInt (h.getSpace (SScale));
+        if (scale != v.scale) { sp.hasScale = true; sp.scale = choiceToScale (scale); changed = true; }
+        const int root = juce::jlimit (0, 127, juce::roundToInt (h.getSpace (SRoot))),
+                  shift = juce::jlimit (-2, 2, juce::roundToInt (h.getSpace (SShift)));
+        if (root != v.root || shift != v.shift)
+        {
+            if (! sp.hasNotes) { sp.notes = s.spaceNotes; sp.hasNotes = true; }
+            sp.notes.root = root; sp.notes.shift = shift;
+            changed = true;
+        }
+        const float rings = h.getSpace (SRings);
+        if (! nearlyEqual (rings, v.rings))
+        {
+            const double f = juce::jlimit (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, (double) rings);
+            if (! (sp.hasField && nearlyEqualD (f, sp.fieldScale))) { sp.hasField = true; sp.fieldScale = f; changed = true; }
+        }
+    }
+    return changed;
+}
+
+void ThreeBodyMidiProcessor::syncHostParams()
+{
+    auto c = config;
+    if (overlayHostParams (c, host))
+    {
+        config.edits = c.edits;
+        config.space = c.space;
+        config.spaceMode = c.spaceMode;
+        config.spaceOver = c.spaceOver;
+        rebuildBaseSystem();
+        // эти значения пришли из хоста — обратно в параметры их не писать (хост мог уже сдвинуть их дальше)
+        for (int i = 0; i < tb::kMaxBodies; ++i)
+            hostLast[(size_t) i] = i < config.scene.count ? hostView (config, i) : hostctl::View {};
+        hostLastSpace = spaceView (config);
+        publishConfig();
+        hostUiDirty = true;
+    }
+    // карточки — не чаще 5 раз в секунду: под модуляцией хоста их не пересобирать каждый кадр
+    const auto now = juce::Time::getMillisecondCounter();
+    if (hostUiDirty && now - hostUiSent >= 200)
+    {
+        hostUiDirty = false;
+        hostUiSent = now;
+        sendChangeMessage();
+    }
 }
 
 MidiSystemConfig::Base ThreeBodyMidiProcessor::loadBase (tb::Scenario s)
@@ -177,6 +371,7 @@ void ThreeBodyMidiProcessor::sceneBaseChanged()
     config.base = loadBase (config.scenario);
     ++config.baseId;
     rebuildBaseSystem();
+    hostForce = true;
     publishConfig();
     sendChangeMessage(); // карточки — от новых опор
 }
@@ -202,6 +397,29 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
     baseSystem = tb::buildScenario (config.scenario, config.randomize, config.seed, true);
     for (int i = 0; i < tb::kMaxBodies; ++i)
         scenarioRoles[(size_t) i] = i < baseSystem.count ? baseSystem[i].role : tb::Role::Carrier; // до правок ролей
+    {
+        // сцена без правок — опора параметров хоста; имена тел — в имена параметров
+        auto& sc = config.scene;
+        sc = {};
+        sc.count = baseSystem.count;
+        bool renamed = false;
+        for (int i = 0; i < tb::kMaxBodies; ++i)
+        {
+            const bool here = i < baseSystem.count;
+            renamed = hostNames.set (i, here ? juce::String (baseSystem[i].name) : juce::String()) || renamed;
+            if (! here) continue;
+            const auto& b = baseSystem[i];
+            sc.mass[(size_t) i] = b.mass;
+            sc.orbitRoot[(size_t) i] = b.orbitRoot;
+            sc.scale[(size_t) i] = b.scale;
+            sc.notes[(size_t) i] = b.notes;
+            const double b0 = config.base.orbitShape[(size_t) i];
+            sc.shape0[(size_t) i] = juce::jlimit (0.0, tb::kOrbitShapeMax, b0 >= 0 ? b0 : tb::measureOrbit (baseSystem, i).e);
+        }
+        sc.spaceScale = baseSystem.space.scale;
+        sc.spaceNotes = baseSystem.space.notes;
+        if (renamed) updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
+    }
     for (int i = 0; i < baseSystem.count; ++i)
     {
         const auto& e = config.edits[(size_t) i];
@@ -284,6 +502,7 @@ void ThreeBodyMidiProcessor::resetSystem()
         config.edits[(size_t) i].transposeBy = transposesBy[(size_t) i];
     }
     ++config.rebuildId;
+    hostForce = true; // параметры хоста — «как в сцене» (Mute и транспонирование — как остались)
     rebuildBaseSystem();
     publishConfig();
     sendChangeMessage();
@@ -726,26 +945,34 @@ void ThreeBodyMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
 #endif
 
-    // свежий конфиг из UI
+    // свежий конфиг из UI; поверх — параметры хоста (автоматизация, модуляция; HostControl.h). Применяется
+    // только разница — тела летят дальше
+    hostScratch = applied;
     const auto version = pendingVersion.load (std::memory_order_acquire);
     if (version != appliedVersion)
     {
         const juce::SpinLock::ScopedTryLockType lock (pendingLock);
         if (lock.isLocked())
         {
-            const MidiSystemConfig c = pendingConfig;
+            hostScratch = pendingConfig;
             appliedVersion = version;
-            applyConfig (c, midi, 0);
         }
     }
-    if (! built)
+    const bool hostChanged = overlayHostParams (hostScratch, host);
+    if (! built || hostChanged || appliedVersion != hostAppliedVersion)
     {
-        buildSystem (applied);
-        built = true;
+        applyConfig (hostScratch, midi, 0);
+        hostAppliedVersion = appliedVersion;
     }
 
     applyOrbitKnobs (applied);
-    const auto vp = readParams();
+    auto vp = readParams();
+    {
+        std::uint32_t mask = 0; // Mute — из применённого конфига (его могли переключить параметры хоста)
+        for (int i = 0; i < tb::kMaxBodies; ++i)
+            if (applied.edits[(size_t) i].mute) mask |= 1u << i;
+        vp.muteMask = mask;
+    }
 
     // Транспорт хоста: Stop — тела замирают и ноты гаснут, Play — летят дальше с того
     // же места. Без транспорта (Standalone) — только своя кнопка Play.
@@ -1151,6 +1378,7 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         bake (config.space, baseSystem.space);
         rebuildBaseSystem();
     }
+    hostForce = true; // параметры хоста — из загруженного проекта
     publishConfig();
 #if THREEBODY_SOUND
     soundPalette (config.scenario);

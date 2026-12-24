@@ -80,6 +80,9 @@ static void setParam (ThreeBodyMidiProcessor& p, const char* id, float plainValu
     prm->setValueNotifyingHost (prm->convertTo0to1 (plainValue));
 }
 
+// Параметры хоста (HostControl.h): 16 слотов тел и Space
+static constexpr int kHostParams = tb::kMaxBodies * hostctl::kBodyProps + hostctl::kSpaceProps;
+
 static void run (ThreeBodyMidiProcessor& p, Listener& l, double seconds, int block, bool bypassed = false)
 {
     juce::AudioBuffer<float> buf (2, block);
@@ -240,9 +243,9 @@ static void testState()
     CHECK (std::string (b->getParameters()[0]->getName (32).toRawUTF8()) == "Time speed"
            && std::string (b->getParameters()[1]->getName (32).toRawUTF8()) == "Sound volume",
            "first two parameters: Time speed, Sound volume (Ableton X-Y pad)");
-    const int panelParams = 5; // Time speed, Sound volume, Sound, Output, Run; ручки инструментов тел в DAW не выставляются
+    const int panelParams = 5 + kHostParams; // Time speed, Sound volume, Sound, Output, Run + сцена; ручки синтов — не в DAW
 #else
-    const int panelParams = 3;
+    const int panelParams = 3 + kHostParams;
 #endif
     CHECK (b->getAPVTS().getParameter ("root") == nullptr && b->getAPVTS().getParameter ("scale") == nullptr,
            "old global Root / Scale are gone");
@@ -254,6 +257,177 @@ static void testState()
 }
 
 // Размер поля: авто под конструкцию, ползунок Field — множитель к нему.
+
+static std::uint64_t midiHashOf (ThreeBodyMidiProcessor& p, double seconds)
+{
+    FakePlayHead ph;
+    p.setPlayHead (&ph);
+    juce::AudioBuffer<float> buf (2, 256);
+    juce::MidiBuffer midi;
+    std::uint64_t h = 1469598103934665603ull;
+    for (int b = 0; b < (int) (seconds * p.getSampleRate() / 256); ++b)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock (buf, midi);
+        for (const auto m : midi)
+        {
+            const auto mm = m.getMessage();
+            h = (h ^ (std::uint64_t) m.samplePosition) * 1099511628211ull;
+            for (int k = 0; k < mm.getRawDataSize(); ++k) h = (h ^ mm.getRawData()[k]) * 1099511628211ull;
+        }
+    }
+    p.setPlayHead (nullptr);
+    return h;
+}
+
+static float hostValue (ThreeBodyMidiProcessor& p, const juce::String& id) { return p.getAPVTS().getRawParameterValue (id)->load(); }
+
+// Правка из хоста играет так же, как та же правка из UI; UI пишет в параметры; хост → проект; имена — по сцене
+static void testHostParams()
+{
+    using namespace hostctl;
+    const auto sc = tb::Scenario::StarPlanets;
+    auto ui = makeProcessor (48000, 256), hostP = makeProcessor (48000, 256);
+    ui->loadScenario (sc, false);
+    hostP->loadScenario (sc, false);
+    const auto& scene = ui->getConfig().scene;
+    CHECK (scene.count >= 3, "host: scene bodies %d", scene.count);
+
+    // имена: слот — тело сцены; пустой слот — прочерк
+    const auto name0 = hostP->getAPVTS().getParameter (bodyId (0, Mass))->getName (64);
+    CHECK (name0.contains (hostP->getBaseSystem()[0].name) && name0.endsWith ("Mass"), "host: slot name '%s'", name0.toRawUTF8());
+    CHECK (! hostP->getAPVTS().getParameter (bodyId (15, Mass))->getName (64).contains (hostP->getBaseSystem()[0].name), "host: empty slot name");
+
+    // при выборе сцены — «как в сцене»
+    CHECK (std::abs (hostValue (*hostP, bodyId (1, Mass)) - 1.0f) < 1e-4f && hostValue (*hostP, bodyId (1, Transpose)) == 0.0f
+           && (int) hostValue (*hostP, bodyId (0, Scale)) == scaleToChoice (scene.scale[0], mid::defaultScaleIndex),
+           "host: neutral after scene load");
+
+    // одни и те же правки: в UI — через API, в хосте — параметрами
+    const int planet = 1, carrier = 0;
+    ui->setBodyMass (planet, scene.mass[planet] * 2.0);
+    setParam (*hostP, bodyId (planet, Mass).toRawUTF8(), 2.0f);
+    // дробные значения параметр хранит в float через 0…1: UI берёт ровно то, что отдал параметр
+    setParam (*hostP, bodyId (carrier, Rings).toRawUTF8(), 1.5f);
+    ui->setBodyFieldScale (carrier, (double) hostValue (*hostP, bodyId (carrier, Rings)));
+    setParam (*hostP, bodyId (2, Shape).toRawUTF8(), 0.2f);
+    setParam (*hostP, bodyId (2, Size).toRawUTF8(), 1.3f);
+    {
+        const double sh = (double) hostValue (*hostP, bodyId (2, Shape)), sz = (double) hostValue (*hostP, bodyId (2, Size));
+        ui->setBodyOrbit (2, scene.orbitRoot[2] ? sh : scene.shape0[2] + sh, sz);
+    }
+    ui->setBodyTranspose (planet, 5);
+    setParam (*hostP, bodyId (planet, Transpose).toRawUTF8(), 5.0f);
+    ui->setBodyScale (carrier, 0);
+    setParam (*hostP, bodyId (carrier, Scale).toRawUTF8(), 0.0f);
+    {
+        auto n = ui->getBaseSystem()[carrier].notes;
+        n.root = 50; n.octaves = 2; n.shift = -1; n.inverted = true;
+        ui->setBodyNotes (carrier, n);
+    }
+    setParam (*hostP, bodyId (carrier, Root).toRawUTF8(), 50.0f);
+    setParam (*hostP, bodyId (carrier, Octaves).toRawUTF8(), 2.0f);
+    setParam (*hostP, bodyId (carrier, Shift).toRawUTF8(), -1.0f);
+    setParam (*hostP, bodyId (carrier, High).toRawUTF8(), 1.0f);
+    ui->setSpaceMode (tb::SpaceMode::Sequence);
+    setParam (*hostP, spaceId (SMode).toRawUTF8(), 2.0f);
+    setParam (*hostP, spaceId (SRings).toRawUTF8(), 0.8f);
+    ui->setBodyFieldScale (ThreeBodyMidiProcessor::kSpace, (double) hostValue (*hostP, spaceId (SRings)));
+
+    // UI → хост: параметры показывают правки
+    CHECK (std::abs (hostValue (*ui, bodyId (planet, Mass)) - 2.0f) < 1e-3f && hostValue (*ui, bodyId (planet, Transpose)) == 5.0f
+           && (int) hostValue (*ui, bodyId (carrier, Root)) == 50 && (int) hostValue (*ui, spaceId (SMode)) == 2,
+           "host: UI edits are written to the host parameters");
+
+    // играет одинаково (хост — без message thread: только аудиопоток, как в оффлайн-рендере)
+    const auto hu = midiHashOf (*ui, 6.0), hh = midiHashOf (*hostP, 6.0);
+    CHECK (hu == hh, "host: parameters play like the same UI edits");
+
+    // хост → config (таймер) → проект: сохранённый проект играет так же
+    hostP->syncHostParams();
+    const auto& ce = hostP->getConfig().edits;
+    CHECK (ce[planet].hasMass && std::abs (ce[planet].mass - scene.mass[planet] * 2.0) < 1e-3 * scene.mass[planet]
+           && ce[planet].transpose == 5 && ce[carrier].hasNotes && ce[carrier].notes.root == 50
+           && hostP->getConfig().spaceMode == tb::SpaceMode::Sequence, "host: parameters reach the config");
+    juce::MemoryBlock mb;
+    hostP->getStateInformation (mb);
+    auto again = makeProcessor (48000, 256);
+    again->setStateInformation (mb.getData(), (int) mb.getSize());
+    auto ref = makeProcessor (48000, 256);
+    ref->setStateInformation (mb.getData(), (int) mb.getSize());
+    CHECK (midiHashOf (*again, 4.0) == midiHashOf (*ref, 4.0), "host: saved project plays deterministically");
+    CHECK (std::abs (hostValue (*again, bodyId (planet, Mass)) - 2.0f) < 1e-3f, "host: parameters restored with the project");
+
+    // смена сцены: параметры — «как в новой сцене», имена — её тела
+    again->loadScenario (tb::Scenario::MusCanon, false);
+    CHECK (std::abs (hostValue (*again, bodyId (planet, Mass)) - 1.0f) < 1e-4f && hostValue (*again, bodyId (planet, Transpose)) == 0.0f,
+           "host: neutral after scene change");
+    CHECK (again->getAPVTS().getParameter (bodyId (0, Mass))->getName (64).contains (again->getBaseSystem()[0].name), "host: names follow the scene");
+
+    // Reset: масса и ноты — к сцене, Mute и транспонирование остаются (как в UI)
+    setParam (*again, bodyId (1, Mute).toRawUTF8(), 1.0f);
+    setParam (*again, bodyId (1, Mass).toRawUTF8(), 3.0f);
+    again->syncHostParams();
+    again->resetSystem();
+    CHECK (hostValue (*again, bodyId (1, Mute)) > 0.5f && std::abs (hostValue (*again, bodyId (1, Mass)) - 1.0f) < 1e-4f,
+           "host: Reset keeps Mute, resets Mass");
+    std::printf ("host params ok\n");
+}
+
+// Значения из хоста плагин обратно в хост не пишет: правка в UI другого тела не сбрасывает автоматизацию,
+// синхронизация не шлёт уведомлений, значение у предела (Shape) не дёргается каждый тик
+struct ParamCounter : juce::AudioProcessorListener
+{
+    int changes = 0;
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { ++changes; }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+};
+
+static void testHostNoWriteBack()
+{
+    using namespace hostctl;
+    auto p = makeProcessor (48000, 256);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    const auto& scene = p->getConfig().scene;
+    // тело с орбитой не у центра; Shape — в ту сторону, где форма упрётся в предел
+    int orb = -1;
+    for (int i = 0; i < scene.count && orb < 0; ++i) if (! scene.orbitRoot[(size_t) i] && scene.shape0[(size_t) i] > 0) orb = i;
+    CHECK (orb >= 0, "no-write-back: no orbiting body");
+    if (orb < 0) return;
+    const float shapeEdge = scene.shape0[(size_t) orb] < 0.5 ? -0.5f : 0.5f;
+
+    setParam (*p, bodyId (1, Mass).toRawUTF8(), 2.0f);
+    setParam (*p, bodyId (orb, Shape).toRawUTF8(), shapeEdge);
+    ParamCounter counter;
+    p->addListener (&counter);
+
+    // правка в UI другого свойства до синхронизации — масса из хоста цела
+    p->setBodyTranspose (2, 3);
+    CHECK (std::abs (hostValue (*p, bodyId (1, Mass)) - 2.0f) < 1e-3f, "no-write-back: UI edit kept the host's Mass (%.3f)",
+           hostValue (*p, bodyId (1, Mass)));
+    CHECK (counter.changes == 1, "no-write-back: UI edit notified %d parameters (want 1: its own)", counter.changes);
+
+    counter.changes = 0;
+    for (int k = 0; k < 4; ++k) p->syncHostParams();
+    CHECK (counter.changes == 0, "no-write-back: sync wrote %d parameters back to the host", counter.changes);
+    CHECK (std::abs (hostValue (*p, bodyId (orb, Shape)) - shapeEdge) < 1e-4f, "no-write-back: clamped Shape left as the host set it");
+    const auto e1 = p->getConfig().edits[(size_t) orb];
+    p->syncHostParams();
+    const auto e2 = p->getConfig().edits[(size_t) orb];
+    CHECK (e1.hasOrbit && e1.orbitShape == e2.orbitShape && e1.orbitSize == e2.orbitSize, "no-write-back: clamped Shape settles");
+    CHECK (std::abs (p->getConfig().edits[1].mass - scene.mass[1] * 2.0) < 1e-3 * scene.mass[1], "no-write-back: Mass reached the config");
+
+    // аудиопоток: после применения правка не дёргается (иначе — пересчёт каждый блок)
+    Listener l;
+    FakePlayHead ph;
+    p->setPlayHead (&ph);
+    run (*p, l, 0.5, 256);
+    p->setPlayHead (nullptr);
+    CHECK (counter.changes == 0, "no-write-back: audio wrote %d parameters", counter.changes);
+    p->removeListener (&counter);
+    std::printf ("host no write-back ok\n");
+}
+
 static void testFieldSize()
 {
     auto p = makeProcessor (48000, 256);
@@ -1200,6 +1374,8 @@ int main()
     testFixedValues();
     testMpe();
     testState();
+    testHostParams();
+    testHostNoWriteBack();
     testFieldSize();
     testOrbitState();
     testFieldNotes();
