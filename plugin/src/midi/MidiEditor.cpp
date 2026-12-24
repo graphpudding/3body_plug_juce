@@ -140,6 +140,11 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     // THREEBODY_SCENARIO=n — сценарий при открытии; THREEBODY_SNAPSHOT=/path/shot.png — снимок окна
     if (const auto sc = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SCENARIO", {}); sc.isNotEmpty())
         processorRef.loadScenario ((tb::Scenario) juce::jlimit (0, tb::kNumScenarios - 1, sc.getIntValue()), false);
+    // THREEBODY_SELECT=n — выделить тело n (карточка и угол синта); THREEBODY_SOUND=0/1 — встроенный звук
+    if (const auto sel = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SELECT", {}); sel.isNotEmpty())
+        processorRef.selectBody (sel.getIntValue());
+    if (const auto snd = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SOUND", {}); snd.isNotEmpty())
+        if (auto* sp = processorRef.getAPVTS().getParameter (mid::sound)) sp->setValueNotifyingHost (snd.getIntValue() != 0 ? 1.0f : 0.0f);
     const auto snapPath = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SNAPSHOT", {});
     if (snapPath.isNotEmpty())
     {

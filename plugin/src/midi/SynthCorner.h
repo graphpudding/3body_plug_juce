@@ -20,7 +20,7 @@
  #include "Scene3DData.h"
 #endif
 
-class SynthCorner : public juce::Component, private juce::Timer
+class SynthCorner : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
     explicit SynthCorner (ThreeBodyMidiProcessor& p) : processor (p)
@@ -51,27 +51,35 @@ public:
         g.fillRoundedRectangle (getLocalBounds().toFloat(), 14.0f);
 
         // заголовок; справа — подсказка, к чему привязывает значок под курсором
-        // огонёк у слова SYNTH — выключатель встроенного звука: зелёный — звучит, красный — выключен; клик — переключить
-        {
-            const juce::Rectangle<float> led (11.0f, 13.0f, 8.0f, 8.0f);
-            if (soundIsOn()) { g.setColour (green().withAlpha (hoverSwitch ? 1.0f : 0.85f)); g.fillEllipse (led); }
-            else { g.setColour (juce::Colour (0xffe0563f).withAlpha (hoverSwitch ? 1.0f : 0.85f)); g.drawEllipse (led.reduced (0.6f), 1.4f); }
-        }
+        // слово SYNTH и за ним тумблер встроенного звука: ON — ползунок справа, зелёный; OFF — слева, красный.
+        // Одно место и для включения, и для выключения
         g.setColour (theme::text.withAlpha (hoverSwitch ? 1.0f : 0.85f));
         g.setFont (theme::font (10.5f, theme::Weight::Bold, 0.22f));
-        g.drawText ("SYNTH", 23, 9, 60, 16, juce::Justification::centredLeft);
+        g.drawText ("SYNTH", 12, 9, 50, 16, juce::Justification::centredLeft);
+        {
+            const bool on = soundIsOn();
+            const auto t = soundToggle();
+            const float hov = hoverSwitch ? 1.0f : 0.85f;
+            const auto red = juce::Colour (0xffe0563f);
+            g.setColour (on ? green().withAlpha (0.9f * hov) : red.withAlpha (0.28f * hov + 0.1f));
+            g.fillRoundedRectangle (t, t.getHeight() * 0.5f);
+            if (! on) { g.setColour (red.withAlpha (hov)); g.drawRoundedRectangle (t.reduced (0.6f), t.getHeight() * 0.5f - 0.6f, 1.2f); }
+            const float d = t.getHeight() - 4.0f;
+            const juce::Rectangle<float> knob (on ? t.getRight() - 2.0f - d : t.getX() + 2.0f, t.getY() + 2.0f, d, d);
+            g.setColour (on ? juce::Colour (0xff0a0f1f) : red.withAlpha (hov));
+            g.fillEllipse (knob);
+            g.setColour (on ? juce::Colour (0xff0a0f1f) : juce::Colours::white.withAlpha (0.9f * hov));
+            g.setFont (theme::font (8.5f, theme::Weight::Bold, 0.1f));
+            g.drawText (on ? "ON" : "OFF", on ? t.withTrimmedRight (d + 2.0f) : t.withTrimmedLeft (d + 2.0f), juce::Justification::centred, false);
+        }
         {
             static const char* const names[] { "speed", "distance to carrier", "turns", "left-right position", "orbit phase" };
             g.setFont (theme::font (10.0f, theme::Weight::Medium, 0.04f));
             if (! soundIsOn() && hoverSource < 0)
             {
-                // встроенный звук выключен — сказать прямо здесь; клик включает
-                const auto pill = soundPill();
-                g.setColour (juce::Colour (0xffe0563f).withAlpha (0.9f));
-                g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-                g.setColour (juce::Colours::white);
-                g.setFont (theme::font (9.5f, theme::Weight::Bold, 0.12f));
-                g.drawText ("SOUND OFF - TURN ON", pill, juce::Justification::centred, false);
+                // встроенный звук выключен — подсказка (не кнопка: переключает тумблер слева)
+                g.setColour (theme::dim.withAlpha (0.75f));
+                g.drawText ("synths off - MIDI out on", kHeadX, 9, getWidth() - kHeadX - 12, 16, juce::Justification::centredRight);
             }
             else if (fieldIds.size() > 1 && hoverSource < 0)
             {
@@ -110,7 +118,7 @@ public:
             {
                 g.setColour (hoverSource >= 0 ? green() : theme::dim.withAlpha (0.7f));
                 g.drawText (hoverSource >= 0 ? juce::String ("follows ") + names[hoverSource] : juce::String ("icons: follow the flight"),
-                            80, 9, getWidth() - 92, 16, juce::Justification::centredRight);
+                            kHeadX, 9, getWidth() - kHeadX - 12, 16, juce::Justification::centredRight);
             }
         }
 
@@ -354,7 +362,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         drag = -1; volDrag = false;
-        if (soundSwitch().contains (e.position) || (! soundIsOn() && soundPill().contains (e.position)))
+        if (soundSwitch().contains (e.position))
         {
             if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (soundIsOn() ? 0.0f : 1.0f);
             repaint();
@@ -471,15 +479,20 @@ private:
 #endif
     }
 
+    juce::String getTooltip() override
+    {
+        return hoverSwitch ? juce::String ("Built-in synths on/off - MIDI out keeps working") : juce::String();
+    }
     bool soundIsOn() const { auto* p = processor.getAPVTS().getRawParameterValue (mid::sound); return p == nullptr || p->load() > 0.5f; }
-    juce::Rectangle<float> soundSwitch() const { return { 8.0f, 8.0f, 62.0f, 18.0f }; } // огонёк + слово SYNTH
+    juce::Rectangle<float> soundSwitch() const { return { 8.0f, 7.0f, 92.0f, 20.0f }; } // слово SYNTH + тумблер: клик — вкл/выкл
     bool hoverSwitch = false;
-    juce::Rectangle<float> soundPill() const { return { (float) getWidth() - 150.0f, 9.0f, 138.0f, 16.0f }; }
+    juce::Rectangle<float> soundToggle() const { return { 58.0f, 9.5f, 38.0f, 15.0f }; } // тумблер звука — за словом SYNTH
+    static constexpr int kHeadX = 104;                                                    // правее тумблера — подсказки и выбор поля
     juce::Rectangle<float> perFieldPill() const { return { (float) getWidth() - 90.0f, 9.0f, 78.0f, 16.0f }; }
     juce::Rectangle<float> perFieldOff() const { return { (float) getWidth() - 26.0f, 10.0f, 14.0f, 14.0f }; }
     juce::Rectangle<float> fieldChip (int q) const // выбор поля — в строке заголовка, справа от слова SYNTH
     {
-        const float x0 = 72.0f, x1 = (float) getWidth() - 30.0f, n = (float) juce::jmax (1, (int) fieldIds.size());
+        const float x0 = (float) kHeadX, x1 = (float) getWidth() - 30.0f, n = (float) juce::jmax (1, (int) fieldIds.size());
         const float w = juce::jmin (74.0f, (x1 - x0 - 3.0f * (n - 1.0f)) / n), start = x1 - n * w - 3.0f * (n - 1.0f);
         return { start + (float) q * (w + 3.0f), 9.0f, w, 16.0f };
     }
