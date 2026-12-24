@@ -428,6 +428,48 @@ static void testHostNoWriteBack()
     std::printf ("host no write-back ok\n");
 }
 
+// Значения параметров в проекте, которые не успели попасть в правки (headless-хост: таймер не сработал до
+// сохранения), после загрузки играют — а не сбрасываются в «как в сцене». Старые проекты без параметров тел — как раньше.
+static void testHostParamsLoad()
+{
+    using namespace hostctl;
+    const auto sc = tb::Scenario::StarPlanets;
+    struct Case { const char* name; std::function<void (ThreeBodyMidiProcessor&)> ui, host; };
+    std::vector<Case> cases {
+        { "transpose", [] (auto& p) { p.setBodyTranspose (1, 7); }, [] (auto& p) { setParam (p, bodyId (1, Transpose).toRawUTF8(), 7.0f); } },
+        { "mute", [] (auto& p) { p.setBodyMute (1, true); }, [] (auto& p) { setParam (p, bodyId (1, Mute).toRawUTF8(), 1.0f); } },
+        { "scale", [] (auto& p) { p.setBodyScale (0, 0); }, [] (auto& p) { setParam (p, bodyId (0, Scale).toRawUTF8(), 0.0f); } },
+        { "root", [] (auto& p) { auto n = p.getBaseSystem()[0].notes; n.root = 53; p.setBodyNotes (0, n); },
+                  [] (auto& p) { setParam (p, bodyId (0, Root).toRawUTF8(), 53.0f); } },
+        { "mass", [] (auto& p) { p.setBodyMass (1, p.getConfig().scene.mass[1] * 2.0); }, [] (auto& p) { setParam (p, bodyId (1, Mass).toRawUTF8(), 2.0f); } },
+        { "space", [] (auto& p) { p.setSpaceMode (tb::SpaceMode::Sequence); }, [] (auto& p) { setParam (p, spaceId (SMode).toRawUTF8(), 2.0f); } },
+    };
+    for (auto& c : cases)
+    {
+        auto ref = makeProcessor (48000, 256);
+        ref->loadScenario (sc, false);
+        c.ui (*ref);
+        auto saved = makeProcessor (48000, 256);
+        saved->loadScenario (sc, false);
+        c.host (*saved); // без syncHostParams: правки сцены этого значения не знают
+        juce::MemoryBlock mb;
+        saved->getStateInformation (mb);
+        auto loaded = makeProcessor (48000, 256);
+        loaded->setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (midiHashOf (*loaded, 6.0) == midiHashOf (*ref, 6.0), "host load: %s from the project plays", c.name);
+        // и параметры, и правки — как у той же правки из UI (Space на этой сцене за 6 с не звучит — по звуку не видно)
+        for (int k = 0; k < loaded->getAPVTS().processor.getParameters().size(); ++k)
+        {
+            auto* lp = dynamic_cast<juce::RangedAudioParameter*> (loaded->getParameters()[k]);
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*> (ref->getParameters()[k]);
+            if (lp != nullptr && rp != nullptr && std::abs (lp->getValue() - rp->getValue()) > 1e-4f)
+            { CHECK (false, "host load: %s: parameter %s differs", c.name, lp->getParameterID().toRawUTF8()); break; }
+        }
+        CHECK (loaded->getConfig().spaceMode == ref->getConfig().spaceMode, "host load: %s: Space mode", c.name);
+    }
+    std::printf ("host params load ok\n");
+}
+
 static void testFieldSize()
 {
     auto p = makeProcessor (48000, 256);
@@ -1376,6 +1418,7 @@ int main()
     testState();
     testHostParams();
     testHostNoWriteBack();
+    testHostParamsLoad();
     testFieldSize();
     testOrbitState();
     testFieldNotes();

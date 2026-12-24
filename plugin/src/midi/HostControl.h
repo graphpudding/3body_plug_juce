@@ -188,6 +188,14 @@ struct View
 };
 struct SpaceView { int mode = 0; bool over = false; int scale = 4, root = 48, shift = 0; float rings = 1; };
 
+// Параметр «другой», чем значение конфига: сравнение в шкале 0…1 самого параметра (float и скос шкалы теряют
+// точность; значение из UI, записанное в параметр и прочитанное обратно, — то же самое). Порог больше, чем у write:
+// после записи параметр всегда «тот же».
+inline bool differs (const juce::RangedAudioParameter* p, float param, float view)
+{
+    return std::abs (p->convertTo0to1 (param) - p->convertTo0to1 (view)) > 1e-4f;
+}
+
 // Записать в параметр (UI → хост), если значение заметно другое; жестом — чтобы DAW могла записать автоматизацию
 inline void write (juce::RangedAudioParameter* p, float plain)
 {

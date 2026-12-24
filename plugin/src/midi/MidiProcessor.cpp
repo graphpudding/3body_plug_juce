@@ -259,17 +259,17 @@ bool ThreeBodyMidiProcessor::overlayHostParams (MidiSystemConfig& c, const hostc
         const auto v = hostView (c, i);
         const size_t u = (size_t) i;
         const float mass = h.get (i, Mass), rings = h.get (i, Rings), shape = h.get (i, Shape), size = h.get (i, Size);
-        if (! nearlyEqual (mass, v.mass) && s.mass[u] > 0)
+        if (differs (h.bodyParam[u][Mass], mass, v.mass) && s.mass[u] > 0)
         {
             const double m = s.mass[u] * (double) mass;
             if (! (e.hasMass && nearlyEqualD (m, e.mass))) { e.hasMass = true; e.mass = m; changed = true; }
         }
-        if (! nearlyEqual (rings, v.rings))
+        if (differs (h.bodyParam[u][Rings], rings, v.rings))
         {
             const double f = juce::jlimit (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, (double) rings);
             if (! (e.hasField && nearlyEqualD (f, e.fieldScale))) { e.hasField = true; e.fieldScale = f; changed = true; }
         }
-        if (! nearlyEqual (shape, v.shape) || ! nearlyEqual (size, v.size))
+        if (differs (h.bodyParam[u][Shape], shape, v.shape) || differs (h.bodyParam[u][Size], size, v.size))
         {
             const double sh = s.orbitRoot[u] ? juce::jlimit (-0.5, 0.5, (double) shape)
                                              : juce::jlimit (0.0, tb::kOrbitShapeMax, s.shape0[u] + (double) shape);
@@ -313,7 +313,7 @@ bool ThreeBodyMidiProcessor::overlayHostParams (MidiSystemConfig& c, const hostc
             changed = true;
         }
         const float rings = h.getSpace (SRings);
-        if (! nearlyEqual (rings, v.rings))
+        if (differs (h.spaceParam[SRings], rings, v.rings))
         {
             const double f = juce::jlimit (ThreeBodyMidiProcessor::kFieldScaleMin, ThreeBodyMidiProcessor::kFieldScaleMax, (double) rings);
             if (! (sp.hasField && nearlyEqualD (f, sp.fieldScale))) { sp.hasField = true; sp.fieldScale = f; changed = true; }
@@ -1298,6 +1298,11 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
     }
     const auto sys = state.getChildWithName ("System");
     state.removeChild (sys, nullptr);
+    // проект с параметрами хоста (с 2026-12-24): их значения — последнее слово DAW. Правки сцены (System) могли их не
+    // застать: значение из DAW переносится в правки таймером, а в headless-хосте он может не успеть или не работать
+    bool hasHostParams = false;
+    for (const auto& c : state)
+        if (c.hasType ("PARAM") && c.getProperty ("id").toString() == hostctl::bodyId (0, hostctl::Mass)) { hasHostParams = true; break; }
 #if THREEBODY_SOUND
     const auto soundState = state.getChildWithName ("Sound");
     state.removeChild (soundState, nullptr);
@@ -1377,6 +1382,20 @@ void ThreeBodyMidiProcessor::setStateInformation (const void* data, int sizeInBy
         for (int i = 0; i < baseSystem.count; ++i) bake (config.edits[(size_t) i], baseSystem[i]);
         bake (config.space, baseSystem.space);
         rebuildBaseSystem();
+    }
+    // значения параметров тел — поверх правок (только в проектах, где они есть: в старых DAW подставил бы всем
+    // телам значения по умолчанию — лад и тонику, и проект зазвучал бы иначе)
+    if (hasHostParams && legacyRoot == mid::defaultRoot && legacyScale == mid::defaultScaleIndex) // общих Root/Scale в таких проектах уже нет
+    {
+        auto c = config;
+        if (overlayHostParams (c, host))
+        {
+            config.edits = c.edits;
+            config.space = c.space;
+            config.spaceMode = c.spaceMode;
+            config.spaceOver = c.spaceOver;
+            rebuildBaseSystem();
+        }
     }
     hostForce = true; // параметры хоста — из загруженного проекта
     publishConfig();
