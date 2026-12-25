@@ -364,7 +364,13 @@ public:
         drag = -1; volDrag = false;
         if (soundSwitch().contains (e.position))
         {
-            if (auto* p = processor.getAPVTS().getParameter (mid::sound)) p->setValueNotifyingHost (soundIsOn() ? 0.0f : 1.0f);
+            // жестом (begin/end): Ableton правку параметра от плагина без жеста не принимает — тумблер «не реагировал»
+            if (auto* p = processor.getAPVTS().getParameter (mid::sound))
+            {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (soundIsOn() ? 0.0f : 1.0f);
+                p->endChangeGesture();
+            }
             repaint();
             return;
         }

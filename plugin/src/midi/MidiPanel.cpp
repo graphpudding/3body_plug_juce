@@ -1088,8 +1088,18 @@ juce::ComboBox& MidiPanel::makeCombo (const char* paramId, const juce::String& l
     return ref;
 }
 
+// Открыт выпадающий список (или другое модальное окно) или зажата кнопка мыши: карточку сейчас не пересобирать —
+// иначе список закроется, а ползунок вырвется из-под мыши. Под модуляцией из DAW правки приходят до 5 раз в секунду.
+static bool uiBusy()
+{
+    return juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0
+        || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+}
+
 void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    if (uiBusy()) { changePending = true; return; } // догоним в timerCallback, как только отпустят
+    changePending = false;
     refreshSystemControls();
     rebuildBodies();
 }
@@ -1142,6 +1152,7 @@ void MidiPanel::showScenario()
 
 void MidiPanel::timerCallback()
 {
+    if (changePending && ! uiBusy()) changeListenerCallback (nullptr);
     processor.copySnapshot (snap);
     if (celestial::Visuals::get().listsGeneration() != shownListsGen) fillScenarioBox(); // списки правят в dev-панели
     // клик по телу на сцене выделяет его — показать его карточку

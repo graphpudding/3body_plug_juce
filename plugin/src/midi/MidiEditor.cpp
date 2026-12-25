@@ -126,6 +126,11 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
     setResizable (true, true);
     setResizeLimits (960, 540, 2560, 1600);
     setSize (1280, 720); // 16:9
+    uiGesture.p = &processorRef;
+    focusGuard.editor = this;
+    focusGuard.keep = &systemPicker;
+    juce::Desktop::getInstance().addFocusChangeListener (&focusGuard);
+    addMouseListener (&uiGesture, true); // и все вложенные: карточки, угол синта, панели
 
     setGpu (processorRef.getViewState().getProperty ("gpu", false));
 
@@ -173,6 +178,36 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             }
         });
     }
+    // THREEBODY_FOCUS_TEST=1 — дать фокус первой видимой кнопке и через 0,5 с сказать, остался ли он у неё (FocusGuard)
+    if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_FOCUS_TEST", {}) == "1")
+    {
+        juce::Component::SafePointer<ThreeBodyMidiEditor> self (this);
+        juce::Timer::callAfterDelay (1500, [self] { if (self != nullptr && self->viewIcons.onDev) self->viewIcons.onDev (ViewIcons::Settings); });
+        juce::Timer::callAfterDelay (2500, [self]
+        {
+            if (self == nullptr) return;
+            std::function<juce::Button* (juce::Component&)> find = [&] (juce::Component& c) -> juce::Button*
+            {
+                for (auto* ch : c.getChildren())
+                {
+                    if (auto* b = dynamic_cast<juce::Button*> (ch); b != nullptr && b->isShowing() && b->getWantsKeyboardFocus()) return b;
+                    if (auto* r = find (*ch)) return r;
+                }
+                return nullptr;
+            };
+            auto* b = find (*self);
+            if (b == nullptr) { std::fprintf (stderr, "FOCUS_TEST no button\n"); return; }
+            b->grabKeyboardFocus();
+            std::fprintf (stderr, "FOCUS_TEST grabbed '%s': %d\n", b->getButtonText().toRawUTF8(), (int) b->hasKeyboardFocus (false));
+            juce::Component::SafePointer<juce::Button> sb (b);
+            juce::Timer::callAfterDelay (500, [sb]
+            {
+                auto* f = juce::Component::getCurrentlyFocusedComponent();
+                std::fprintf (stderr, "FOCUS_TEST after: button focused %d, focused component %s\n",
+                              (int) (sb != nullptr && sb->hasKeyboardFocus (false)), f == nullptr ? "none" : typeid (*f).name());
+            });
+        });
+    }
     // THREEBODY_SCENE_DEV=n — открыть Scene (dev) и через полсекунды выбрать телу n первый корабль и размер 2 (как мышью)
     if (const auto dev = juce::SystemStats::getEnvironmentVariable ("THREEBODY_SCENE_DEV", {}); dev.isNotEmpty())
     {
@@ -207,6 +242,9 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
 
 ThreeBodyMidiEditor::~ThreeBodyMidiEditor()
 {
+    juce::Desktop::getInstance().removeFocusChangeListener (&focusGuard);
+    removeMouseListener (&uiGesture);
+    uiGesture.end();
     glContext.detach();
     if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lnf) juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);

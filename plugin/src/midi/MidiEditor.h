@@ -53,6 +53,44 @@ private:
     Transport transport;         // под сценой по центру: play / pause, reset
     ViewIcons viewIcons;         // справа сверху: кольца нот, настройки, dev-окна
     juce::TooltipWindow tooltips { this, 600 };
+    // жест окна для DAW: от нажатия мыши где угодно в окне до отпускания и закрытия списка — правки параметров
+    // хоста за это время идут одним жестом (запись автоматизации в режиме Touch)
+    struct UiGesture : juce::MouseListener, juce::Timer
+    {
+        ThreeBodyMidiProcessor* p = nullptr;
+        bool active = false;
+        int idle = 0;
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            if (! active) { p->beginUiGesture(); active = true; }
+            idle = 0;
+            startTimerHz (20);
+        }
+        void timerCallback() override
+        {
+            const bool held = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+                           || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+            if (held) { idle = 0; return; }
+            if (++idle < 3) return; // ~0,1 с: выбор в списке применяется уже после его закрытия
+            stopTimer();
+            active = false;
+            p->endUiGesture();
+        }
+        void end() { stopTimer(); if (active) { active = false; p->endUiGesture(); } }
+    } uiGesture;
+    // Клавиатура: кнопки, списки и ползунки окна фокус не держат — иначе Enter в DAW (поиск в браузере Bitwig)
+    // нажал бы последнюю кликнутую кнопку (Sound). Фокус оставляем только полям ввода и меню систем (Esc)
+    struct FocusGuard : juce::FocusChangeListener
+    {
+        juce::Component* editor = nullptr;
+        juce::Component* keep = nullptr;
+        void globalFocusChanged (juce::Component* c) override
+        {
+            if (c == nullptr || editor == nullptr || ! editor->isParentOf (c)) return;
+            if (dynamic_cast<juce::TextEditor*> (c) != nullptr || (keep != nullptr && (c == keep || keep->isParentOf (c)))) return;
+            juce::Component::unfocusAllComponents();
+        }
+    } focusGuard;
     SynthCorner synthCorner;     // правый нижний угол: синт выделенного извлекателя
     SystemPicker systemPicker;
     juce::Viewport viewport;

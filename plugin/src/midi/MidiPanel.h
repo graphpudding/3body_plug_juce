@@ -51,6 +51,7 @@ private:
     void refreshSystemControls();
     void fillScenarioBox();
     void showScenario();
+    bool changePending = false;  // пришло изменение, пока был открыт список или зажата мышь — пересобрать потом
     int shownListsGen = -1;     // Visuals::listsGeneration, по которому собрано меню сцен
     void fixViewState();
     void layoutRows();

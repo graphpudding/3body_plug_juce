@@ -214,7 +214,7 @@ void ThreeBodyMidiProcessor::writeHostParams()
         const auto& P = host.bodyParam[(size_t) i];
         const auto v = i < config.scene.count ? hostView (config, i) : View {};
         auto& w = hostLast[(size_t) i];
-        auto put = [&] (int p, bool differs, float value) { if (force || differs) write (P[(size_t) p], value); };
+        auto put = [&] (int p, bool differs, float value) { if (force || differs) write (P[(size_t) p], value, gestureOpen()); };
         put (Mass, ! nearlyEqual (v.mass, w.mass), v.mass);
         put (Rings, ! nearlyEqual (v.rings, w.rings), v.rings);
         put (Shape, ! nearlyEqual (v.shape, w.shape), v.shape);
@@ -234,7 +234,7 @@ void ThreeBodyMidiProcessor::writeHostParams()
     const auto& S = host.spaceParam;
     const auto v = spaceView (config);
     auto& w = hostLastSpace;
-    auto put = [&] (int p, bool differs, float value) { if (force || differs) write (S[(size_t) p], value); };
+    auto put = [&] (int p, bool differs, float value) { if (force || differs) write (S[(size_t) p], value, gestureOpen()); };
     put (SMode, v.mode != w.mode, (float) v.mode);
     put (SOver, v.over != w.over, v.over ? 1.0f : 0.0f);
     put (SScale, v.scale != w.scale, (float) v.scale);
@@ -320,6 +320,15 @@ bool ThreeBodyMidiProcessor::overlayHostParams (MidiSystemConfig& c, const hostc
         }
     }
     return changed;
+}
+
+void ThreeBodyMidiProcessor::beginUiGesture() { uiGesture = true; }
+
+void ThreeBodyMidiProcessor::endUiGesture()
+{
+    uiGesture = false;
+    for (auto* p : gestureParams) p->endChangeGesture();
+    gestureParams.clear();
 }
 
 void ThreeBodyMidiProcessor::syncHostParams()

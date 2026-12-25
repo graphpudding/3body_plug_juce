@@ -128,7 +128,10 @@ public:
     // Поднимать, когда старое состояние нужно читать иначе; миграция — в setStateInformation.
     static constexpr int kStateVersion = 1;
     int loadedStateVersion() const { return lastLoadedStateVersion; } // версия последнего загруженного состояния (тесты)
-    void syncHostParams();          // параметры хоста → config (message thread; таймер — 15 раз в секунду, тесты — сами)
+    void syncHostParams();
+    // жест в окне плагина (зажата мышь / открыт список): правки параметров хоста — одним жестом до endUiGesture
+    void beginUiGesture();
+    void endUiGesture();          // параметры хоста → config (message thread; таймер — 15 раз в секунду, тесты — сами)
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
@@ -248,7 +251,10 @@ private:
     struct HostSync : juce::Timer { std::function<void()> tick; void timerCallback() override { if (tick) tick(); } };
     HostSync hostSync;
     bool hostUiDirty = false;
-    bool hostForce = true;       // следующий writeHostParams — все параметры (смена сцены, Reset, загрузка проекта)
+    bool hostForce = true;
+    bool uiGesture = false;
+    std::vector<juce::RangedAudioParameter*> gestureParams; // параметры, чей жест открыт жестом окна
+    std::vector<juce::RangedAudioParameter*>* gestureOpen() { return uiGesture ? &gestureParams : nullptr; }       // следующий writeHostParams — все параметры (смена сцены, Reset, загрузка проекта)
     std::array<hostctl::View, tb::kMaxBodies> hostLast {}; // что плагин последним записал в параметры (или взял из хоста)
     hostctl::SpaceView hostLastSpace;
     juce::uint32 hostUiSent = 0;

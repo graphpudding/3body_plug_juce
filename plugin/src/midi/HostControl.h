@@ -196,12 +196,20 @@ inline bool differs (const juce::RangedAudioParameter* p, float param, float vie
     return std::abs (p->convertTo0to1 (param) - p->convertTo0to1 (view)) > 1e-4f;
 }
 
-// Записать в параметр (UI → хост), если значение заметно другое; жестом — чтобы DAW могла записать автоматизацию
-inline void write (juce::RangedAudioParameter* p, float plain)
+// Записать в параметр (UI → хост), если значение заметно другое; жестом — чтобы DAW могла записать автоматизацию.
+// open != nullptr — идёт жест в окне плагина (зажата мышь, открыт список): жест параметра начинается при первой
+// записи и закрывается вместе с жестом окна (endGesture) — в режиме Touch DAW держит значение, пока держат ручку.
+inline void write (juce::RangedAudioParameter* p, float plain, std::vector<juce::RangedAudioParameter*>* open = nullptr)
 {
     if (p == nullptr) return;
     const float n = p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue (plain));
     if (std::abs (n - p->getValue()) <= 1e-5f) return;
+    if (open != nullptr)
+    {
+        if (std::find (open->begin(), open->end(), p) == open->end()) { p->beginChangeGesture(); open->push_back (p); }
+        p->setValueNotifyingHost (n);
+        return;
+    }
     p->beginChangeGesture();
     p->setValueNotifyingHost (n);
     p->endChangeGesture();

@@ -430,6 +430,36 @@ static void testHostNoWriteBack()
 
 // Значения параметров в проекте, которые не успели попасть в правки (headless-хост: таймер не сработал до
 // сохранения), после загрузки играют — а не сбрасываются в «как в сцене». Старые проекты без параметров тел — как раньше.
+// Жест окна (зажата мышь / открыт список): правки одного параметра — одним жестом для DAW (запись в режиме Touch);
+// без жеста — каждая правка своим коротким жестом
+struct GestureCounter : juce::AudioProcessorListener
+{
+    int begins = 0, ends = 0, changes = 0;
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { ++changes; }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { ++begins; }
+    void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override { ++ends; }
+};
+
+static void testUiGesture()
+{
+    auto p = makeProcessor (48000, 256);
+    p->loadScenario (tb::Scenario::StarPlanets, false);
+    GestureCounter g;
+    p->addListener (&g);
+    p->beginUiGesture();
+    for (int t = 1; t <= 5; ++t) p->setBodyTranspose (1, t); // как перетаскивание ползунка
+    CHECK (g.begins == 1 && g.ends == 0 && g.changes == 5, "gesture: drag - begins %d ends %d changes %d", g.begins, g.ends, g.changes);
+    p->endUiGesture();
+    CHECK (g.begins == 1 && g.ends == 1, "gesture: closed once (ends %d)", g.ends);
+    g = {};
+    p->setBodyTranspose (1, 0);
+    p->setBodyTranspose (1, 2);
+    CHECK (g.begins == 2 && g.ends == 2, "gesture: without a window gesture each edit is its own (%d/%d)", g.begins, g.ends);
+    p->removeListener (&g);
+    std::printf ("ui gesture ok\n");
+}
+
 static void testHostParamsLoad()
 {
     using namespace hostctl;
@@ -1419,6 +1449,7 @@ int main()
     testHostParams();
     testHostNoWriteBack();
     testHostParamsLoad();
+    testUiGesture();
     testFieldSize();
     testOrbitState();
     testFieldNotes();
