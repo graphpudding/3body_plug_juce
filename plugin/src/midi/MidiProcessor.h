@@ -140,7 +140,9 @@ public:
     const MidiSystemConfig& getConfig() const { return config; }
 
     void loadScenario (tb::Scenario s, bool randomize);
-    void resetSystem();
+    void resetSystem();    // правки тел — к сцене (Mute, Split, Transpose остаются); так открывается сцена
+    void restartSystem();  // ↺ у Play: тела — на старт сцены, все настройки остаются
+    void resetAll();       // «сбросить всё» в углу: сцена как с нуля, синты сцены, общие ручки по умолчанию
     void setBodyMass (int i, double m);
     void setBodySpeed (int i, double v);
     void setBodyRole (int i, tb::Role r);
@@ -227,6 +229,7 @@ public:
 #endif
 
 private:
+    void frameScene (tb::Scenario s); // камера — вся сцена в кадре, выделение снято
 #if THREEBODY_LICENSING
     juce::SharedResourcePointer<nexora::LicenseManager> license;
 #endif

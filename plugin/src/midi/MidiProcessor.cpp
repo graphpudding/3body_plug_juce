@@ -450,6 +450,21 @@ void ThreeBodyMidiProcessor::rebuildBaseSystem()
     std::snprintf (baseSystem.space.name, sizeof (baseSystem.space.name), "Space");
 }
 
+void ThreeBodyMidiProcessor::frameScene (tb::Scenario s)
+{
+    auto view = getViewState();
+    view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
+    // камера — чтобы вся система была в кадре
+    auto sys = tb::buildScenario (s, false, 1, true);
+    const auto base = loadBase (s);
+    for (int i = 0; i < sys.count; ++i) sys[i].fieldScale = base.field[(size_t) i];
+    tb::fitOctaveFields (sys);
+    double extent = 0;
+    for (int i = 0; i < sys.count; ++i)
+        extent = std::max (extent, sys[i].position.length() + tb::octaveFieldRadius (sys[i]));
+    view.setProperty ("camRadius", juce::jlimit (15.0, 400.0, 1.9 * extent), nullptr);
+}
+
 void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
 {
     if (s != config.scenario) // другие тела — Mute сбрасывается
@@ -461,17 +476,7 @@ void ThreeBodyMidiProcessor::loadScenario (tb::Scenario s, bool randomize)
         soundSets[(int) config.scenario] = sound->saveState();
         soundPalette (s); // новые пары этой системы родятся уже с её синтами
 #endif
-        auto view = getViewState();
-        view.setProperty ("selected", -1, nullptr);                                                 // выделено — самое тяжёлое
-        // камера — чтобы вся система была в кадре
-        auto sys = tb::buildScenario (s, false, 1, true);
-        const auto base = loadBase (s);
-        for (int i = 0; i < sys.count; ++i) sys[i].fieldScale = base.field[(size_t) i];
-        tb::fitOctaveFields (sys);
-        double extent = 0;
-        for (int i = 0; i < sys.count; ++i)
-            extent = std::max (extent, sys[i].position.length() + tb::octaveFieldRadius (sys[i]));
-        view.setProperty ("camRadius", juce::jlimit (15.0, 400.0, 1.9 * extent), nullptr);
+        frameScene (s);
     }
     const bool changed = s != config.scenario;
     config.scenario = s;
@@ -513,6 +518,49 @@ void ThreeBodyMidiProcessor::resetSystem()
     ++config.rebuildId;
     hostForce = true; // параметры хоста — «как в сцене» (Mute и транспонирование — как остались)
     rebuildBaseSystem();
+    publishConfig();
+    sendChangeMessage();
+}
+
+void ThreeBodyMidiProcessor::restartSystem()
+{
+    // только движение: тела — на стартовые места и скорости сцены, правки (масса, орбиты, ноты, Space) — при них же
+    if (config.randomize)
+        config.seed = config.seed * 1664525u + 1013904223u;
+    ++config.rebuildId;
+    rebuildBaseSystem();
+    publishConfig();
+    sendChangeMessage();
+}
+
+void ThreeBodyMidiProcessor::resetAll()
+{
+    // всё, кроме выбора сцены и двух выключателей — Play/Pause и встроенного звука (иначе сброс глушит дорожку): правки тел вместе с Mute, Split, Transpose; Space; синты — набор сцены
+    // (и у других сцен тоже); общие ручки — по умолчанию; вид — кольца, камера, выделение
+    config.edits = {};
+    config.space = {};
+    config.spaceMode = tb::SpaceMode::Off;
+    config.spaceOver = false;
+    for (const char* id : { mid::timeSpeed, mid::outMode, mid::soundVolume })
+        if (auto* p = apvts.getParameter (id); p != nullptr && std::abs (p->getValue() - p->getDefaultValue()) > 1e-6f)
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->getDefaultValue());
+            p->endChangeGesture();
+        }
+    auto view = getViewState();
+    view.setProperty ("rings", true, nullptr);
+    view.setProperty ("advanced", false, nullptr);
+    frameScene (config.scenario);
+    ++config.rebuildId;
+    hostForce = true; // параметры тел в DAW — «как в сцене»
+    rebuildBaseSystem();
+#if THREEBODY_SOUND
+    soundSets.clear();
+    soundPalette (config.scenario);
+    sound->factoryReset();
+    soundDefaults (config.scenario);
+#endif
     publishConfig();
     sendChangeMessage();
 }

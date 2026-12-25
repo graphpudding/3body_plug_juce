@@ -500,6 +500,97 @@ static void testHostParamsLoad()
     std::printf ("host params load ok\n");
 }
 
+// Два сброса. ↺ у Play (restartSystem): тела — на старт сцены, все настройки и параметры DAW остаются.
+// «Сбросить всё» (resetAll): сцена, Space, синты и общие ручки — как у только что открытого плагина.
+static void testRestartAndResetAll()
+{
+    using namespace hostctl;
+    const auto sc = tb::Scenario::StarPlanets;
+    auto edit = [] (ThreeBodyMidiProcessor& q)
+    {
+        q.setBodyMass (1, q.getBaseSystem()[1].mass * 2.0);
+        q.setBodyMute (0, true);
+        q.setBodyTranspose (1, 5);
+        q.setSpaceMode (tb::SpaceMode::Fill);
+        setParam (q, mid::timeSpeed, 3.0f);
+        setParam (q, mid::soundVolume, -20.0f);
+    };
+    auto positions = [] (ThreeBodyMidiProcessor& q)
+    {
+        SceneSnapshot snap;
+        q.copySnapshot (snap);
+        std::vector<float> v;
+        for (int i = 0; i < snap.count; ++i) { v.push_back (snap.bodies[i].x); v.push_back (snap.bodies[i].y); v.push_back (snap.bodies[i].z); }
+        return v;
+    };
+    Listener l;
+
+    // ↺: правки на месте, система — со старта (как у той же сцены с теми же правками, ещё не летавшей)
+    auto p = makeProcessor (48000, 256), ref = makeProcessor (48000, 256);
+    p->loadScenario (sc, false); ref->loadScenario (sc, false);
+    edit (*p); edit (*ref);
+    run (*p, l, 2.0, 256);
+    const float massParam = hostValue (*p, bodyId (1, Mass));
+    p->restartSystem();
+    ref->restartSystem();
+    setParam (*p, mid::run, 0.0f); setParam (*ref, mid::run, 0.0f);
+    run (*p, l, 0.01, 256); run (*ref, l, 0.01, 256);
+    const auto& c = p->getConfig();
+    CHECK (c.edits[1].hasMass && c.edits[0].mute && c.edits[1].transpose == 5 && c.spaceMode == tb::SpaceMode::Fill,
+           "restart: edits kept");
+    CHECK (std::abs (hostValue (*p, bodyId (1, Mass)) - massParam) < 1e-5f && std::abs (massParam - 2.0f) < 1e-3f,
+           "restart: host Mass kept (%.3f)", massParam);
+    CHECK (std::abs (hostValue (*p, mid::timeSpeed) - 3.0f) < 1e-3f, "restart: time speed kept");
+    {
+        const auto a = positions (*p), b = positions (*ref);
+        bool same = a.size() == b.size() && ! a.empty();
+        for (size_t k = 0; same && k < a.size(); ++k) same = std::abs (a[k] - b[k]) < 1e-4f;
+        CHECK (same, "restart: bodies back at the start");
+    }
+
+    // «сбросить всё»: как свежий плагин с этой сценой
+    auto fresh = makeProcessor (48000, 256);
+    fresh->loadScenario (sc, false);
+    auto q = makeProcessor (48000, 256);
+    q->loadScenario (sc, false);
+    edit (*q);
+    setParam (*q, mid::outMode, 0.0f);
+#if THREEBODY_SOUND
+    {
+        const auto first = q->soundBank().saveState().getChild (0); // пара, что уже есть в сцене
+        const int b = first.getProperty ("body"), f = first.getProperty ("field");
+        auto& bank = q->soundBank();
+        bank.setType (b, f, (bank.typeOf (b, f) + 1) % SoundBank::kNumTypes);
+        bank.applyPreset (b, f, bank.typeOf (b, f), 3);
+        for (auto* prm : bank.params (b, f, SoundBank::VA).processor.getParameters())
+            prm->setValueNotifyingHost (prm->getDefaultValue() > 0.5f ? 0.1f : 0.9f); // все ручки VA — не по умолчанию
+    }
+    CHECK (! q->soundBank().saveState().isEquivalentTo (fresh->soundBank().saveState()), "reset all: synth changed before reset");
+#endif
+    q->resetAll();
+    const auto& qc = q->getConfig();
+    bool clean = qc.spaceMode == tb::SpaceMode::Off && ! qc.spaceOver;
+    for (const auto& e : qc.edits) clean = clean && ! e.hasMass && ! e.mute && e.transpose == 0 && ! e.split;
+    CHECK (clean, "reset all: edits, Mute, Transpose and Space cleared");
+    for (const char* id : { mid::timeSpeed, mid::outMode, mid::soundVolume, mid::run })
+        CHECK (std::abs (hostValue (*q, id) - hostValue (*fresh, id)) < 1e-4f, "reset all: %s as new", id);
+    for (int i = 0; i < tb::kMaxBodies; ++i)
+        for (int k = 0; k < kBodyProps; ++k)
+            if (std::abs (q->getAPVTS().getParameter (bodyId (i, (BodyProp) k))->getValue()
+                          - fresh->getAPVTS().getParameter (bodyId (i, (BodyProp) k))->getValue()) > 1e-4f)
+            { CHECK (false, "reset all: host param %s", bodyId (i, (BodyProp) k).toRawUTF8()); i = tb::kMaxBodies; break; }
+#if THREEBODY_SOUND
+    {
+        const auto a = q->soundBank().saveState(), b = fresh->soundBank().saveState();
+        const bool same = a.isEquivalentTo (b);
+        if (! same) std::printf ("%s\n---\n%s\n", a.toXmlString().substring (0, 1500).toRawUTF8(), b.toXmlString().substring (0, 1500).toRawUTF8());
+        CHECK (same, "reset all: synths as in the scene (%d vs %d pairs)", a.getNumChildren(), b.getNumChildren());
+    }
+#endif
+    CHECK (midiHashOf (*q, 6.0) == midiHashOf (*fresh, 6.0), "reset all: plays like a fresh plugin");
+    std::printf ("restart & reset all ok\n");
+}
+
 static void testFieldSize()
 {
     auto p = makeProcessor (48000, 256);
@@ -1450,6 +1541,7 @@ int main()
     testHostNoWriteBack();
     testHostParamsLoad();
     testUiGesture();
+    testRestartAndResetAll();
     testFieldSize();
     testOrbitState();
     testFieldNotes();

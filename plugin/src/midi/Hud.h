@@ -13,6 +13,7 @@
 namespace hud {
 inline const juce::Colour green { 0xff4fe3a0 };
 inline const juce::Colour ink { 0xff0a1020 };
+inline const juce::Colour red { 0xffe0563f };   // как OFF у тумблера синтов
 }
 
 // ── скорость времени ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -127,7 +128,7 @@ private:
 };
 
 // ── play / pause, reset ──────────────────────────────────────────────────────────────────────────────────────────────
-class Transport : public juce::Component, private juce::Timer
+class Transport : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     explicit Transport (ThreeBodyMidiProcessor& p) : processor (p), run (p.getAPVTS().getParameter (mid::run))
@@ -191,7 +192,11 @@ public:
         }
     }
 
-    void mouseMove (const juce::MouseEvent& e) override { hot = playArea().contains (e.position) ? 0 : resetArea().contains (e.position) ? 1 : -1; }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        hot = playArea().contains (e.position) ? 0 : resetArea().contains (e.position) ? 1 : -1;
+        setTooltip (hot == 1 ? "Restart the system: bodies back to the start, settings kept" : "");
+    }
     void mouseExit (const juce::MouseEvent&) override { hot = -1; }
     bool hitTest (int x, int y) override
     {
@@ -208,7 +213,7 @@ public:
         }
         else if (resetArea().expanded (3.0f).contains (e.position))
         {
-            processor.resetSystem();
+            processor.restartSystem();
             spinLeft = 1.0f;
         }
     }
@@ -236,7 +241,7 @@ private:
 class ViewIcons : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    enum Icon { Rings = 0, Settings, SceneDev, StarDev, NumIcons };
+    enum Icon { Rings = 0, Settings, SceneDev, StarDev, ResetAll, NumIcons };
 
     ViewIcons (ThreeBodyMidiProcessor& p, bool devIcons) : processor (p), dev (devIcons)
     {
@@ -248,8 +253,10 @@ public:
     std::function<void()> onViewChanged;      // свойства вида поменялись — сцена перечитывает
     std::function<void (Icon)> onDev;          // открыть dev-окно
 
-    static constexpr int kSize = 30, kGap = 8;
-    int idealWidth() const { return count() * (kSize + kGap) - kGap; }
+    static constexpr int kSize = 30, kGap = 8, kLabel = 170; // слева от значков — место под «click again…»
+    static constexpr double kArmMs = 3000;                  // сколько ждёт второго клика «сбросить всё»
+    int idealWidth() const { return kLabel + count() * (kSize + kGap) - kGap; }
+    bool isArmed() const { return armedAt > 0; }
 
     void paint (juce::Graphics& g) override
     {
@@ -261,7 +268,8 @@ public:
             const Icon id = iconAt (k);
             const bool on = id == Rings ? (bool) view.getProperty ("rings", true) : false;
             const bool hot = k == hover;
-            const auto base = on ? hud::green : juce::Colour (0xff1a2748);
+            const bool armed = id == ResetAll && isArmed();
+            const auto base = armed ? hud::red : on ? hud::green : juce::Colour (0xff1a2748);
             juce::ColourGradient fill (base.brighter (hot ? 0.3f : 0.0f).withAlpha (on ? 0.30f : 0.62f), c.x, r.getY(),
                                        base.darker (0.4f).withAlpha (on ? 0.16f : 0.62f), c.x, r.getBottom(), false);
             g.setGradientFill (fill);
@@ -309,9 +317,40 @@ public:
                     g.strokePath (rays, thin);
                     break;
                 }
+                case ResetAll: // сбросить всё: стрелка по кругу вокруг трёх тел
+                {
+                    if (armed) g.setColour (juce::Colours::white);
+                    juce::Path arc;
+                    arc.addCentredArc (c.x, c.y, 9.5f, 9.5f, 0.0f, 0.6f, 5.5f, true);
+                    g.strokePath (arc, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    const float ax = c.x + 9.5f * std::sin (0.6f), ay = c.y - 9.5f * std::cos (0.6f);
+                    juce::Path head;
+                    head.addTriangle (ax - 3.6f, ay - 1.2f, ax + 2.4f, ay - 3.4f, ax + 1.2f, ay + 3.0f);
+                    g.fillPath (head);
+                    for (int q = 0; q < 3; ++q)
+                    {
+                        const float a = (float) q * juce::MathConstants<float>::twoPi / 3.0f;
+                        const float x = c.x + std::sin (a) * 3.6f, y = c.y - std::cos (a) * 3.6f;
+                        g.fillEllipse (x - 1.6f, y - 1.6f, 3.2f, 3.2f);
+                    }
+                    if (armed)
+                    {
+                        g.setColour (hud::red.brighter (0.4f));
+                        g.setFont (theme::font (12.0f, theme::Weight::Bold));
+                        g.drawText ("click again to reset all", juce::Rectangle<float> (0.0f, 0.0f, (float) kLabel - 10.0f, (float) kSize),
+                                    juce::Justification::centredRight);
+                    }
+                    break;
+                }
                 case NumIcons: break;
             }
         }
+    }
+
+    bool hitTest (int x, int y) override // подпись слева — не кнопка, клики по сцене проходят
+    {
+        for (int k = 0; k < count(); ++k) if (area (k).contains ((float) x, (float) y)) return true;
+        return false;
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -322,7 +361,8 @@ public:
         {
             hover = h;
             static const char* const tips[] { "Note rings and note names on the scene",
-                                              "Settings: MIDI output, sound, mass & speed", "Scene look (dev)", "Star look (dev)" };
+                                              "Settings: MIDI output, sound, mass & speed", "Scene look (dev)", "Star look (dev)",
+                                              "Reset everything: scene, synths and settings as new (click twice)" };
             setTooltip (h >= 0 ? tips[(int) iconAt (h)] : "");
             repaint();
         }
@@ -331,29 +371,45 @@ public:
     void mouseUp (const juce::MouseEvent& e) override
     {
         for (int k = 0; k < count(); ++k)
-        {
-            if (! area (k).contains (e.position)) continue;
-            auto view = processor.getViewState();
-            switch (iconAt (k))
-            {
-                case Rings:   view.setProperty ("rings", ! (bool) view.getProperty ("rings", true), nullptr); break;
-                case Settings: case SceneDev: case StarDev: if (onDev) onDev (iconAt (k)); return;
-                case NumIcons: break;
-            }
-            if (onViewChanged) onViewChanged();
-            repaint();
-            return;
-        }
+            if (area (k).contains (e.position)) { press (iconAt (k)); return; }
     }
 
 private:
-    int count() const { return dev ? 4 : 2; }
+    int count() const { return dev ? 5 : 3; }
 public:
-    juce::Rectangle<int> iconBounds (Icon i) const { return area ((int) i).toNearestInt(); }
+    juce::Rectangle<int> iconBounds (Icon i) const
+    {
+        for (int k = 0; k < count(); ++k) if (iconAt (k) == i) return area (k).toNearestInt();
+        return {};
+    }
+    // нажать значок — как кликом мышью (мышь и dev-проверки окна)
+    void press (Icon i)
+    {
+        auto view = processor.getViewState();
+        switch (i)
+        {
+            case Rings:   view.setProperty ("rings", ! (bool) view.getProperty ("rings", true), nullptr); break;
+            case Settings: case SceneDev: case StarDev: if (onDev) onDev (i); return;
+            case ResetAll:
+                if (! isArmed()) { armedAt = juce::Time::getMillisecondCounterHiRes(); repaint(); return; }
+                armedAt = 0;
+                processor.resetAll();
+                break;
+            case NumIcons: return;
+        }
+        if (onViewChanged) onViewChanged();
+        repaint();
+    }
 private:
-    Icon iconAt (int k) const { return (Icon) k; }
-    juce::Rectangle<float> area (int k) const { return { (float) (k * (kSize + kGap)), 0.0f, (float) kSize, (float) kSize }; }
-    void timerCallback() override { repaint(); }
+    // «сбросить всё» — в самом углу, справа от dev-значков
+    Icon iconAt (int k) const { return k == count() - 1 ? ResetAll : (Icon) k; }
+    juce::Rectangle<float> area (int k) const { return { (float) (kLabel + k * (kSize + kGap)), 0.0f, (float) kSize, (float) kSize }; }
+    void timerCallback() override
+    {
+        if (isArmed() && juce::Time::getMillisecondCounterHiRes() - armedAt > kArmMs) armedAt = 0; // не подтвердили — отбой
+        repaint();
+    }
+    double armedAt = 0;
 
     ThreeBodyMidiProcessor& processor;
     bool dev = false;

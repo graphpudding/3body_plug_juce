@@ -83,6 +83,7 @@ public:
     struct Choice { int type = VA; int index = 1; };
     Choice find (const char* spec) const;            // "o:Felt Keys", "v:Nebula Pad", "n:Pulsar"; не нашли — Space VA № 1
     void setPalette (std::vector<Choice> bodies, Choice space, int rotation);
+    void factoryReset();   // «сбросить всё»: все пары — ручки и инструменты по умолчанию
     void applyPalette();
     float orbitShown (int body, int field, int knob) const noexcept;
     juce::ValueTree saveState() const;

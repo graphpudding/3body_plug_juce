@@ -952,7 +952,7 @@ MidiPanel::MidiPanel (ThreeBodyMidiProcessor& p, std::function<void()> viewChang
     playButton.setClickingTogglesState (true);
     playButton.onStateChange = [this] { playButton.setButtonText (playButton.getToggleState() ? "Pause" : "Play"); };
     playAttachment = std::make_unique<ButtonAttachment> (processor.getAPVTS(), mid::run, playButton);
-    resetButton.onClick = [this] { processor.resetSystem(); };
+    resetButton.onClick = [this] { processor.restartSystem(); };
     if (! kHud)
     {
         addAndMakeVisible (playButton);

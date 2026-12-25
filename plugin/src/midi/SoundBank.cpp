@@ -166,6 +166,25 @@ SoundBank::Slot& SoundBank::pair (int body, int field)
     return *raw;
 }
 
+void SoundBank::factoryReset()
+{
+    // каждая пара — как только что созданная: все ручки по умолчанию, тип и инструменты — свои по умолчанию;
+    // набор синтов системы ставит потом вызывающий (soundDefaults)
+    for (auto& s : owned)
+    {
+        for (juce::AudioProcessor* h : { (juce::AudioProcessor*) &s->vaParams, (juce::AudioProcessor*) &s->noiseParams, (juce::AudioProcessor*) &s->orbitParams })
+            for (auto* prm : h->getParameters()) prm->setValueNotifyingHost (prm->getDefaultValue());
+        s->type.store (VA);
+        s->va.applyPreset (defaultVA (s->body, s->field));
+        s->noise.applyPreset (defaultNoise (s->body, s->field));
+        s->preset[VA].store (defaultVA (s->body, s->field));
+        s->preset[Noise].store (defaultNoise (s->body, s->field));
+        applyOrbit (*s, defaultOrbit (s->body, s->field));
+        if (! palette.empty()) applyChoice (*s, choiceFor (s->body, s->field));
+        if (auto* close = s->noiseParams.state.getParameter ("sn_phys_close")) close->setValueNotifyingHost (0.0f);
+    }
+}
+
 void SoundBank::ensurePairs (const tb::BodySystem& sys)
 {
     for (int i = 0; i < sys.count; ++i)

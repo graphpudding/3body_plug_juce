@@ -178,6 +178,12 @@ ThreeBodyMidiEditor::ThreeBodyMidiEditor (ThreeBodyMidiProcessor& p)
             }
         });
     }
+    // THREEBODY_RESET_ARM=1 — нажать «сбросить всё» один раз (значок красный, ждёт второго клика) — для снимка окна
+    if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_RESET_ARM", {}) == "1")
+    {
+        juce::Component::SafePointer<ThreeBodyMidiEditor> self (this);
+        juce::Timer::callAfterDelay (500, [self] { if (self != nullptr) self->viewIcons.press (ViewIcons::ResetAll); });
+    }
     // THREEBODY_FOCUS_TEST=1 — дать фокус первой видимой кнопке и через 0,5 с сказать, остался ли он у неё (FocusGuard)
     if (juce::SystemStats::getEnvironmentVariable ("THREEBODY_FOCUS_TEST", {}) == "1")
     {
